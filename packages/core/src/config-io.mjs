@@ -3,11 +3,11 @@ import { constants } from "node:fs";
 import { lstat, open, opendir, realpath } from "node:fs/promises";
 import { resolve } from "node:path";
 import { URL } from "node:url";
-import { TextDecoder } from "node:util";
+import { TextDecoder, TextEncoder } from "node:util";
 
-const MAX_FILE_BYTES = 256 * 1024;
-const MAX_TOTAL_BYTES = 8 * 1024 * 1024;
-const MAX_DIRECTORY_ENTRIES = 1024;
+export const MAX_FILE_BYTES = 256 * 1024;
+export const MAX_TOTAL_BYTES = 8 * 1024 * 1024;
+export const MAX_DIRECTORY_ENTRIES = 1024;
 
 const messages = {
   CFG_INVALID_PATH:
@@ -92,6 +92,11 @@ export function sha256Digest(bytes) {
   return `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
 }
 
+/** @param {string} text */
+export function encodeUtf8(text) {
+  return new TextEncoder().encode(text);
+}
+
 /** @param {Uint8Array} bytes @returns {string} */
 export function decodeUtf8(bytes) {
   try {
@@ -143,6 +148,8 @@ export async function openProject(projectRoot) {
     }
 
     const project = {
+      root,
+      identity: `${rootStat.dev}:${rootStat.ino}`,
       /** @param {string} path @param {"file" | "directory"} type */
       async checkPath(path, type) {
         const target = await inspect(path);
@@ -176,8 +183,8 @@ export async function openProject(projectRoot) {
       async read(path) {
         return decodeUtf8(await project.readBytes(path));
       },
-      /** @param {string} path */
-      async readBytes(path) {
+      /** @param {string} path @param {boolean} [singleLink] */
+      async readBytes(path, singleLink = false) {
         const before = await inspect(path);
         if (!before)
           throw new ConfigIoError(
@@ -192,7 +199,11 @@ export async function openProject(projectRoot) {
         );
         try {
           const start = await handle.stat();
-          if (!start.isFile() || !sameFile(before.stat, start))
+          if (
+            !start.isFile() ||
+            (singleLink && start.nlink !== 1) ||
+            !sameFile(before.stat, start)
+          )
             throw new ConfigIoError("CFG_INVALID_PATH");
           const limit = Math.min(MAX_FILE_BYTES, MAX_TOTAL_BYTES - bytes);
           if (start.size > limit) throw new ConfigIoError("CFG_LIMIT_EXCEEDED");
@@ -214,6 +225,7 @@ export async function openProject(projectRoot) {
           if (
             !after ||
             !sameFile(end, after.stat) ||
+            (singleLink && (end.nlink !== 1 || after.stat.nlink !== 1)) ||
             end.size !== length ||
             end.mtimeMs !== start.mtimeMs ||
             end.ctimeMs !== start.ctimeMs
