@@ -43,7 +43,7 @@ const pinProperties = rootSchema.$defs.presetPin.properties;
 const packagePattern = new RegExp(pinProperties.package.pattern, "u");
 const versionPattern = new RegExp(pinProperties.version.pattern, "u");
 // Two named files per preset; cap file operations even for tiny documents.
-const maxPresets = 512;
+export const maxPresets = 512;
 
 function own(value: unknown, key: PropertyKey): unknown {
   if (value === null || typeof value !== "object") return undefined;
@@ -114,7 +114,7 @@ function matchEvidence(pins: Pins, evidence: readonly FrozenPresetEvidence[]) {
 }
 
 async function readInstalledDocument(
-  project: Awaited<ReturnType<typeof openProject>>,
+  project: Pick<Awaited<ReturnType<typeof openProject>>, "readBytes">,
   record: FrozenPresetEvidence,
   file: InstallFile,
 ) {
@@ -135,10 +135,15 @@ export async function readVerifiedPresets(
   projectRoot: string,
   pins: Pins,
   evidence: readonly FrozenPresetEvidence[],
+  open: (
+    root: string,
+  ) => Promise<
+    Pick<Awaited<ReturnType<typeof openProject>>, "readBytes">
+  > = openProject,
 ): Promise<unknown[]> {
   const ordered = matchEvidence(pins, evidence);
   if (ordered.length === 0) return [];
-  const project = await openProject(projectRoot).catch(() => {
+  const project = await open(projectRoot).catch(() => {
     throw new PresetInstallError("CFG_PRESET_INVALID");
   });
   const documents: unknown[] = [];
