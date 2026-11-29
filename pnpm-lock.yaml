@@ -30,6 +30,15 @@ importers:
         specifier: 5.1.2
         version: 5.1.2(vite@8.4.0)
 
+  packages/cli:
+    dependencies:
+      '@frontspan/core':
+        specifier: workspace:*
+        version: link:../core
+      commander:
+        specifier: 15.1.0
+        version: 15.1.0
+
   packages/core: {}
 
 packages:
@@ -381,6 +390,10 @@ packages:
   chai@6.3.0:
     resolution: {integrity: sha512-XWAtwJ6OHO+tj0EKCs0Y2UamnyOxseZWltU4x2U2wh8g4AigdjwvtUjvLP2tqkA/avxHEtzxNaqGq/YGNwckKg==}
     engines: {node: '>=18'}
+
+  commander@15.1.0:
+    resolution: {integrity: sha512-cgnQ88TRrWcC7pVq46RzJVRMktu3W2RcbnoidnfBsl1bmDCBwJS/udcIZpKoCrbAYYaCqsz1yZCVIgbIaU3ddQ==}
+    engines: {node: '>=22.12.0'}
 
   cross-spawn@7.0.6:
     resolution: {integrity: sha512-uV2QOWP2nWzsy2aMp8aRibhi9dlzF5Hgh5SHaB9OiTGEyDTiJJyx0uy51QXdyWbtAHNua4XJzUKca3OzKUd3vA==}
@@ -1170,6 +1183,8 @@ snapshots:
       qified: 0.10.1
 
   chai@6.3.0: {}
+
+  commander@15.1.0: {}
 
   cross-spawn@7.0.6:
     dependencies:

@@ -1,0 +1,27 @@
+{
+  "name": "@frontspan/cli",
+  "version": "0.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": "^24.22.3 || ^26.13.1"
+  },
+  "files": [
+    "bin",
+    "dist"
+  ],
+  "bin": {
+    "frontspan": "./bin/frontspan.mjs"
+  },
+  "exports": {},
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "tsc && vitest run",
+    "build": "tsc"
+  },
+  "dependencies": {
+    "@frontspan/core": "workspace:*",
+    "commander": "15.1.0"
+  }
+}
