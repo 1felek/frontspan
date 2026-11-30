@@ -3,6 +3,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import console from "node:console";
 import {
+  copyFileSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -165,6 +166,63 @@ function smokePresetEvidence(bin, project, manager, config) {
   );
 }
 
+function smokeWriter(dir) {
+  // Use the pinned compiler, but resolve every import from the installed tarball.
+  const compiler = fileURLToPath(
+    new URL("../node_modules/typescript/bin/tsc", import.meta.url),
+  );
+  const common = [
+    compiler,
+    "--strict",
+    "--target",
+    "ES2024",
+    "--skipLibCheck",
+    "false",
+  ];
+  const fixture = "packed-writer-consumer.mts";
+  copyFileSync(new URL(fixture, import.meta.url), join(dir, fixture));
+  run(
+    process.execPath,
+    [
+      ...common,
+      "--module",
+      "NodeNext",
+      "--moduleResolution",
+      "NodeNext",
+      fixture,
+    ],
+    dir,
+  );
+  run(process.execPath, ["packed-writer-consumer.mjs"], dir);
+
+  const browser = "browser-consumer.mts";
+  writeFileSync(
+    join(dir, browser),
+    [
+      'import * as core from "@frontspan/core";',
+      "// @ts-expect-error -- The writer has no browser/default export condition.",
+      'import * as writer from "@frontspan/core/config-writer";',
+      "void [core, writer];",
+    ].join("\n"),
+  );
+  run(
+    process.execPath,
+    [
+      ...common,
+      "--module",
+      "ESNext",
+      "--moduleResolution",
+      "Bundler",
+      "--noEmit",
+      browser,
+    ],
+    dir,
+  );
+  console.log(
+    `Packed writer runtime and declaration checks passed on Node ${process.version}`,
+  );
+}
+
 function smokeCli(manager, tarballs) {
   const tool = join(temp, `${manager}-tool`);
   mkdirSync(tool);
@@ -245,6 +303,9 @@ try {
   const files = pack.files.map(({ path }) => path);
   assert(files.includes("dist/index.js"), "packed JS entry point is missing");
   assert(files.includes("dist/index.d.ts"), "packed declarations are missing");
+  for (const file of ["dist/writer-api.js", "dist/writer-api.d.ts"]) {
+    assert(files.includes(file), `missing packed writer file: ${file}`);
+  }
   assert(!files.some((file) => file.startsWith("src/")), "source was packed");
   for (const kind of [
     "root",
@@ -289,6 +350,9 @@ try {
     import { loadConfig, loadEffectiveConfig } from "@frontspan/core/config";
     import schema from "@frontspan/core/schemas/root.schema.json" with { type: "json" };
     assert.deepEqual(Object.keys(core), []);
+    for (const file of ["config-writer.js", "config-transaction.mjs", "config-io.mjs"]) {
+      await assert.rejects(import("@frontspan/core/dist/" + file), { code: "ERR_PACKAGE_PATH_NOT_EXPORTED" });
+    }
     assert.equal(schema.properties.schemaVersion.const, 1);
     const result = await loadConfig(".");
     assert.equal(result.ok, true);
@@ -302,6 +366,7 @@ try {
     stdio: "inherit",
   });
   console.log(`Packed ESM consumer smoke passed on Node ${process.version}`);
+  smokeWriter(cwd);
   // Repack the exact Commander installed by the frozen workspace. This checks
   // its runtime contents in an offline consumer, not registry tarball provenance.
   const commander = realpathSync(join(cli, "node_modules/commander"));

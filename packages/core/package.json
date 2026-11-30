@@ -21,6 +21,12 @@
         "import": "./dist/load-config.js"
       }
     },
+    "./config-writer": {
+      "node": {
+        "types": "./dist/writer-api.d.ts",
+        "import": "./dist/writer-api.js"
+      }
+    },
     "./schemas/*.schema.json": "./dist/schemas/*.schema.json"
   },
   "scripts": {
