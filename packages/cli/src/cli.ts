@@ -1,5 +1,13 @@
 import { Command, CommanderError, Option } from "commander";
 import { diagnoseProject, type DoctorData } from "./doctor.js";
+import {
+  registerScaffoldCommands,
+  type ScaffoldOperation,
+} from "./scaffold-commands.js";
+import type {
+  ScaffoldOutcome,
+  ScaffoldServiceRequest,
+} from "./scaffold/service.js";
 import { validateProject, type LoadPresetEvidence } from "./validation.js";
 
 type CliContext = Readonly<{
@@ -11,6 +19,10 @@ type CliContext = Readonly<{
     projectRoot: string,
     evidenceFile: string,
   ) => ReturnType<LoadPresetEvidence>;
+  runScaffold: (
+    request: ScaffoldServiceRequest,
+    loadPresetEvidence: LoadPresetEvidence,
+  ) => Promise<ScaffoldOutcome>;
   writeOut: (text: string) => void;
   writeErr: (text: string) => void;
 }>;
@@ -57,7 +69,8 @@ type Outcome =
       command: "doctor";
       diagnostics: readonly Diagnostic[];
       data: DoctorData;
-    };
+    }
+  | (ScaffoldOutcome & { command: ScaffoldOperation; ok: boolean });
 
 function failure(
   command: "validate" | "cli",
@@ -71,9 +84,63 @@ function failure(
   };
 }
 
-function report(outcome: Outcome, json: boolean, context: CliContext): 0 | 2 {
+function reportScaffold(outcome: ScaffoldOutcome, context: CliContext): void {
+  const write =
+    outcome.status === "preview" || outcome.status === "applied"
+      ? context.writeOut
+      : context.writeErr;
+  for (const { code, message } of outcome.diagnostics)
+    write(`${code}: ${message}\n`);
+  if (outcome.status === "preview" || outcome.status === "blocked") {
+    const plan = outcome.data?.preview;
+    if (plan?.packageManager)
+      write(`Package manager: ${plan.packageManager}\n`);
+    if (plan?.templateVersion) write(`Template: ${plan.templateVersion}\n`);
+    if (plan?.modules.length) write(`Modules: ${plan.modules.join(", ")}\n`);
+    if (plan?.preserveLockfiles.length)
+      write(`Preserve lockfiles: ${plan.preserveLockfiles.join(", ")}\n`);
+    if (plan?.scripts.action === "preserve")
+      write("Scripts: preserve existing scripts\n");
+    if (plan?.scripts.action === "create")
+      write(`Scripts: create ${plan.scripts.names.join(", ")}\n`);
+    for (const { action, path } of plan?.files ?? [])
+      write(`File: ${action} ${path}\n`);
+    for (const {
+      action,
+      package: name,
+      section,
+      version,
+    } of plan?.dependencies ?? []) {
+      write(
+        `Dependency (${section}): ${action} ${name}${version === null ? "" : `@${version}`}\n`,
+      );
+    }
+    for (const instruction of plan?.instructions ?? [])
+      write(`${instruction}\n`);
+  }
+  for (const { step, state } of outcome.data?.steps ?? [])
+    write(`${step}: ${state}\n`);
+  for (const path of outcome.data?.created ?? []) write(`Created: ${path}\n`);
+  if (outcome.data?.incomplete)
+    write(`Incomplete: ${outcome.data.incomplete}\n`);
+  if (outcome.status === "preview" && outcome.planDigest) {
+    write(
+      `Preview only. Review the plan, then rerun with --apply --approve ${outcome.planDigest}.\n`,
+    );
+  } else if (outcome.status === "applied") {
+    write("Scaffold plan applied.\n");
+  }
+}
+
+function report(
+  outcome: Outcome,
+  json: boolean,
+  context: CliContext,
+): 0 | 1 | 2 {
   if (json) {
     context.writeOut(JSON.stringify({ schemaVersion: 1, ...outcome }) + "\n");
+  } else if ("status" in outcome) {
+    reportScaffold(outcome, context);
   } else if (!outcome.ok) {
     for (const { code, message } of outcome.diagnostics) {
       context.writeErr(`${code}: ${message}\n`);
@@ -96,13 +163,14 @@ function report(outcome: Outcome, json: boolean, context: CliContext): 0 | 2 {
         break;
     }
   }
+  if ("status" in outcome && outcome.status === "preview") return 1;
   return outcome.ok ? 0 : 2;
 }
 
 export async function runCli(
   args: readonly string[],
   context: CliContext,
-): Promise<0 | 2> {
+): Promise<0 | 1 | 2> {
   let outcome: Outcome | undefined;
   let helpText = "";
   let missingSelectionValue = false;
@@ -117,7 +185,7 @@ export async function runCli(
     .addOption(
       new Option(
         "--cwd [project-root]",
-        "select the project root (default: current directory)",
+        "select the project root or create parent (default: current directory)",
       )
         .preset("")
         .argParser(selectionValue),
@@ -130,7 +198,7 @@ export async function runCli(
     .addOption(
       new Option(
         "--preset-evidence [absolute-file]",
-        "verify an explicit approval bundle (validate or doctor only)",
+        "verify an explicit approval bundle (validate, doctor or add)",
       )
         .preset("")
         .argParser((value: string) => {
@@ -147,6 +215,9 @@ export async function runCli(
       optionTerm: (option) => {
         if (option.long === "--cwd") return "--cwd <project-root>";
         if (option.long === "--env") return "--env <profile>";
+        if (option.long === "--approve") return "--approve <digest>";
+        if (option.long === "--package-manager")
+          return "--package-manager <npm|pnpm>";
         if (option.long === "--preset-evidence")
           return "--preset-evidence <absolute-file>";
         return option.flags;
@@ -175,9 +246,12 @@ export async function runCli(
     }
     if (
       evidenceSelections &&
-      (options().version || !["validate", "doctor"].includes(action.name()))
+      (options().version ||
+        !["validate", "doctor", "add"].includes(action.name()))
     ) {
-      program.error("Use --preset-evidence only with validate or doctor.");
+      program.error(
+        "Use --preset-evidence only with validate, doctor, or add.",
+      );
     }
   });
   const help = (text: string): Outcome => ({
@@ -193,21 +267,27 @@ export async function runCli(
     data: { version: context.version },
   });
 
+  const readValidationSelection = () => ({
+    profile: options().env,
+    environmentProfile: context.readEnvironmentProfile(),
+  });
+  const loadPresetEvidence: LoadPresetEvidence = async (root) => {
+    const { presetEvidence } = options();
+    return presetEvidence === undefined
+      ? { evidence: [] }
+      : context.loadPresetEvidence(root, presetEvidence);
+  };
+
   const check = async (command: ReadOnlyCommand): Promise<void> => {
-    const { cwd, env, presetEvidence, version: showVersion } = options();
+    const { cwd, version: showVersion } = options();
     if (showVersion) {
       outcome = version();
       return;
     }
     const request = {
       projectRoot: context.resolveRoot(cwd),
-      profile: env,
-      environmentProfile: context.readEnvironmentProfile(),
+      ...readValidationSelection(),
     };
-    const loadPresetEvidence: LoadPresetEvidence = async (root) =>
-      presetEvidence === undefined
-        ? { evidence: [] }
-        : context.loadPresetEvidence(root, presetEvidence);
     if (command === "doctor") {
       const result = await diagnoseProject(
         request,
@@ -238,6 +318,22 @@ export async function runCli(
     .command("doctor")
     .description("inspect the local Next.js project and configuration offline")
     .action(() => check("doctor"));
+  registerScaffoldCommands(program, {
+    resolveRoot: context.resolveRoot,
+    readValidationSelection,
+    loadPresetEvidence,
+    showVersion: () => {
+      outcome = version();
+    },
+    run: async (request, loadEvidence) => {
+      const result = await context.runScaffold(request, loadEvidence);
+      outcome = {
+        ...result,
+        command: request.operation,
+        ok: result.status === "preview" || result.status === "applied",
+      };
+    },
+  });
   program
     .command("help [command]")
     .description("display help for a command")
