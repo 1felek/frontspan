@@ -1,11 +1,16 @@
 import { Command, CommanderError, Option } from "commander";
+import { diagnoseProject, type DoctorData } from "./doctor.js";
 import { validateProject, type LoadPresetEvidence } from "./validation.js";
 
 type CliContext = Readonly<{
   version: string;
+  nodeVersion: string;
   resolveRoot: (explicitRoot: string | undefined) => string;
   readEnvironmentProfile: () => string | undefined;
-  loadPresetEvidence: LoadPresetEvidence;
+  loadPresetEvidence: (
+    projectRoot: string,
+    evidenceFile: string,
+  ) => ReturnType<LoadPresetEvidence>;
   writeOut: (text: string) => void;
   writeErr: (text: string) => void;
 }>;
@@ -15,6 +20,7 @@ type GlobalOptions = {
   env?: string;
   json?: boolean;
   version?: boolean;
+  presetEvidence?: string;
 };
 type ReadOnlyCommand = "validate" | "doctor";
 type Diagnostic = Readonly<{
@@ -43,12 +49,18 @@ type Outcome =
     }
   | {
       ok: false;
-      command: ReadOnlyCommand | "cli";
+      command: "validate" | "cli";
       diagnostics: readonly Diagnostic[];
+    }
+  | {
+      ok: boolean;
+      command: "doctor";
+      diagnostics: readonly Diagnostic[];
+      data: DoctorData;
     };
 
 function failure(
-  command: ReadOnlyCommand | "cli",
+  command: "validate" | "cli",
   code: string,
   message: string,
 ): Outcome {
@@ -79,6 +91,9 @@ function report(outcome: Outcome, json: boolean, context: CliContext): 0 | 2 {
           `Configuration is valid (${outcome.data.profile === null ? "base config" : `profile: ${outcome.data.profile}`}).\n`,
         );
         break;
+      case "doctor":
+        context.writeOut("Local project and configuration checks passed.\n");
+        break;
     }
   }
   return outcome.ok ? 0 : 2;
@@ -91,6 +106,7 @@ export async function runCli(
   let outcome: Outcome | undefined;
   let helpText = "";
   let missingSelectionValue = false;
+  let evidenceSelections = 0;
   const selectionValue = (value: string) => {
     if (value.trim() === "") missingSelectionValue = true;
     return value;
@@ -111,6 +127,17 @@ export async function runCli(
         .preset("")
         .argParser(selectionValue),
     )
+    .addOption(
+      new Option(
+        "--preset-evidence [absolute-file]",
+        "verify an explicit approval bundle (validate or doctor only)",
+      )
+        .preset("")
+        .argParser((value: string) => {
+          evidenceSelections++;
+          return selectionValue(value);
+        }),
+    )
     .option("--json", "write one versioned JSON result to stdout")
     // Defer version output until all global options (including --json) are parsed.
     .option("-V, --version", "output the CLI version")
@@ -120,6 +147,8 @@ export async function runCli(
       optionTerm: (option) => {
         if (option.long === "--cwd") return "--cwd <project-root>";
         if (option.long === "--env") return "--env <profile>";
+        if (option.long === "--preset-evidence")
+          return "--preset-evidence <absolute-file>";
         return option.flags;
       },
     })
@@ -138,9 +167,17 @@ export async function runCli(
     .exitOverride();
 
   const options = () => program.opts<GlobalOptions>();
-  program.hook("preAction", () => {
-    if (missingSelectionValue) {
-      program.error("A value is required with --cwd or --env.");
+  program.hook("preAction", (_root, action) => {
+    if (missingSelectionValue || evidenceSelections > 1) {
+      program.error(
+        "A selection value is missing or was provided more than once.",
+      );
+    }
+    if (
+      evidenceSelections &&
+      (options().version || !["validate", "doctor"].includes(action.name()))
+    ) {
+      program.error("Use --preset-evidence only with validate or doctor.");
     }
   });
   const help = (text: string): Outcome => ({
@@ -157,27 +194,32 @@ export async function runCli(
   });
 
   const check = async (command: ReadOnlyCommand): Promise<void> => {
-    const { cwd, env, version: showVersion } = options();
+    const { cwd, env, presetEvidence, version: showVersion } = options();
     if (showVersion) {
       outcome = version();
       return;
     }
-    const result = await validateProject(
-      {
-        projectRoot: context.resolveRoot(cwd),
-        profile: env,
-        environmentProfile: context.readEnvironmentProfile(),
-      },
-      context.loadPresetEvidence,
-    );
+    const request = {
+      projectRoot: context.resolveRoot(cwd),
+      profile: env,
+      environmentProfile: context.readEnvironmentProfile(),
+    };
+    const loadPresetEvidence: LoadPresetEvidence = async (root) =>
+      presetEvidence === undefined
+        ? { evidence: [] }
+        : context.loadPresetEvidence(root, presetEvidence);
+    if (command === "doctor") {
+      const result = await diagnoseProject(
+        request,
+        context.nodeVersion,
+        loadPresetEvidence,
+      );
+      outcome = { command, ...result };
+      return;
+    }
+    const result = await validateProject(request, loadPresetEvidence);
     if (!result.ok) {
       outcome = { ok: false, command, diagnostics: result.diagnostics };
-    } else if (command === "doctor") {
-      outcome = failure(
-        command,
-        "CLI_DOCTOR_INSPECTION_UNAVAILABLE",
-        "Configuration is valid, but project inspection is not yet available. Run frontspan validate to check configuration only.",
-      );
     } else {
       outcome = {
         ok: true,
@@ -194,7 +236,7 @@ export async function runCli(
     .action(() => check("validate"));
   program
     .command("doctor")
-    .description("check configuration; project inspection is not yet available")
+    .description("inspect the local Next.js project and configuration offline")
     .action(() => check("doctor"));
   program
     .command("help [command]")

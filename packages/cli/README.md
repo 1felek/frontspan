@@ -11,17 +11,43 @@ node packages/cli/bin/frontspan.mjs validate --cwd ./my-project --env dev --json
 node packages/cli/bin/frontspan.mjs doctor --cwd ./my-project
 ```
 
-- `--help`, `help`, and `--version` do not look for a project. `validate --help` and `doctor --help` describe the individual commands.
+- `--help`, `help`, and `--version` do not look for a project. `validate --help` and `doctor --help` describe the individual commands. The built-in `--help` flag short-circuits without reading evidence.
 - `validate` checks effective configuration offline, using `--cwd` (relative to the invoking directory or absolute) or the invoking directory itself. It does not search ancestors, load `.env`, execute project code, import upstream contracts, or write to the project. Select a declared profile with `--env` or `FRONTSPAN_ENV`. If both are supplied they must agree; if neither is supplied the base config is selected, regardless of `NODE_ENV`.
-- `doctor` currently checks configuration only and exits with `CLI_DOCTOR_INSPECTION_UNAVAILABLE` when that check passes. It does not certify Node/Next compatibility, package-manager state, or installed modules. Project inspection will be wired in [#25](https://github.com/frontspan/frontspan/issues/25).
-- The binary has no trusted preset evidence source yet. A project with a pinned preset fails closed, even if that preset is installed. The internal service takes explicit evidence and uses the Node-only `@frontspan/core/config` entry point. The CLI does not resolve secrets, baseline installed files, or confirm enterprise approval.
+- `doctor` checks the Node version, local Next.js App Router layout, package-manager markers, declared and installed Frontspan packages, and effective configuration. It uses the same explicit root and profile as `validate`. It does not run Next.js or a package manager, certify that an app builds, or treat a detected lockfile as proof of a frozen install. Unsupported or ambiguous project facts produce diagnostics.
+- A project with preset pins fails closed without `--preset-evidence <absolute-file>`, even if the presets are installed. The option is available to `validate` and `doctor`; an invalid explicit bundle never falls back to validation without evidence.
 
-`--json` writes one `{schemaVersion: 1, ok, command, diagnostics, data?}` result to stdout: `data.profile` (`null` for base) on validation success, `data.text` for help, or `data.version` for version. Usage errors have command `cli`; diagnostics do not quote arguments, machine paths, or raw config. Without `--json`, help, version, and successful validation go to stdout and diagnostics go to stderr. Exit `0` means success and `2` means invalid input, config/IO failure, or incomplete doctor inspection. Exit `1` is reserved for drift or review-required commands; none are implemented here.
+`--json` writes one `{schemaVersion: 1, ok, command, diagnostics, data?}` result to stdout: `data.profile` (`null` for base) on validation success, `data.text` for help, or `data.version` for version. Doctor includes `data.nodeVersion`, redacted `data.project` facts (or `null` if inspection could not complete), and `data.configuration` with the validation outcome and the selected profile on success. Usage errors have command `cli`; diagnostics do not quote arguments, machine paths, or raw config. Without `--json`, successful results go to stdout and diagnostics go to stderr. Exit `0` means success and `2` means invalid input or a failed check. Exit `1` is reserved for drift or review-required commands; none are implemented here.
 
 After a frozen workspace install, run `pnpm exec turbo run typecheck test --filter=@frontspan/cli`. Turbo builds core first; the CLI test task builds the binary and runs subprocess tests against it. These are not packed npm/pnpm consumer tests.
 
-## Handoff to #25
+## Preset evidence (Sprint 1)
 
-- Integrate [#38](https://github.com/frontspan/frontspan/issues/38)'s internal inspector for doctor facts and redacted diagnostics; do not add parallel project or package-manager discovery. Its inspection facts are not frozen preset evidence.
-- Review an offline evidence-source contract before implementing npm/pnpm adapters. A trusted caller would supply required pins, a frozen lock artifact independently pinned outside the checkout, and approved digests of the exact preset JSON bytes. Adapters would verify supported install layouts and return only canonical project-relative directories; ambiguous or unsupported sources fail closed. Registry tarball integrity is not the preset JSON file digest.
-- Coordinate shared smoke changes with Agent A and verify the real packed CLI and core in clean npm and pnpm consumers on Node 24 and 26. Do not publish private packages.
+Only a **trusted caller** should supply `--preset-evidence <absolute-file>`. Choose a regular file you control, at a canonical absolute path outside the selected project and any enclosing Git checkout. Use a canonical project root too. The CLI rejects symlink aliases and does not search for evidence in the project, read environment configuration for evidence, or download it. Being outside the project does **not** authenticate a file or its author.
+
+The bundle is strict UTF-8 JSON v1: at most 256 KiB, 64 nested containers, and 512 uniquely named presets; unknown or duplicate keys are rejected. Supply exactly these fields (the example digests are placeholders and must be replaced with independently approved values):
+
+```json
+{
+  "schemaVersion": 1,
+  "packageManager": "npm",
+  "lockfileDigest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "presets": [
+    {
+      "package": "@example/frontspan-preset",
+      "version": "1.0.0",
+      "packageDirectory": "node_modules/@example/frontspan-preset",
+      "expectedDigest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+    }
+  ]
+}
+```
+
+- `lockfileDigest` is the independently expected digest of the **exact bytes** of the frozen-install lockfile (`package-lock.json` for npm, `pnpm-lock.yaml` for pnpm; at most 8 MiB). `expectedDigest` is the independently approved digest of the **exact bytes** of `frontspan-preset.json`, not the registry tarball integrity. Both use `sha256:` followed by 64 lowercase hexadecimal digits. Do not derive either approved value from the checkout being verified.
+- The caller attests to the frozen install. The CLI compares the selected local lockfile with the expected digest; it does not interpret lockfile contents as approval or prove which installer ran. It verifies each pinned preset is a direct exact stable dependency or dev dependency without overrides. Only standalone layouts are supported: npm's regular `node_modules/<package>` directory, or pnpm's conventional relative link to `node_modules/.pnpm/<capsule>/node_modules/<package>` within the same project. The capsule is `<package>@<version>` with a scoped name's `/` replaced by `+` (for example, `@example+frontspan-preset@1.0.0`). Hoisted pnpm, peer-suffixed or custom stores, junctions, workspace links, shrinkwrap, and conflicting manager markers are rejected. The package directory in the bundle is project-relative with `/` separators and must match the verified canonical layout.
+- Core checks the **complete** pin set, the installed manifest identity and literal export, then hashes the actual preset bytes before decoding them. Missing, removed, mismatched or modified inputs fail closed, without paths or raw contents in diagnostics. The CLI rechecks local layout and lockfile after core validation to detect persistent changes. Do not run verification while another process changes the project; these reads do not form an atomic snapshot.
+
+A successful result means the local project matches the supplied evidence. It does not prove the caller's authority, the install's history, or enterprise enforcement. Protected CI must supply the required pin set and approved digests independently of the checkout on every run; otherwise removal of all pins can look like an ordinary unpinned project. Enforced deployment and runtime policy are separate controls.
+
+## Packed CLI smoke
+
+With the workspace built and the repository toolchain installed, `node scripts/smoke-consumer.mjs` verifies packed core and installs the real packed CLI into temporary npm and pnpm consumers offline. The fixtures exercise verification against independently specified synthetic bytes; they do not certify package provenance or historical installer behavior.
