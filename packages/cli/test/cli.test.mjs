@@ -313,9 +313,61 @@ test("validate fails closed on a locally installed preset without trusted eviden
   );
 });
 
+async function writeNextProject() {
+  await put("package.json", {
+    name: "synthetic-app",
+    dependencies: { next: "^16.0.0", "@frontspan/core": "0.0.0" },
+    scripts: { test: "synthetic-private-never-execute" },
+  });
+  await put("node_modules/next/package.json", {
+    name: "next",
+    version: "16.2.3",
+  });
+  await put("node_modules/@frontspan/core/package.json", {
+    name: "@frontspan/core",
+    version: "0.0.0",
+  });
+  await put("package-lock.json", { lockfileVersion: 3 });
+  await mkdir(join(projectRoot, "src/app"), { recursive: true });
+}
+
+test("doctor reports config and installation problems together without exposing manifest data", async () => {
+  await writeNextProject();
+  await put("node_modules/@frontspan/core/package.json", {
+    name: "@frontspan/core",
+    version: "0.1.0",
+  });
+  await writeFile(join(projectRoot, "pnpm-lock.yaml"), "synthetic-lock");
+  await writeFile(join(projectRoot, rootFile), malformed);
+  const { json, output } = runJson(["doctor"], "doctor", 2);
+  expect(json.diagnostics.map(({ code }) => code)).toEqual([
+    "MANAGER_AMBIGUOUS",
+    "CFG_INVALID_JSON",
+    "CLI_MODULE_UNVERIFIED",
+  ]);
+  expect(json.data).toMatchObject({
+    project: { packageManager: null, nextVersion: "16.2.3" },
+    configuration: { ok: false },
+  });
+  expect(output).not.toContain(projectRoot);
+  expect(output).not.toContain("synthetic-private");
+});
+
+test("doctor does not treat project inspection as preset approval", async () => {
+  await writeNextProject();
+  await put(rootFile, {
+    ...rootConfig,
+    presets: [{ package: "synthetic-preset", version: "1.0.0" }],
+  });
+  const { json } = runJson(["doctor"], "doctor", 2);
+  expect(json.diagnostics).toMatchObject([{ code: "CFG_PRESET_EVIDENCE" }]);
+  expect(json.data.configuration).toEqual({ ok: false });
+});
+
 test.each(["validate", "doctor"])(
   "%s does not fetch a URL, execute project code, or write files",
   async (command) => {
+    await writeNextProject();
     const schema = "https://fixtures.example.invalid/frontspan.schema.json";
     const contract = "https://fixtures.example.invalid/catalog.openapi.json";
     await put(rootFile, { ...rootConfig, $schema: schema });
@@ -334,19 +386,25 @@ test.each(["validate", "doctor"])(
       await readdir(projectRoot, { recursive: true })
     ).sort();
 
-    const { json, output } = runJson(
-      [command],
-      command,
-      command === "validate" ? 0 : 2,
-    );
+    const { json, output } = runJson([command], command, 0);
     if (command === "validate") {
       expectProfile(json, null);
     } else {
-      expect(json.diagnostics).toMatchObject([
-        { code: "CLI_DOCTOR_INSPECTION_UNAVAILABLE" },
-      ]);
+      expect(json.diagnostics).toEqual([]);
+      expect(json.data).toMatchObject({
+        nodeVersion: expect.stringMatching(/^(24|26)\./u),
+        project: {
+          workspace: "standalone",
+          packageManager: "npm",
+          nextVersion: "16.2.3",
+          appDirectory: "src/app",
+          modules: { "@frontspan/core": { installedVersion: "0.0.0" } },
+        },
+        configuration: { ok: true, profile: null },
+      });
     }
     expect(output).not.toContain("fixtures.example.invalid");
+    expect(output).not.toContain("synthetic-private");
     expect((await readdir(projectRoot, { recursive: true })).sort()).toEqual(
       entriesBefore,
     );

@@ -4,15 +4,20 @@ import {
   type FrozenPresetEvidence,
 } from "@frontspan/core/config";
 
-type ValidationRequest = Readonly<{
+export type ValidationRequest = Readonly<{
   projectRoot: string;
   profile?: string;
   environmentProfile?: string;
 }>;
 
+export type PresetApproval = Readonly<{
+  evidence: readonly FrozenPresetEvidence[];
+  verifyInstall?: () => Promise<void>;
+}>;
+
 export type LoadPresetEvidence = (
   projectRoot: string,
-) => Promise<readonly FrozenPresetEvidence[]>;
+) => Promise<PresetApproval>;
 
 type ValidationDiagnostic =
   | ConfigDiagnostic
@@ -29,35 +34,38 @@ type ValidationResult =
       readonly diagnostics: readonly ValidationDiagnostic[];
     };
 
+function evidenceFailure(): ValidationResult {
+  // Provider errors can contain raw paths, configuration, or credentials.
+  return {
+    ok: false,
+    diagnostics: [
+      {
+        code: "CLI_PRESET_EVIDENCE_UNAVAILABLE",
+        severity: "error",
+        message: "Could not obtain approved frozen preset evidence.",
+      },
+    ],
+  };
+}
+
 export async function validateProject(
   { projectRoot, profile, environmentProfile }: ValidationRequest,
   loadPresetEvidence: LoadPresetEvidence,
 ): Promise<ValidationResult> {
-  let evidence: readonly FrozenPresetEvidence[];
+  let approval: PresetApproval;
   try {
-    evidence = await loadPresetEvidence(projectRoot);
+    approval = await loadPresetEvidence(projectRoot);
   } catch {
-    // Provider errors can contain raw paths, configuration, or credentials.
-    return {
-      ok: false,
-      diagnostics: [
-        {
-          code: "CLI_PRESET_EVIDENCE_UNAVAILABLE",
-          severity: "error",
-          message: "Could not obtain approved frozen preset evidence.",
-        },
-      ],
-    };
+    return evidenceFailure();
   }
 
+  let result: Awaited<ReturnType<typeof loadEffectiveConfig>>;
   try {
-    const result = await loadEffectiveConfig(projectRoot, {
-      evidence,
+    result = await loadEffectiveConfig(projectRoot, {
+      evidence: approval.evidence,
       profile,
       environmentProfile,
     });
-    if (!result.ok) return result;
-    return { ok: true, profile: result.config.profile };
   } catch {
     return {
       ok: false,
@@ -70,4 +78,11 @@ export async function validateProject(
       ],
     };
   }
+  if (!result.ok) return result;
+  try {
+    await approval.verifyInstall?.();
+  } catch {
+    return evidenceFailure();
+  }
+  return { ok: true, profile: result.config.profile };
 }

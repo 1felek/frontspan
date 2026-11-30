@@ -26,7 +26,7 @@ const approvedEvidence = [
       "sha256:" + createHash("sha256").update(approvedBytes).digest("hex"),
   },
 ];
-const noEvidence = async () => [];
+const noEvidence = async () => ({ evidence: [] });
 let projectRoot;
 
 const put = (path, value) =>
@@ -87,7 +87,7 @@ test("does not discover configuration in an ancestor of the selected root", asyn
     { projectRoot: nested },
     async (root) => {
       expect(root).toBe(nested);
-      return [];
+      return { evidence: [] };
     },
   );
   expect(result).toMatchObject({
@@ -134,7 +134,7 @@ test("requires independent evidence even with an installed exact preset", async 
     ok: false,
     diagnostics: [{ code: "CFG_PRESET_EVIDENCE" }],
   });
-  const trustedEvidence = async () => approvedEvidence;
+  const trustedEvidence = async () => ({ evidence: approvedEvidence });
   expect(await validateProject({ projectRoot }, trustedEvidence)).toEqual({
     ok: true,
     profile: null,
@@ -149,6 +149,20 @@ test("requires independent evidence even with an installed exact preset", async 
     },
   );
   expect(await readFile(installed, "utf8")).toBe(tamperedBytes);
+});
+
+test("does not publish successful validation when the install recheck fails", async () => {
+  const result = await validateProject({ projectRoot }, async () => ({
+    evidence: [],
+    verifyInstall: async () => {
+      throw new Error("synthetic-private-change");
+    },
+  }));
+  expect(result).toMatchObject({
+    ok: false,
+    diagnostics: [{ code: "CLI_PRESET_EVIDENCE_UNAVAILABLE" }],
+  });
+  expect(JSON.stringify(result)).not.toContain("synthetic-private-change");
 });
 
 test("fails closed without exposing evidence-provider error details", async () => {

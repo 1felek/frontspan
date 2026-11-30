@@ -3,13 +3,14 @@ import { resolve } from "node:path";
 import process from "node:process";
 import metadata from "../package.json" with { type: "json" };
 import { runCli } from "../dist/cli.js";
+import { loadApprovedPresetEvidence } from "../dist/preset-evidence.js";
 
 process.exitCode = await runCli(process.argv.slice(2), {
   version: metadata.version,
+  nodeVersion: process.versions.node,
   resolveRoot: (explicitRoot) => resolve(explicitRoot ?? "."),
   readEnvironmentProfile: () => process.env.FRONTSPAN_ENV,
-  // No offline evidence adapter is wired yet; core rejects all authored preset pins.
-  loadPresetEvidence: async () => [],
+  loadPresetEvidence: loadApprovedPresetEvidence,
   writeOut: (text) => process.stdout.write(text),
   writeErr: (text) => process.stderr.write(text),
 });
