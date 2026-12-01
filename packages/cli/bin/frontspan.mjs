@@ -11,6 +11,10 @@ process.exitCode = await runCli(process.argv.slice(2), {
   resolveRoot: (explicitRoot) => resolve(explicitRoot ?? "."),
   readEnvironmentProfile: () => process.env.FRONTSPAN_ENV,
   loadPresetEvidence: loadApprovedPresetEvidence,
+  runScaffold: async (request, loadPresetEvidence) => {
+    const { runScaffold } = await import("../dist/scaffold/service.js");
+    return runScaffold(request, loadPresetEvidence);
+  },
   writeOut: (text) => process.stdout.write(text),
   writeErr: (text) => process.stderr.write(text),
 });

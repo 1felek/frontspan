@@ -101,7 +101,14 @@ function expectProfile(json, profile) {
 }
 
 function expectUsage(text) {
-  for (const word of ["frontspan", "doctor", "validate"]) {
+  for (const word of [
+    "frontspan",
+    "doctor",
+    "validate",
+    "init",
+    "create",
+    "add",
+  ]) {
     expect(text).toMatch(new RegExp(`\\b${word}\\b`));
   }
 }
@@ -330,6 +337,42 @@ async function writeNextProject() {
   await put("package-lock.json", { lockfileVersion: 3 });
   await mkdir(join(projectRoot, "src/app"), { recursive: true });
 }
+
+test.each([
+  { command: "init", args: ["init"], code: "MODULE_UNAVAILABLE" },
+  {
+    command: "create",
+    args: ["create", "synthetic-child"],
+    code: "TEMPLATE_UNAVAILABLE",
+  },
+  { command: "add", args: ["add", "query"], code: "MODULE_UNAVAILABLE" },
+])(
+  "the built binary reports unavailable scaffold assets for $command without mutation",
+  async ({ command, args, code }) => {
+    if (command !== "create") await writeNextProject();
+    if (command === "add") await put(rootFile, rootConfig);
+    const before = (await readdir(projectRoot, { recursive: true })).sort();
+    const { json, output } = runJson(args, command, 2);
+    expect(json).toMatchObject({ status: "blocked" });
+    expect(json.diagnostics).toContainEqual(expect.objectContaining({ code }));
+    expect(json).not.toHaveProperty("planDigest");
+    expect(output).not.toContain(projectRoot);
+    expect((await readdir(projectRoot, { recursive: true })).sort()).toEqual(
+      before,
+    );
+  },
+);
+
+test("the executable rejects unpaired approval and does not accept installation flags", () => {
+  for (const args of [
+    ["init", "--apply"],
+    ["create", "../synthetic"],
+    ["add", "query", "--install"],
+  ]) {
+    const { json } = runJson(args, "cli", 2);
+    expect(json.diagnostics).toMatchObject([{ code: "CLI_USAGE" }]);
+  }
+});
 
 test("doctor reports config and installation problems together without exposing manifest data", async () => {
   await writeNextProject();

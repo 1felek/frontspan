@@ -9,6 +9,7 @@ import {
   type ProjectInspection,
   type ScaffoldDiagnostic,
 } from "./model.js";
+import { templateFiles, type TemplateFile } from "./paths.js";
 
 const moduleOrder = ["core", "codegen", "query", "validation", "bff"] as const;
 type ScaffoldModule = (typeof moduleOrder)[number];
@@ -31,18 +32,6 @@ const moduleGraph: Readonly<
   bff: { requires: ["core"], packages: ["@frontspan/http", "@frontspan/next"] },
 };
 
-const templateFiles = [
-  ".gitignore",
-  "README.md",
-  "package.json",
-  "tsconfig.json",
-  "next.config.ts",
-  "app/layout.tsx",
-  "app/page.tsx",
-  "src/app/layout.tsx",
-  "src/app/page.tsx",
-] as const;
-type TemplateFile = (typeof templateFiles)[number];
 const templateScripts = ["dev", "build", "start"] as const;
 type TemplateScript = (typeof templateScripts)[number];
 
