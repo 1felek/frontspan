@@ -30,6 +30,24 @@ const validSlug = (name: string) =>
   /^[a-z][a-z0-9-]{0,62}(?![\s\S])/u.test(name);
 const templateVersion = "1.0.1";
 
+/** npm names are not Frontspan project IDs. This label never selects a path. */
+export function existingProjectSlug(packageName: unknown): string {
+  const fallback = "frontspan-project";
+  if (typeof packageName !== "string") return fallback;
+  const unscoped = packageName.startsWith("@")
+    ? packageName.replace(/^@[a-z0-9._-]+\//iu, "")
+    : packageName;
+  const normalized = unscoped
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/gu, "-")
+    .replace(/^-+|-+$/gu, "");
+  if (!normalized) return fallback;
+  const slug = /^[a-z]/u.test(normalized)
+    ? normalized
+    : `project-${normalized}`;
+  return slug.slice(0, 63).replace(/-+$/u, "");
+}
+
 /** Materialize local fixture content from an approved preview; never fetch or install. */
 export function materializeScaffoldCreation(
   preview: ScaffoldPreview,

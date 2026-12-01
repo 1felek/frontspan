@@ -17,6 +17,39 @@ const init = (projectRoot: string): ScaffoldServiceRequest => ({
 });
 const posix = process.platform !== "win32";
 
+it.skipIf(!posix).each([
+  ["@synthetic/my-app", "my-app"],
+  ["fixtures.catalog_app", "fixtures-catalog-app"],
+  ["2-synthetic", "project-2-synthetic"],
+  [undefined, "frontspan-project"],
+] as const)(
+  "initializes an existing package named %s without renaming it",
+  async (name, projectSlug) => {
+    const root = await existing();
+    const request = init(root);
+    await put(
+      root,
+      "package.json",
+      JSON.stringify({ name, dependencies: { next: "16.2.3" } }),
+    );
+    const proposal = await runScaffold(request, noPresets, fixture);
+    expect(proposal).toMatchObject({ status: "preview" });
+    expect(
+      await runScaffold(
+        { ...request, apply: true, approvedDigest: proposal.planDigest },
+        noPresets,
+        fixture,
+      ),
+    ).toMatchObject({ status: "applied" });
+    const installed = JSON.parse(await read(root, "package.json"));
+    expect(installed.name).toBe(name);
+    expect(Object.hasOwn(installed, "name")).toBe(name !== undefined);
+    expect(JSON.parse(await read(root, "frontspan.config.json"))).toMatchObject(
+      { project: { name: projectSlug } },
+    );
+  },
+);
+
 it.skipIf(!posix)(
   "does not replace the manifest if lockfile bytes diverge between apply steps",
   async () => {

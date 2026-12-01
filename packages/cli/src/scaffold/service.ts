@@ -23,7 +23,10 @@ import {
   type ScaffoldPreview,
   type ScaffoldRequest,
 } from "./plan.js";
-import { materializeScaffoldCreation } from "./synthetic-template.js";
+import {
+  existingProjectSlug,
+  materializeScaffoldCreation,
+} from "./synthetic-template.js";
 
 export type ScaffoldServiceRequest = ValidationRequest &
   ScaffoldRequest &
@@ -232,7 +235,7 @@ export async function runScaffold(
             preview,
             projectName ??
               (snapshot
-                ? String(parseManifest(snapshot.manifest).name ?? "")
+                ? existingProjectSlug(parseManifest(snapshot.manifest).name)
                 : ""),
           );
     const projectRevision = async () => {
