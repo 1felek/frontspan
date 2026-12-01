@@ -1,4 +1,12 @@
-import { lstat, readFile, readdir } from "node:fs/promises";
+import {
+  cp,
+  lstat,
+  readFile,
+  readdir,
+  rename,
+  rm,
+  symlink,
+} from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import {
@@ -16,6 +24,88 @@ const init = (projectRoot: string): ScaffoldServiceRequest => ({
   modules: [],
 });
 const posix = process.platform !== "win32";
+
+it.skipIf(!posix).each([
+  [
+    "replaced target with identical contents",
+    async (root: string, parent: string) => {
+      const original = join(parent, "original");
+      await rename(root, original);
+      await cp(original, root, { recursive: true });
+    },
+  ],
+  [
+    "new enclosing workspace marker",
+    async (_root: string, parent: string) => {
+      await put(parent, "pnpm-workspace.yaml", "packages: ['*']\n");
+    },
+  ],
+  [
+    "changed non-config template bytes",
+    async (root: string) => {
+      await put(root, "README.md", "divergent template bytes\n");
+    },
+  ],
+  [
+    "linked template entry with identical bytes",
+    async (root: string, parent: string) => {
+      await put(parent, "elsewhere.md", await read(root, "README.md"));
+      await rm(join(root, "README.md"));
+      await symlink(join(parent, "elsewhere.md"), join(root, "README.md"));
+    },
+  ],
+  [
+    "unexpected manager config",
+    async (root: string) => {
+      await put(root, ".npmrc", "ignore-scripts=false\n");
+    },
+  ],
+] as const)(
+  "does not dispatch installation after create with %s",
+  async (_name, change) => {
+    const parent = await sandbox();
+    const projectRoot = join(parent, "synthetic-catalog");
+    const request = {
+      operation: "create" as const,
+      projectRoot,
+      projectName: "synthetic-catalog",
+      modules: [],
+    };
+    let checks = 0;
+    const install = vi.fn(async () => {});
+    const fixtureInstall = {
+      manager: "npm" as const,
+      consent: true,
+      artifactDigest: `sha256:${"c".repeat(64)}`,
+      install,
+      verify: async () => {
+        if (++checks === 3) await change(projectRoot, parent);
+      },
+    };
+    const options = { ...fixture, fixtureInstall };
+    const proposal = await runScaffold(request, noPresets, options);
+    expect(proposal).toMatchObject({ status: "preview" });
+    const result = await runScaffold(
+      { ...request, apply: true, approvedDigest: proposal.planDigest },
+      noPresets,
+      options,
+    );
+    expect(result).toMatchObject({
+      status: "partial",
+      diagnostics: [{ code: "SCAFFOLD_INSTALL_UNAVAILABLE" }],
+      data: {
+        steps: [
+          { step: "create", state: "completed" },
+          { step: "install", state: "failed" },
+        ],
+      },
+    });
+    expect(install).not.toHaveBeenCalled();
+    expect(
+      JSON.parse(await read(projectRoot, "frontspan.config.json")),
+    ).toMatchObject({ project: { name: "synthetic-catalog" } });
+  },
+);
 
 it.skipIf(!posix).each([
   ["@synthetic/my-app", "my-app"],

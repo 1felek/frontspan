@@ -60,6 +60,7 @@ describe.skipIf(process.platform === "win32")(
       expect(await applyCreation(request, digest)).toEqual({
         ok: true,
         createdTarget: true,
+        verifyCreatedProject: expect.any(Function),
         created: ["README.md", "app/page.tsx", "frontspan.config.json"],
       });
       expect(await readFile(join(request.root, "app/page.tsx"), "utf8")).toBe(

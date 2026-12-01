@@ -4,6 +4,7 @@ import { constants } from "node:fs";
 import { lstat, mkdir, open, opendir, realpath } from "node:fs/promises";
 import { basename, dirname, resolve } from "node:path";
 import { platform } from "node:process";
+import { readJsonText } from "../preset-evidence-io.mjs";
 import { configPath, templateFiles } from "./paths.js";
 
 /** @typedef {import("./paths.js").TemplateFile | typeof configPath} ScaffoldPath */
@@ -254,7 +255,55 @@ export async function applyCreation(request, approvedDigest) {
       created.push(path);
       incomplete = null;
     }
-    return /** @type {const} */ ({ ok: true, created, createdTarget });
+    // Keep the identities acquired by creation, not a fresh baseline for a
+    // possibly replaced directory. This verifier never leaves the service.
+    const verifyCreatedProject = async () => {
+      await directory(plan.parent, plan.parentIdentity);
+      if ((await realpath(resolve(request.root))) !== plan.root)
+        throw new Error("Created scaffold target changed");
+      const expected = new Map(
+        [...directories.keys()].map((path) => [path, new Set()]),
+      );
+      for (const path of directories.keys()) {
+        if (path !== plan.root)
+          expected.get(dirname(path))?.add(basename(path));
+      }
+      for (const { path } of plan.entries) {
+        const file = resolve(plan.root, path);
+        expected.get(dirname(file))?.add(basename(file));
+      }
+      for (const [path, expectedIdentity] of directories) {
+        await directory(path, expectedIdentity);
+        const names = expected.get(path);
+        const dir = await opendir(path, { bufferSize: 1 });
+        try {
+          for (let item; (item = await dir.read()) !== null;) {
+            if (!names?.delete(item.name))
+              throw new Error("Unexpected created scaffold entry");
+          }
+          if (names?.size) throw new Error("Missing created scaffold entry");
+        } finally {
+          await dir.close();
+        }
+      }
+      for (const { path, digest: expectedDigest } of plan.entries) {
+        if (
+          digest(await readJsonText(resolve(plan.root, path))) !==
+          expectedDigest
+        )
+          throw new Error("Created scaffold content changed");
+      }
+      for (const [path, expectedIdentity] of directories)
+        await directory(path, expectedIdentity);
+      await directory(plan.parent, plan.parentIdentity);
+      return plan.root;
+    };
+    return /** @type {const} */ ({
+      ok: true,
+      created,
+      createdTarget,
+      verifyCreatedProject,
+    });
   } catch {
     // Never unlink a possibly changed path. This creation adapter provides no rollback.
     return /** @type {const} */ ({

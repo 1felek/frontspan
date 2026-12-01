@@ -53,7 +53,7 @@ type TrustedScaffoldInputs = Readonly<{
     artifactDigest: string;
     consent: boolean;
     verify: () => Promise<void>;
-    install: () => Promise<void>;
+    install: (verifiedRoot: string) => Promise<void>;
   }>;
 }>;
 
@@ -380,6 +380,7 @@ export async function runScaffold(
       await approval.verifyInstall?.();
     };
 
+    let verifyCreatedProject: (() => Promise<string>) | undefined;
     if (creation && createPlan) {
       const result = await applyCreation(creation, createPlan.planDigest);
       created = result.created;
@@ -390,6 +391,7 @@ export async function runScaffold(
           ? partial("SCAFFOLD_PARTIAL")
           : block("SCAFFOLD_CONFLICT");
       }
+      verifyCreatedProject = result.verifyCreatedProject;
       mark("create", "completed");
     }
     if (configPlan?.changes.length) {
@@ -431,6 +433,7 @@ export async function runScaffold(
       }
     }
     if (fixtureInstall) {
+      let installRoot = root;
       try {
         await fixtureInstall.verify();
         const expected =
@@ -440,6 +443,18 @@ export async function runScaffold(
         if (expected === undefined)
           throw new Error("Missing reviewed fixture manifest");
         await checkAfterConfig(expected);
+        if (operation === "create") {
+          const inspected = await inspectProject(projectRoot, {
+            packageManager: fixtureInstall.manager,
+          });
+          if (
+            inspected.workspace !== "standalone" ||
+            inspected.packageManager !== fixtureInstall.manager ||
+            !verifyCreatedProject
+          )
+            throw new Error("Created scaffold workspace changed");
+          installRoot = await verifyCreatedProject();
+        }
       } catch {
         mark("install", "failed");
         return steps.some(({ state }) => state === "completed")
@@ -447,7 +462,7 @@ export async function runScaffold(
           : block("SCAFFOLD_INSTALL_UNAVAILABLE");
       }
       try {
-        await fixtureInstall.install();
+        await fixtureInstall.install(installRoot);
         mark("install", "completed");
       } catch {
         mark("install", "failed");
