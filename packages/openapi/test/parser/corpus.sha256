@@ -1,0 +1,16 @@
+feb5513bea17e36c4bc924b7064e16c00957e1584d47d160a05afc7f6117753b  catalog-order/openapi-3.0.json
+5679be9b9d37a96fc9bb64038ae10d06376dca0cf1f1178d00225a1904b1b559  catalog-order/openapi-3.0.yaml
+0b37355da1211f0386f58b6373f04370ef1b982336fa2f03b17e3b6709850f3b  catalog-order/openapi-3.1.json
+a27857d4487db1c7eee73f8925429ea52268c069d53a589d4cd51b921093b37c  catalog-order/openapi-3.1.yaml
+c7aa19ba3ad91b1b7c938d329db0052a7e98f489e3955fcb3c72187c30e17740  catalog-order/swagger-2.0.json
+c7da450c999a8adfcd8a8b0c3cf1a0ef6f97bf29609085b66d3faf365476ef54  catalog-order/swagger-2.0.yaml
+3c46c51d580f7516b389195f9ae88617b5b07a352563d69a168f4c955b575286  edge-cases/broken-ref.openapi-3.1.json
+906088147dd476bc439622fe9044965e086d3ff7fbd7a1e6257aa54366fe9087  edge-cases/escaped-pointer.openapi-3.1.json
+94bf97a545b28b0440ea9d5cc99526956017acfa10033805ae2d750e4da1672d  edge-cases/forbidden-ref.openapi-3.1.json
+9a8b0cac40bcc2f6980b789341f37c7d67080fec40882019e6f842c21f4abeb2  edge-cases/form-data.swagger-2.0.json
+22cb155d34411858326ed5ba524d2520169306a1094a64f39f1ed95682fcc286  edge-cases/local-models.json
+f09f976d7450c200ead53b04672e0e4243debf70c3a9774a787814bbd518418b  edge-cases/local-ref.openapi-3.1.json
+5d83de6254101672e59f07bb89858527d11d05ded5bafceee07c241f08f20610  edge-cases/path-item-alias.openapi-3.1.json
+aec7c1c60b8d94288f844a2afdae70ca1533e9d82753a5911e843609d0bff6f1  edge-cases/schema-edges.openapi-3.1.json
+cdf4383488871fffc2dccd3e92fec7c47f9ded456625257800868a5f53925e14  edge-cases/unsupported-dialect.openapi-3.2.json
+bd92d3b9bd644ef213fa93327256eb5cf21ef1a9078307033539207bb58b42f0  edge-cases/unsupported-schema.openapi-3.1.json

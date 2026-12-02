@@ -90,7 +90,7 @@ export class Budget {
     if (this.totalBytes > limits.totalBytes) reject("TOTAL_BYTES");
   }
 
-  inspect(root, { yaml = false } = {}) {
+  inspect(root) {
     const references = new Map();
     const dialects = [];
     const visit = (value, pointer, parents) => {
@@ -120,7 +120,7 @@ export class Budget {
       }
       for (const [key, child] of Object.entries(value)) {
         if (isForbiddenKey(key)) reject("FORBIDDEN_KEY");
-        if (yaml && key === "<<") reject("YAML_MERGE_KEY");
+
         visit(child, `${pointer}/${escapeToken(key)}`, parents + 1);
       }
     };
@@ -135,6 +135,39 @@ export const yamlOptions = {
   maxAliases: 0,
   maxTotalMergeKeys: 0,
 };
+// CORE_SCHEMA with realMapTag yields mappings as Maps, before any key coercion.
+function convertYaml(root, remainingNodes) {
+  const seen = new WeakSet();
+  function convert(value, depth) {
+    if (--remainingNodes < 0) reject("NODES");
+    if (
+      value === null ||
+      typeof value === "string" ||
+      typeof value === "boolean" ||
+      Number.isFinite(value)
+    )
+      return value;
+    const sequence = Array.isArray(value);
+    if (!sequence && !(value instanceof Map)) reject("NON_JSON_VALUE");
+    if (depth >= limits.depth) reject("DEPTH");
+    if (seen.has(value)) reject("YAML_ALIAS");
+    seen.add(value);
+    if ((sequence ? value.length : value.size) > remainingNodes)
+      reject("NODES");
+    if (sequence) return value.map((item) => convert(item, depth + 1));
+
+    const record = Object.create(null);
+    for (const [key, item] of value) {
+      if (typeof key !== "string") reject("YAML_NON_STRING_KEY");
+      if (isForbiddenKey(key)) reject("FORBIDDEN_KEY");
+      if (key === "<<") reject("YAML_MERGE_KEY");
+      record[key] = convert(item, depth + 1);
+    }
+    return record;
+  }
+  return convert(root, 0);
+}
+
 export function decode(
   bytes,
   format,
@@ -147,11 +180,13 @@ export function decode(
   } catch {
     reject("UTF8");
   }
+  const schema =
+    format === "yaml" ? yaml.CORE_SCHEMA.withTags(yaml.realMapTag) : undefined;
   let value;
   try {
     value =
       format === "yaml"
-        ? yaml.load(text, { schema: yaml.CORE_SCHEMA, ...yamlOptions })
+        ? yaml.load(text, { ...yamlOptions, schema })
         : parseJson(text);
   } catch (error) {
     if (format === "json") {
@@ -166,7 +201,9 @@ export function decode(
       reject("YAML_DUPLICATE_KEY");
     reject("YAML_PARSE");
   }
-  return { value, ...budget.inspect(value, { yaml: format === "yaml" }) };
+  if (format === "yaml")
+    value = convertYaml(value, limits.nodes - budget.nodes);
+  return { value, ...budget.inspect(value) };
 }
 
 export function referenceGate(refs) {

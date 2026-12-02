@@ -126,6 +126,18 @@ async function probe(
     candidates,
   };
 }
+function assertProjectedPass(name, refs) {
+  const result = cases[name].candidates.scalarProjectedValidator;
+  assert.equal(result.ok, true, name);
+  assert.equal(result.diagnostics.count, 0, name);
+  assert.equal(result.schemaMatchesSource, true, name);
+  assert.equal(result.inputUnchanged, true, name);
+  assert.deepEqual(
+    result.schemaShape,
+    { refs, shared: 0, cycles: 0, truncated: false },
+    name,
+  );
+}
 const v31 = () => ({
   openapi: "3.1.0",
   info: { title: "Synthetic probe", version: "1.0.0" },
@@ -254,6 +266,8 @@ await probe(
   }),
   null,
 );
+assertProjectedPass("pathItemRefOnly", 1);
+assertProjectedPass("schemaRefWithSiblings", 1);
 await probe(
   "unsupportedSchemaKeyword",
   edge("unsupported-schema.openapi-3.1.json"),
@@ -279,13 +293,8 @@ tsvInput.definitions = { OptionalNote: { type: "string", "x-nullable": true } };
 const tsvBytes = raw(tsvInput);
 await probe("formDataTsvWithNullable", tsvBytes, null);
 const tsv = decode(tsvBytes, "json", decoder).value;
-for (const name of ["formDataOriginal", "formDataTsvWithNullable"]) {
-  const result = cases[name].candidates.scalarProjectedValidator;
-  assert(
-    result.ok && result.schemaMatchesSource && result.inputUnchanged,
-    name,
-  );
-}
+for (const name of ["formDataOriginal", "formDataTsvWithNullable"])
+  assertProjectedPass(name, 0);
 for (const key of ["ordinary", "valueOf", "toString"]) {
   const shadow = edgeValue("form-data.swagger-2.0.json");
   const parameters = shadow.paths["/documents"].post.parameters;
@@ -298,7 +307,30 @@ for (const key of ["ordinary", "valueOf", "toString"]) {
     items: { ...labels.items },
     "x-shadow": { [key]: "authored data" },
   });
-  await probe(`formDataShadow_${key}`, raw(shadow), null);
+  const name = `formDataShadow_${key}`;
+  await probe(name, raw(shadow), null);
+  if (key === "ordinary") {
+    assertProjectedPass(name, 0);
+  } else {
+    const result = cases[name].candidates.scalarProjectedValidator;
+    assert.equal(result.ok, false, name);
+    assert.equal(result.inputUnchanged, true, name);
+    assert.deepEqual(
+      result.diagnostics,
+      {
+        count: 1,
+        truncated: false,
+        entries: [
+          {
+            code: "VALIDATION",
+            pointer: "",
+            message: `a.${key} is not a function`,
+          },
+        ],
+      },
+      name,
+    );
+  }
 }
 const signedZeroBytes = Buffer.from(
   '{"openapi":"3.1.0","info":{"title":"Signed zero","version":"1.0.0"},"paths":{},"x-number":-0}',
@@ -310,6 +342,34 @@ const upgrades = {
   multi: conversion(form, packages.scalar),
   tsvAndNullable: conversion(tsv, packages.scalar),
 };
+
+const yamlResponse = (status) =>
+  Buffer.from(`openapi: 3.1.0
+info: {title: Synthetic probe, version: "1.0.0"}
+paths:
+  /items:
+    get:
+      operationId: getItems
+      responses:
+        ${status}: {description: Synthetic}
+`);
+await probe("yamlQuotedResponseKey", yamlResponse('"200"'), null, {
+  format: "yaml",
+});
+assertProjectedPass("yamlQuotedResponseKey", 0);
+assert.equal(
+  cases.yamlQuotedResponseKey.sourceDigest,
+  digest(
+    canonical({ ...v31(), paths: { "/items": { get: v3op("getItems") } } }),
+  ),
+);
+await probe(
+  "yamlUnquotedResponseKey",
+  yamlResponse("200"),
+  "YAML_NON_STRING_KEY",
+  { format: "yaml" },
+);
+assert.equal(cases.yamlUnquotedResponseKey.candidates, null);
 
 const yamlSources = {
   alias: ["x-anchor: &example {ok: true}\nx-alias: *example", "YAML_ALIAS"],
@@ -323,6 +383,15 @@ const yamlSources = {
   explicitMergeTag: ["x-map: {!!merge '<<': {ok: true}}", "YAML_PARSE"],
   customTag: ["x-tag: !synthetic 'text'", "YAML_PARSE"],
   nonfinite: ["x-number: .inf", "NON_JSON_VALUE"],
+  booleanKey: ["x-map: {true: value}", "YAML_NON_STRING_KEY"],
+  nullKey: ["x-map: {null: value}", "YAML_NON_STRING_KEY"],
+  floatKey: ["x-map: {1.5: value}", "YAML_NON_STRING_KEY"],
+  sequenceKey: ["x-map: {? [synthetic, key] : value}", "YAML_NON_STRING_KEY"],
+  mappingKey: ["x-map: {? {synthetic: key} : value}", "YAML_NON_STRING_KEY"],
+  mixedNumericAndStringKeys: [
+    'x-map: {200: one, "200": two}',
+    "YAML_NON_STRING_KEY",
+  ],
   multipleDocuments: ["x-value: 1\n---\nx-value: 2", "YAML_PARSE"],
 };
 const yamlProbes = {};

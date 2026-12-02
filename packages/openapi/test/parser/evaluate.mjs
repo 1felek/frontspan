@@ -7,6 +7,7 @@ import { readFileSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 import process from "node:process";
 import { fileURLToPath, URL } from "node:url";
+import { readFixture } from "./admission.mjs";
 
 const pins = {
   "@scalar/openapi-validator": "0.1.29",
@@ -32,6 +33,26 @@ const core = realpathSync(
 );
 const worker = fileURLToPath(new URL("./worker.mjs", import.meta.url));
 const lockBytes = readFileSync(join(install, "package-lock.json"));
+assert(
+  lockBytes.equals(
+    readFileSync(new URL("./comparator-lock.json", import.meta.url)),
+  ),
+  "isolated install must use the archived comparator lockfile",
+);
+const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
+const corpusInventory = readFileSync(
+  new URL("./corpus.sha256", import.meta.url),
+  "utf8",
+);
+for (const line of corpusInventory.trim().split("\n")) {
+  const match =
+    /^([a-f0-9]{64}) {2}((?:catalog-order|edge-cases)\/[a-zA-Z0-9.-]+)$/u.exec(
+      line,
+    );
+  assert(match, "invalid checked-in corpus digest entry");
+  const [, expected, name] = match;
+  assert.equal(sha256(readFixture(join(fixtures, name))), expected, name);
+}
 const lock = JSON.parse(lockBytes);
 assert.deepEqual(lock.packages[""].dependencies, pins);
 const installed = Object.entries(lock.packages)
@@ -53,7 +74,6 @@ const installed = Object.entries(lock.packages)
       peers: manifest.peerDependencies ?? {},
     };
   });
-const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const timeoutMs = 15_000;
 const maxOldSpaceMiB = 128;
 const maxBuffer = 1024 * 1024;

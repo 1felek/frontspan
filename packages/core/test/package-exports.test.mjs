@@ -110,6 +110,25 @@ test("NodeNext consumers can use the package's IR and strict JSON declarations",
   );
 }, 15_000);
 
+test("NodeNext CommonJS consumers cannot type-check imports of the ESM-only subpath", () => {
+  const entry = join(consumer, "commonjs.cts");
+  writeFileSync(
+    entry,
+    'import strictJson = require("@frontspan/core/strict-json");\nvoid strictJson;\n',
+  );
+  const program = ts.createProgram([entry], {
+    module: ts.ModuleKind.NodeNext,
+    strict: true,
+    noEmit: true,
+    types: [],
+  });
+  const diagnostics = ts.getPreEmitDiagnostics(program);
+  expect(diagnostics.map(({ code }) => code)).toEqual([2307]);
+  expect(String(diagnostics[0].messageText)).toContain(
+    "@frontspan/core/strict-json",
+  );
+});
+
 test("browser-style bundler resolution sees root types but not strict JSON", () => {
   function resolve(name) {
     return ts.resolveModuleName(
