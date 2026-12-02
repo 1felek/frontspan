@@ -20,6 +20,12 @@ The authored loader never resolves or reads environment values, imports contract
 
 The read limits are 256 KiB per JSON document, 8 MiB total, 64 nested JSON containers, and 1,024 enumerated directory entries. The loader confines canonical project-relative inputs to the supplied root, rejects symbolic links beneath it, and checks regular file identity and metadata around reads. It is not a filesystem sandbox or a coherent multi-file snapshot against concurrent hostile local writers. Treat the explicit project root and its filesystem as local trust boundaries.
 
+## Contract IR and strict JSON
+
+Import the neutral [IR v1](../../docs/specifications/IR-V1.md) contracts as types from `@frontspan/core`. The root entry point has no runtime exports.
+
+From Node ESM, import `parseStrictJson` and `StrictJsonError` from `@frontspan/core/strict-json`. The parser accepts text and returns an `unknown` JSON value. It does not perform contract validation or bound the input byte size; callers are responsible for both. Parse errors retain the existing fixed message, error code, and safe array-index pointer prefix without exposing object keys or authored values.
+
 ## Offline effective configuration (CFG-02)
 
 `loadEffectiveConfig(projectRoot, { evidence, profile?, environmentProfile? })` is available from the same Node-only config entry point. Supply `FrozenPresetEvidence[]` from a trusted caller, or `[]` when there are no required presets. Each record contains `package`, exact `version`, `packageDirectory` (canonical, project-relative, with no symlinks) and `expectedDigest` (`sha256:` plus 64 lowercase hex digits). Supply the **separately approved digest of the file bytes**, not a digest computed from the installation under examination. Core does not invoke a package manager, read a lockfile, or accept evidence from authored JSON. Up to 512 presets are supported; the preset read phase has its own 8 MiB total budget. CLI/package-manager adapters must establish frozen-install identity and provide canonical install directories in a supported layout.

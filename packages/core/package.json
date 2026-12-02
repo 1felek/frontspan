@@ -27,6 +27,14 @@
         "import": "./dist/writer-api.js"
       }
     },
+    "./strict-json": {
+      "node": {
+        "import": {
+          "types": "./dist/strict-json.d.ts",
+          "default": "./dist/strict-json.js"
+        }
+      }
+    },
     "./schemas/*.schema.json": "./dist/schemas/*.schema.json"
   },
   "scripts": {
