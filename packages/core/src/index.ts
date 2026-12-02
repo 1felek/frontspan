@@ -14,3 +14,22 @@ export type {
   RootConfig,
   ValueRef,
 } from "./config-types.js";
+export type {
+  ContractIR,
+  Diagnostic,
+  ExposedContract,
+  Id,
+  Json,
+  Media,
+  Origin,
+  Parameter,
+  Pointer,
+  Primitive,
+  Response,
+  SchemaId,
+  SchemaNode,
+  SecurityAlternative,
+  SecurityScheme,
+  SourceContract,
+  SourceOperation,
+} from "./ir-types.js";

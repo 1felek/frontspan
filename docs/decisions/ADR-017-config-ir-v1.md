@@ -21,6 +21,10 @@ The caller supplies explicit, package-manager-neutral frozen-install evidence: o
 
 This provides local consistency, not enterprise enforcement: core cannot establish who approved the supplied evidence. An editable project cannot serve as its own external trust root. Protected CI/deployment must independently provide the required identities/digests, reject removal of a required preset, and enforce effective policy at build/server startup and actual destinations at runtime (see [governance v1](../specifications/PROXY-GOVERNANCE-V1.md)). No such adapter, protected service or runtime enforcement is introduced here.
 
+## Accepted addendum — Sprint 2 offline import (#45–#46)
+
+See the [Sprint 2 import addendum](ADR-017-sprint-02-import-addendum.md) for the approved Core and OpenAPI boundaries, operation-scoped findings and resolver ceilings. It does not approve production parser adoption.
+
 ## Alternatives
 
 One giant config complicates edits; executable TS config weakens Studio roundtrip and introduces evaluation. Wildcard selection can silently expose newly imported operations. Unrestricted deep merge risks policy downgrade; restrictive field-specific merge avoids ambiguity. Reusing OpenAPI as public model cannot represent independent exposed contracts. Full dereference loses identity/cycles. Arbitrary JSON Schema support cannot be claimed without faithful transport and validator behavior.
