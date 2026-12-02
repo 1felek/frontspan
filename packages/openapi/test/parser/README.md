@@ -67,7 +67,7 @@ The report JSON keeps raw and canonical digests, results, gates, observed candid
 
 A second isolated install used only the two split-candidate roots: `npm install --save-exact --offline --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org --cache=../issue-45-parser-eval/npm-cache @scalar/openapi-validator@0.1.29 js-yaml@5.5.0`. `npm ls --all --json` passed. Its 18 root/subtree records matched the executed comparator lock by version, integrity, license and dependency edges. The two-root lock SHA-256 is `fa34361b410b6c92dcf4aba119a5a9406af68cc98d64204dacfeda486fef8bb5`.
 
-- **YAML-only production recommendation:** `js-yaml@5.5.0` → `argparse@3.0.4`; both still awaiting production approval.
+- **Approved for bounded YAML decoding only:** `js-yaml@5.5.0` → `argparse@3.0.4`. The production decoder and its workspace lock change are not part of #45. This is neither structural-validator approval nor approval to merge an implementation head.
 - **Not recommended for adoption:** `@scalar/openapi-validator@0.1.29`; its resolved closure was `@scalar/helpers@0.21.0`, `@scalar/json-schema-validator@0.1.28`, `@scalar/types@0.34.1`, `ajv@8.20.0`, `ajv-draft-04@1.0.0`, `ajv-formats@3.0.1`, `fast-deep-equal@3.1.3`, `fast-uri@3.1.9`, `json-schema-traverse@1.0.0`, `nanoid@6.0.2`, `require-from-string@2.0.2`, `tagged-tag@1.0.0`, `type-fest@5.10.0`, `yaml@2.9.1`, and `zod@4.6.7`.
 
 Full executed comparator graph:
