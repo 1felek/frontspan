@@ -4,31 +4,34 @@ Evaluation only. Run against Agent C's synthetic `fixtures/contracts` corpus, no
 
 ## Reproduce
 
-Use npm 11.19.1 on Node 24.22.3 for the isolated install. `comparator-manifest.json` and `comparator-lock.json` are copies for replay only, not workspace metadata. The supervisor checks the exact lock bytes and `corpus.sha256` before running. Use Agent C's #48 fixture tree as the corpus; until its immutable revision is published, exact replay uses the fingerprinted #48 worktree shown below. Do not substitute different fixture bytes or publish a second canonical corpus in #45.
+Use npm 11.19.1 on Node 24.22.3 for the isolated install. `comparator-manifest.json` and `comparator-lock.json` are copies for replay only, not workspace metadata. The corpus is C's published [#48 fixture tree at `19f5aaf520b6a4e4608c29d36046cb2af5bcc97f`](https://github.com/1felek/frontspan/tree/19f5aaf520b6a4e4608c29d36046cb2af5bcc97f/fixtures/contracts). Extract only `fixtures/contracts`, not selector code. The supervisor checks the exact lock bytes and all 16 fixture digests in `corpus.sha256` before running.
 
 ```sh
-mkdir -p .cache/issue-45-parser-eval
-cp .cache/frontspan-worktrees/issue-45/packages/openapi/test/parser/comparator-manifest.json .cache/issue-45-parser-eval/package.json
-cp .cache/frontspan-worktrees/issue-45/packages/openapi/test/parser/comparator-lock.json .cache/issue-45-parser-eval/package-lock.json
-cd .cache/issue-45-parser-eval
+# From a clean checkout of the PR #50 head.
+mkdir -p .cache/issue-45-published-corpus .cache/issue-45-published-replay
+git fetch origin 19f5aaf520b6a4e4608c29d36046cb2af5bcc97f
+git archive 19f5aaf520b6a4e4608c29d36046cb2af5bcc97f fixtures/contracts | tar -xf - -C .cache/issue-45-published-corpus
+cp packages/openapi/test/parser/comparator-manifest.json .cache/issue-45-published-replay/package.json
+cp packages/openapi/test/parser/comparator-lock.json .cache/issue-45-published-replay/package-lock.json
+cd .cache/issue-45-published-replay
 npm ci --ignore-scripts --no-audit --no-fund \
   --registry=https://registry.npmjs.org --cache=./npm-cache --fetch-retries=0 --fetch-timeout=12000
 npm ls --all --json > npm-ls.json
 cd ../..
 
-# First link existing workspace dependencies and build core in the #45 worktree.
-pnpm --dir .cache/frontspan-worktrees/issue-45 install --offline --frozen-lockfile
-pnpm --dir .cache/frontspan-worktrees/issue-45 --filter @frontspan/core build
+# With Node 26.13.1 selected, link the existing workspace dependencies and build core.
+pnpm install --frozen-lockfile
+pnpm --filter @frontspan/core build
 
-# Run from the primary checkout with each Node binary.
-NODE_DISABLE_COMPILE_CACHE=1 node .cache/frontspan-worktrees/issue-45/packages/openapi/test/parser/evaluate.mjs \
-  .cache/issue-45-parser-eval .cache/frontspan-worktrees/issue-48/fixtures/contracts \
-  > .cache/issue-45-parser-eval/node-24.22.3.json
-NODE_DISABLE_COMPILE_CACHE=1 "$HOME/.nvm/versions/node/v26.13.1/bin/node" .cache/frontspan-worktrees/issue-45/packages/openapi/test/parser/evaluate.mjs \
-  .cache/issue-45-parser-eval .cache/frontspan-worktrees/issue-48/fixtures/contracts \
-  > .cache/issue-45-parser-eval/node-26.13.1.json
+# Use each Node binary (adjust the paths for your Node installation).
+NODE_DISABLE_COMPILE_CACHE=1 "$HOME/.nvm/versions/node/v24.22.3/bin/node" packages/openapi/test/parser/evaluate.mjs \
+  .cache/issue-45-published-replay .cache/issue-45-published-corpus/fixtures/contracts \
+  > .cache/issue-45-published-replay/node-24.22.3.json
+NODE_DISABLE_COMPILE_CACHE=1 "$HOME/.nvm/versions/node/v26.13.1/bin/node" packages/openapi/test/parser/evaluate.mjs \
+  .cache/issue-45-published-replay .cache/issue-45-published-corpus/fixtures/contracts \
+  > .cache/issue-45-published-replay/node-26.13.1.json
 
-cd .cache/issue-45-parser-eval
+cd .cache/issue-45-published-replay
 node -e 'const assert = require("node:assert/strict"); const {node: a, ...x} = require("./node-24.22.3.json"); const {node: b, ...y} = require("./node-26.13.1.json"); assert.deepEqual(x, y); console.log(a, b, "reports equal except Node version")'
 ```
 
