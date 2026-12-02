@@ -1,0 +1,37 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Synthetic catalog and orders",
+    "version": "1.0.0"
+  },
+  "paths": {
+    "/orders": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "Inline map entry",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Labels/properties/sku~1~0short"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Labels": {
+        "type": "object",
+        "properties": {
+          "sku/~short": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

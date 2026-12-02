@@ -1,0 +1,109 @@
+{
+  "scope": "Synthetic inputs and expected assertions; dialect support is not certified by this corpus.",
+  "cases": [
+    {
+      "id": "catalog-order",
+      "requirements": ["OAS-01", "OAS-04", "OAS-07"],
+      "stage": "integration",
+      "inputs": [
+        {
+          "dialect": "2.0",
+          "json": "contracts/catalog-order/swagger-2.0.json",
+          "yaml": "contracts/catalog-order/swagger-2.0.yaml"
+        },
+        {
+          "dialect": "3.0.3",
+          "json": "contracts/catalog-order/openapi-3.0.json",
+          "yaml": "contracts/catalog-order/openapi-3.0.yaml"
+        },
+        {
+          "dialect": "3.1.0",
+          "json": "contracts/catalog-order/openapi-3.1.json",
+          "yaml": "contracts/catalog-order/openapi-3.1.yaml"
+        }
+      ],
+      "expected": "expected/ir/catalog-order.selection.json"
+    },
+    {
+      "id": "schema-edges",
+      "requirements": ["OAS-06", "OAS-07"],
+      "stage": "integration",
+      "dialect": "3.1.0",
+      "input": "contracts/edge-cases/schema-edges.openapi-3.1.json",
+      "expected": "expected/ir/schema-edges.selection.json"
+    },
+    {
+      "id": "unsupported-schema",
+      "requirements": ["OAS-06", "OAS-08"],
+      "stage": "integration",
+      "dialect": "3.1.0",
+      "input": "contracts/edge-cases/unsupported-schema.openapi-3.1.json",
+      "expected": "expected/diagnostics/unsupported-schema.json"
+    },
+    {
+      "id": "path-item-alias",
+      "requirements": ["OAS-03", "OAS-07"],
+      "stage": "integration",
+      "dialect": "3.1.0",
+      "input": "contracts/edge-cases/path-item-alias.openapi-3.1.json",
+      "expected": "expected/diagnostics/path-item-alias.json"
+    },
+    {
+      "id": "selection-only",
+      "requirements": ["OAS-04", "OAS-06", "OAS-07"],
+      "stage": "select",
+      "input": "../packages/openapi/test/select/select.test.ts",
+      "expected": "expected/diagnostics/selection.json"
+    },
+    {
+      "id": "broken-ref",
+      "requirements": ["OAS-03"],
+      "stage": "resolve",
+      "dialect": "3.1.0",
+      "input": "contracts/edge-cases/broken-ref.openapi-3.1.json",
+      "expectedDiagnosticCodes": ["REF_UNRESOLVED"]
+    },
+    {
+      "id": "escaped-pointer",
+      "requirements": ["OAS-03"],
+      "stage": "resolve",
+      "dialect": "3.1.0",
+      "input": "contracts/edge-cases/escaped-pointer.openapi-3.1.json",
+      "expectedTargetPointer": "/components/schemas/Labels/properties/sku~1~0short"
+    },
+    {
+      "id": "local-ref",
+      "requirements": ["OAS-05"],
+      "stage": "resolve",
+      "dialect": "3.1.0",
+      "input": "contracts/edge-cases/local-ref.openapi-3.1.json",
+      "supportingInputs": ["contracts/edge-cases/local-models.json"],
+      "expected": "Denied with no allowed local root; an explicitly approved fixture root permits the local reference and its recursive edge."
+    },
+    {
+      "id": "forbidden-ref",
+      "requirements": ["OAS-05"],
+      "stage": "resolve",
+      "dialect": "3.1.0",
+      "input": "contracts/edge-cases/forbidden-ref.openapi-3.1.json",
+      "expectedDiagnosticCodes": ["REF_FORBIDDEN"],
+      "expectedNetworkRequests": 0
+    },
+    {
+      "id": "unsupported-dialect",
+      "requirements": ["OAS-08"],
+      "stage": "parse",
+      "dialect": "3.2.0",
+      "input": "contracts/edge-cases/unsupported-dialect.openapi-3.2.json",
+      "expectedDiagnosticCodes": ["OAS_UNSUPPORTED_VERSION"]
+    },
+    {
+      "id": "form-data",
+      "requirements": ["OAS-02"],
+      "stage": "adapter-evaluation",
+      "dialect": "2.0",
+      "input": "contracts/edge-cases/form-data.swagger-2.0.json",
+      "expected": "Preserve the repeated form field, required file and binary response or report the unsupported conversion explicitly; never coerce to JSON."
+    }
+  ]
+}
