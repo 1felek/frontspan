@@ -1,0 +1,25 @@
+{
+  "resourceId": "path-item-alias",
+  "sharedOperationPointer": "/components/pathItems/SharedItems/get",
+  "allowedSelection": {
+    "id": "catalog.items",
+    "method": "GET",
+    "path": "/items",
+    "operationId": "[\"path-item-alias\",\"GET\",\"/items\"]",
+    "responseKind": "empty",
+    "success": ["204"]
+  },
+  "blockedSelection": {
+    "id": "catalog.preview",
+    "method": "GET",
+    "path": "/items-preview",
+    "operationId": "[\"path-item-alias\",\"GET\",\"/items-preview\"]",
+    "responseKind": "empty"
+  },
+  "expectedFailure": {
+    "phase": "select",
+    "severity": "error",
+    "code": "IR_UNSUPPORTED_OPERATION",
+    "endpointId": "catalog.preview"
+  }
+}

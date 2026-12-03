@@ -1,0 +1,20 @@
+{
+  "openapi": "3.1.0",
+  "info": { "title": "Synthetic Path Item aliases", "version": "1.0.0" },
+  "paths": {
+    "/items": { "$ref": "#/components/pathItems/SharedItems" },
+    "/items-preview": {
+      "$ref": "#/components/pathItems/SharedItems",
+      "parameters": [
+        { "name": "view", "in": "query", "schema": { "type": "string" } }
+      ]
+    }
+  },
+  "components": {
+    "pathItems": {
+      "SharedItems": {
+        "get": { "responses": { "204": { "description": "No content" } } }
+      }
+    }
+  }
+}

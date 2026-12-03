@@ -1,0 +1,144 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Synthetic catalog and orders",
+    "version": "1.0.0"
+  },
+  "paths": {
+    "/directional": {
+      "post": {
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "2XX": {
+            "description": "Other success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Other status",
+            "headers": {
+              "X-Trace": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Payload"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Envelope": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Payload"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "choice": {
+                "$ref": "#/components/schemas/Choice"
+              }
+            }
+          }
+        ]
+      },
+      "Payload": {
+        "type": "object",
+        "required": ["serverId", "clientNote"],
+        "properties": {
+          "serverId": {
+            "type": "string",
+            "readOnly": true
+          },
+          "clientNote": {
+            "type": "string",
+            "writeOnly": true
+          },
+          "labels": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/Label"
+            }
+          }
+        }
+      },
+      "Label": {
+        "anyOf": [
+          {
+            "type": "integer"
+          },
+          {
+            "type": ["string", "null"]
+          }
+        ]
+      },
+      "Choice": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/Physical"
+          },
+          {
+            "$ref": "#/components/schemas/Digital"
+          }
+        ],
+        "discriminator": {
+          "propertyName": "kind",
+          "mapping": {
+            "physical": "#/components/schemas/Physical",
+            "digital": "#/components/schemas/Digital"
+          }
+        }
+      },
+      "Physical": {
+        "type": "object",
+        "required": ["kind"],
+        "properties": {
+          "kind": {
+            "const": "physical"
+          }
+        }
+      },
+      "Digital": {
+        "type": "object",
+        "required": ["kind"],
+        "properties": {
+          "kind": {
+            "const": "digital"
+          }
+        }
+      }
+    }
+  }
+}
