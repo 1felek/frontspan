@@ -9,6 +9,10 @@ import type {
 import { decodeDocument, DecodeError } from "./decode.mjs";
 import { createLocalReader, rootDocumentId } from "./local-files.mjs";
 import { ResolutionError, resolveGraph } from "./references.js";
+import {
+  createSwaggerValidator,
+  SwaggerValidationError,
+} from "./swagger-validator.mjs";
 
 export const ceilings = Object.freeze({
   documentBytes: 1024 ** 2,
@@ -30,12 +34,29 @@ type LocalRequest = Readonly<{
   limits?: Partial<Limits>;
 }>;
 
-// A trusted implementation must validate against the original bundled dialect
-// without upgrading, dereferencing, mutating, or independently loading anything.
-// No production validator is registered by this slice.
+type Raw = ReturnType<ReturnType<typeof createLocalReader>["readRoot"]>;
+
+// Trusted stage seam for tests and the dedicated production adapter below.
 type OriginalValidator = (
-  input: Readonly<{ document: Json; dialect: Dialect }>,
+  input: Readonly<{ document: Json; dialect: Dialect; raw: Raw }>,
 ) => boolean;
+
+export function importSwaggerOffline(
+  request: LocalRequest,
+): Result<ResolvedInput> {
+  try {
+    const validate = createSwaggerValidator();
+    return resolveOffline(request, ({ raw }) => validate(raw), true);
+  } catch (error) {
+    if (error instanceof SwaggerValidationError)
+      return failure(error.code, "parse", error.message);
+    return failure(
+      "OAS_VALIDATOR_UNAVAILABLE",
+      "parse",
+      "The Swagger validator sandbox is unavailable.",
+    );
+  }
+}
 
 function failure(
   code: string,
@@ -77,6 +98,7 @@ function freezeDocument(value: Json): void {
 export function resolveOffline(
   request: LocalRequest,
   validateOriginal: OriginalValidator | undefined,
+  swaggerOnly = false,
 ): Result<ResolvedInput> {
   if (typeof validateOriginal !== "function") {
     return failure(
@@ -108,6 +130,7 @@ export function resolveOffline(
   }
 
   let phase: Diagnostic["phase"] = "load";
+  let workerFailure: SwaggerValidationError | undefined;
   try {
     const reader = createLocalReader(
       request.rootFile,
@@ -115,7 +138,7 @@ export function resolveOffline(
       limits,
     );
     let remainingNodes = limits.nodes;
-    type Raw = ReturnType<typeof reader.readRoot>;
+
     function decode(raw: Raw): ResolvedDocument {
       const { json, nodes } = decodeDocument(raw.bytes, raw.format, {
         ...limits,
@@ -128,6 +151,13 @@ export function resolveOffline(
     const rawRoot = reader.readRoot();
     phase = "parse";
     const root = decode(rawRoot);
+    if (swaggerOnly && rootDialect(root.json) !== "2.0") {
+      return failure(
+        "OAS_UNSUPPORTED_DIALECT",
+        "parse",
+        "Only original Swagger 2.0 documents are supported for import.",
+      );
+    }
     const dialect = rootDialect(root.json);
     if (!dialect) {
       return failure(
@@ -136,7 +166,9 @@ export function resolveOffline(
         "Document does not declare a supported original OpenAPI version.",
       );
     }
-    if (validateOriginal({ document: root.json, dialect }) !== true) {
+    if (
+      validateOriginal({ document: root.json, dialect, raw: rawRoot }) !== true
+    ) {
       return failure(
         "OAS_ORIGINAL_INVALID",
         "parse",
@@ -172,14 +204,19 @@ export function resolveOffline(
           (Object.hasOwn(document.json, "openapi") ||
             Object.hasOwn(document.json, "swagger"))
         ) {
+          if (swaggerOnly && rootDialect(document.json) !== "2.0") {
+            throw new ResolutionError("OAS_UNSUPPORTED_DIALECT");
+          }
           try {
             if (
               rootDialect(document.json) !== dialect ||
-              validateOriginal({ document: document.json, dialect }) !== true
+              validateOriginal({ document: document.json, dialect, raw }) !==
+                true
             ) {
               throw new ResolutionError("REF_DOCUMENT_VALIDATION");
             }
-          } catch {
+          } catch (error) {
+            if (error instanceof SwaggerValidationError) workerFailure = error;
             throw new ResolutionError("REF_DOCUMENT_VALIDATION");
           }
         }
@@ -189,9 +226,14 @@ export function resolveOffline(
     );
     return { ok: true, value, diagnostics: [] };
   } catch (error) {
+    if (workerFailure)
+      return failure(workerFailure.code, phase, workerFailure.message);
     if (error instanceof DecodeError)
       return failure(`OAS_${error.code}`, "parse", error.message);
-    if (error instanceof ResolutionError)
+    if (
+      error instanceof ResolutionError ||
+      error instanceof SwaggerValidationError
+    )
       return failure(error.code, phase, error.message);
     return failure(
       "OAS_IMPORT_FAILED",

@@ -1,0 +1,2 @@
+# Official Swagger schema: preserve its reviewed byte digest.
+packages/openapi/src/resolve/swagger-2.0.schema.json
