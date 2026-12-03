@@ -118,6 +118,36 @@ it("keeps Swagger body/response media, collection serialization, headers and bin
   expect(schemas[header].constraints).toEqual({ minimum: 0 });
 });
 
+it("preserves Swagger response arrays with no items constraint", () => {
+  const result = normalize(
+    resolved(
+      {
+        swagger: "2.0",
+        produces: ["application/json"],
+        paths: {
+          "/orders": {
+            get: {
+              responses: {
+                "200": { description: "OK", schema: { type: "array" } },
+              },
+            },
+          },
+        },
+      },
+      [],
+      "2.0",
+    ),
+  );
+  if (!result.ok) throw new Error(JSON.stringify(result.diagnostics));
+  const schema =
+    result.value.catalog.schemas[
+      id("/paths/~1orders/get/responses/200/schema")
+    ];
+  expect(schema.types).toEqual(["array"]);
+  expect(schema).not.toHaveProperty("items");
+  expect(result.diagnostics).toEqual([]);
+});
+
 it("diagnoses Swagger formData and unrepresentable collection encodings without substituting a schema", () => {
   const result = normalize(
     resolved(

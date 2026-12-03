@@ -239,6 +239,7 @@ export class Schemas {
       ctx.boolean(schema[nullableKey], child(at, nullableKey), false);
     if (
       !ctx.jsonSchema &&
+      !ctx.swagger &&
       schema.type === "array" &&
       schema.items === undefined
     ) {

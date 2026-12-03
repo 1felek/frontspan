@@ -505,6 +505,36 @@ describe("source operation catalog (synthetic resolved rows)", () => {
     expect(array.items).toBe(schema(`${root}/post/parameters/0/schema/items`));
   });
 
+  it("derives scalar bounds from conjunctions and unions without assuming a bound for open branches", () => {
+    const input = (schema: Json) =>
+      resolved({
+        openapi: "3.1.0",
+        paths: {
+          "/query": {
+            get: {
+              parameters: [{ name: "q", in: "query", schema }],
+              responses: { "200": ok },
+            },
+          },
+        },
+      });
+    const supported: Json[] = [
+      { allOf: [{ type: "string" }, { minLength: 1 }] },
+      { anyOf: [{ const: "blue" }, { const: "green" }] },
+      {
+        type: "array",
+        items: { oneOf: [{ const: "blue" }, { const: "green" }] },
+      },
+    ];
+    for (const schema of supported) {
+      expect(catalog(input(schema)).value.operationFindings).toEqual([]);
+    }
+    const unbounded = catalog(input({ anyOf: [{ type: "string" }, {}] }));
+    expect(unbounded.value.operationFindings).toMatchObject([
+      { operationId: id("GET", "/query") },
+    ]);
+  });
+
   it("rejects a malformed inherited declaration even when the operation overrides it", () => {
     const query = { name: "q", in: "query" };
     const op = {

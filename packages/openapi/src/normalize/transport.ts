@@ -58,46 +58,59 @@ function unsupportedLiteralShape(node: SchemaNode, scalar: boolean): boolean {
   );
 }
 
+function boundedShapes(
+  schemas: Record<string, SchemaNode>,
+): ReadonlySet<string> {
+  const proven = new Set<string>();
+  const dependents = new Map<string, { id: string; remaining: number }[]>();
+  const whenBounded = (id: string, edges: readonly string[]) => {
+    const inputs = new Set(edges);
+    if (!inputs.size) return;
+    const rule = { id, remaining: inputs.size };
+    for (const edge of inputs) {
+      const waiting = dependents.get(edge) ?? [];
+      waiting.push(rule);
+      dependents.set(edge, waiting);
+    }
+  };
+  for (const node of Object.values(schemas)) {
+    if (
+      node.types?.length ||
+      node.const !== undefined ||
+      node.enum?.length ||
+      node.booleanSchema === false
+    ) {
+      proven.add(node.id);
+      continue;
+    }
+    // A conjunction needs one concrete bound; a union needs one in every branch.
+    if (node.ref !== undefined) whenBounded(node.id, [node.ref]);
+    for (const edge of node.allOf ?? []) whenBounded(node.id, [edge]);
+    whenBounded(node.id, node.anyOf ?? []);
+    whenBounded(node.id, node.oneOf ?? []);
+  }
+  // Iterating the growing set propagates bounds without recursion. A bare cycle
+  // cannot prove its own bound.
+  for (const edge of proven) {
+    for (const rule of dependents.get(edge) ?? []) {
+      if (--rule.remaining === 0) proven.add(rule.id);
+    }
+  }
+  return proven;
+}
+
 export function diagnoseParameterShapes(
   ctx: Context,
   source: SourceContract,
   schemas: Record<string, SchemaNode>,
 ): void {
   const checked = new Map<string, boolean>();
-  const declared = new Map<string, boolean>();
-  // A known wire shape needs a concrete bound, not just absence of conflicting keywords.
-  const hasShape = (id: string): boolean => {
-    const chain = new Set<string>();
-    let proven = false;
-    for (
-      let next: string | undefined = id;
-      next !== undefined && !chain.has(next);
-    ) {
-      const known = declared.get(next);
-      if (known !== undefined) {
-        proven = known;
-        break;
-      }
-      chain.add(next);
-      const node: SchemaNode = schemas[next];
-      if (
-        node.types?.length ||
-        node.const !== undefined ||
-        node.enum?.length ||
-        node.booleanSchema === false
-      ) {
-        proven = true;
-        break;
-      }
-      next = node.ref;
-    }
-    for (const edge of chain) declared.set(edge, proven);
-    return proven;
-  };
+  const bounded = boundedShapes(schemas);
   const incompatible = (schema: string, scalar: boolean): boolean => {
     const identity = JSON.stringify([schema, scalar]);
     const previous = checked.get(identity);
     if (previous !== undefined) return previous;
+    if (!bounded.has(schema)) return true;
     const seen = new Set<string>();
     const pending = [{ id: schema, scalar }];
     for (let i = 0; i < pending.length; i++) {
@@ -111,13 +124,15 @@ export function diagnoseParameterShapes(
         node.items !== undefined ||
         node.prefixItems !== undefined;
       if (
-        !hasShape(next.id) ||
         node.types?.includes("object") ||
         node.types?.includes("null") ||
         node.properties !== undefined ||
         unsupportedLiteralShape(node, next.scalar) ||
         (isArray &&
-          (next.scalar || !node.items || (node.types?.length ?? 0) > 1))
+          (next.scalar ||
+            !node.items ||
+            !bounded.has(node.items) ||
+            (node.types?.length ?? 0) > 1))
       ) {
         checked.set(identity, true);
         return true;
