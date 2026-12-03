@@ -1,0 +1,138 @@
+openapi: "3.1.0"
+info:
+  title: "Synthetic catalog and orders"
+  version: "1.0.0"
+security:
+  - CatalogKey: []
+paths:
+  "/catalog/items/{itemId}":
+    parameters:
+      - name: "itemId"
+        in: "path"
+        required: true
+        schema:
+          type: "string"
+    get:
+      operationId: "lookupItem"
+      tags:
+        - "catalog"
+      security: []
+      responses:
+        "200":
+          description: "Catalog item"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/CatalogItem"
+          headers:
+            "X-Trace":
+              description: "Synthetic trace identifier"
+              schema:
+                type: "string"
+        "404":
+          description: "Item not found"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/Problem"
+  "/orders":
+    post:
+      operationId: "submitOrder"
+      tags:
+        - "orders"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/OrderRequest"
+      responses:
+        "201":
+          description: "Created order"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/Order"
+        "400":
+          description: "Invalid order"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/Problem"
+  "/internal/audit":
+    get:
+      tags:
+        - "internal"
+      responses:
+        "200":
+          description: "Audit record"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/AuditRecord"
+components:
+  securitySchemes:
+    CatalogKey:
+      type: "apiKey"
+      in: "header"
+      name: "X-Catalog-Key"
+  schemas:
+    CatalogItem:
+      type: "object"
+      required:
+        - "id"
+        - "name"
+      properties:
+        id:
+          type: "string"
+        name:
+          type: "string"
+        category:
+          "$ref": "#/components/schemas/Category"
+    Category:
+      type: "object"
+      required:
+        - "id"
+      properties:
+        id:
+          type: "string"
+        children:
+          type: "array"
+          items:
+            "$ref": "#/components/schemas/Category"
+        featured:
+          "$ref": "#/components/schemas/CatalogItem"
+    OrderRequest:
+      type: "object"
+      required:
+        - "item"
+        - "quantity"
+      properties:
+        item:
+          "$ref": "#/components/schemas/CatalogItem"
+        quantity:
+          type: "integer"
+    Order:
+      type: "object"
+      required:
+        - "id"
+        - "item"
+      properties:
+        id:
+          type: "string"
+        item:
+          "$ref": "#/components/schemas/CatalogItem"
+    Problem:
+      type: "object"
+      required:
+        - "message"
+      properties:
+        message:
+          type: "string"
+    AuditRecord:
+      type: "object"
+      required:
+        - "sequence"
+      properties:
+        sequence:
+          type: "integer"

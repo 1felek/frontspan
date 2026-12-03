@@ -1,0 +1,8 @@
+{
+  "openapi": "3.2.0",
+  "info": {
+    "title": "Synthetic catalog and orders",
+    "version": "1.0.0"
+  },
+  "paths": {}
+}

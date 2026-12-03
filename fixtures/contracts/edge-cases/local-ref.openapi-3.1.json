@@ -1,0 +1,28 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Synthetic catalog and orders",
+    "version": "1.0.0"
+  },
+  "paths": {
+    "/orders": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "Local model",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./local-models.json#/$defs/Order"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {}
+  }
+}

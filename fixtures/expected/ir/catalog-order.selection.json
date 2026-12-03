@@ -1,0 +1,46 @@
+{
+  "resourceId": "catalog-order",
+  "selected": [
+    {
+      "id": "catalog.getItem",
+      "method": "GET",
+      "path": "/catalog/items/{itemId}",
+      "originalOperationId": "lookupItem",
+      "success": ["200"],
+      "errors": ["404"],
+      "responseMedia": ["application/json"],
+      "responseHeaders": ["X-Trace"],
+      "parameters": ["itemId"],
+      "security": []
+    },
+    {
+      "id": "orders.create",
+      "method": "POST",
+      "path": "/orders",
+      "originalOperationId": "submitOrder",
+      "success": ["201"],
+      "errors": ["400"],
+      "responseMedia": ["application/json"],
+      "requestMedia": ["application/json"],
+      "requestRequired": true,
+      "parameters": [],
+      "security": [{ "CatalogKey": [] }]
+    }
+  ],
+  "unselected": [{ "method": "GET", "path": "/internal/audit" }],
+  "retainedNamedSchemas": [
+    "CatalogItem",
+    "Category",
+    "Order",
+    "OrderRequest",
+    "Problem"
+  ],
+  "omittedNamedSchemas": ["AuditRecord"],
+  "referencePaths": [
+    ["CatalogItem", "category", "Category"],
+    ["Category", "children", "items", "Category"],
+    ["Category", "featured", "CatalogItem"],
+    ["Order", "item", "CatalogItem"],
+    ["OrderRequest", "item", "CatalogItem"]
+  ]
+}
