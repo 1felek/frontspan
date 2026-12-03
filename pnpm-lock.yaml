@@ -6,6 +6,19 @@ settings:
 
 overrides:
   js-yaml@5.5.0>argparse: 3.0.4
+  '@hyperjump/browser@1.6.0>@hyperjump/json-pointer': 1.1.4
+  '@hyperjump/browser@1.6.0>@hyperjump/uri': 1.4.1
+  '@hyperjump/browser@1.6.0>content-type': 1.0.5
+  '@hyperjump/json-schema@1.18.1>@hyperjump/json-pointer': 1.1.4
+  '@hyperjump/json-schema@1.18.1>@hyperjump/json-schema-formats': 1.2.0
+  '@hyperjump/json-schema@1.18.1>@hyperjump/pact': 1.5.1
+  '@hyperjump/json-schema@1.18.1>@hyperjump/uri': 1.4.1
+  '@hyperjump/json-schema@1.18.1>content-type': 1.0.5
+  '@hyperjump/json-schema@1.18.1>just-curry-it': 5.3.0
+  '@hyperjump/json-schema@1.18.1>uuid': 14.0.3
+  '@hyperjump/json-schema-formats@1.2.0>@hyperjump/uri': 2.0.2
+  '@hyperjump/json-schema-formats@1.2.0>idn-hostname': 16.0.4
+  idn-hostname@16.0.4>punycode: 2.3.1
 
 importers:
 
@@ -49,6 +62,12 @@ importers:
       '@frontspan/core':
         specifier: workspace:*
         version: link:../core
+      '@hyperjump/browser':
+        specifier: 1.6.0
+        version: 1.6.0
+      '@hyperjump/json-schema':
+        specifier: 1.18.1
+        version: 1.18.1(@hyperjump/browser@1.6.0)
       js-yaml:
         specifier: 5.5.0
         version: 5.5.0
@@ -119,6 +138,32 @@ packages:
   '@humanwhocodes/retry@0.4.3':
     resolution: {integrity: sha512-bV0Tgo9K4hfPCek+aMAn81RppFKv2ySDQeMoSZuvTASywNTnVJCArCZE2FWqpvIatKu7VMRLWlR1EazvVhDyhQ==}
     engines: {node: '>=18.18'}
+
+  '@hyperjump/browser@1.6.0':
+    resolution: {integrity: sha512-FcD0B9cOTIj8bJCrX7RtsLSnA2CrX43KCdaFOpS2cH9VnNMuKX4EJ3mgSdQFWF6vz/fbXUNYU1LpIYXYn3TTXA==}
+    engines: {node: '>=18.0.0'}
+
+  '@hyperjump/json-pointer@1.1.4':
+    resolution: {integrity: sha512-c6slpSqSiNL10JA78HdQOx50xaXHy1dKsPZOiEVjr/RqcVg5MgnWcP7vbvpxa42CD7pMkU6TtTCS+redjpjc2w==}
+
+  '@hyperjump/json-schema-formats@1.2.0':
+    resolution: {integrity: sha512-2nhOLInnldMRwyDWM43ciaX8vuxvOZNfqrouKCF1pwBZLS2mP6P1M++BB+y9WzX1aY8WZEXv5zgnnTgjxiHCRg==}
+    engines: {node: '>=22.12.0 <23 || >=24.0.0'}
+
+  '@hyperjump/json-schema@1.18.1':
+    resolution: {integrity: sha512-RJkZloGX6BupKOdkWINajsityuyn8RG9XZA1EbLf98HCEzfcWI9V7sSMpQOTOU/DrUY/0ceBNuw0VXAhnJE34Q==}
+    peerDependencies:
+      '@hyperjump/browser': ^1.6.0
+
+  '@hyperjump/pact@1.5.1':
+    resolution: {integrity: sha512-AmMAUpM5FzqMo5Ip4r9XQ7P8eAEuRlyeeMaOPqcv9ItS0Gogl+Sbod19CZZlzSO5n16SNPFijFwEwrid1eCY9Q==}
+
+  '@hyperjump/uri@1.4.1':
+    resolution: {integrity: sha512-AvzrZhbAXctdMe1WQXKtfymmK+nSTVE3f2edfMdAt4QwK8147HKPH+vr5AyzjEgReFetX5x5NGtIBYy/NO4tNQ==}
+
+  '@hyperjump/uri@2.0.2':
+    resolution: {integrity: sha512-gNQzKwYQzfYWVV8bzr17WZiyc7ep6Cx36ZMilz2LYs0xRbwUDNMfLM7lSSpj6lDD2ChPNj6hMQkmyvbB7pVjLA==}
+    engines: {node: '>=22.1'}
 
   '@isaacs/nonrecursive-glob-match@1.1.0':
     resolution: {integrity: sha512-GPm/Dbvk5RLmhRnxXIa7nTpK0xtl4E0wj0MslsuNiJ1FIROU+2+9lgUC/dgF7Ey4QCWhfEsgxilMRMCdHPfDfw==}
@@ -410,6 +455,10 @@ packages:
     resolution: {integrity: sha512-cgnQ88TRrWcC7pVq46RzJVRMktu3W2RcbnoidnfBsl1bmDCBwJS/udcIZpKoCrbAYYaCqsz1yZCVIgbIaU3ddQ==}
     engines: {node: '>=22.12.0'}
 
+  content-type@1.0.5:
+    resolution: {integrity: sha512-nTjqfcBFEipKdXCv4YDQWCfmcLZKm81ldF0pAopTvyrFGVbcR6P/VAAd5G7N+0tTr8QqiU0tFadD6FK4NtJwOA==}
+    engines: {node: '>= 0.6'}
+
   cross-spawn@7.0.6:
     resolution: {integrity: sha512-uV2QOWP2nWzsy2aMp8aRibhi9dlzF5Hgh5SHaB9OiTGEyDTiJJyx0uy51QXdyWbtAHNua4XJzUKca3OzKUd3vA==}
     engines: {node: '>= 8'}
@@ -536,6 +585,10 @@ packages:
   hookified@2.2.0:
     resolution: {integrity: sha512-p/LgFzRN5FeoD3DLS6bkUapeye6E4SI6yJs6KetENd18S+FBthqYq2amJUWpt5z0EQwwHemidjY5OqJGEKm5uA==}
 
+  idn-hostname@16.0.4:
+    resolution: {integrity: sha512-U+LwefPYZbZyZQcRryjB4rNKkrK7ylbYkKFU2NnaQKjIw466vqDWnxaLa62rCG++Iv8NAm8emnn1NZScKjPTIw==}
+    engines: {node: '>=22.12.0 <23 || >=24.0.0'}
+
   ignore@5.3.2:
     resolution: {integrity: sha512-hsBTNUqQTDwkWtcdYI2i06Y/nUBEsNEDJKjWdigLvegy8kDuJAS8uRlpkkcQpyEXL0Z/pjDy5HBmMjRCJ2gq+g==}
     engines: {node: '>= 4'}
@@ -568,6 +621,9 @@ packages:
 
   json-stable-stringify-without-jsonify@1.0.1:
     resolution: {integrity: sha512-Bdboy+l7tA3OGW6FjyFHWkP5LuByj1Tk33Ljyq0axyzdk9//JSi2u3fP1QSmd1KNwq6VOKYGlAu87CisVir6Pw==}
+
+  just-curry-it@5.3.0:
+    resolution: {integrity: sha512-silMIRiFjUWlfaDhkgSzpuAyQ6EX/o09Eu8ZBfmFwQMbax7+LQzeIU2CBrICT6Ne4l86ITCGvUCBpCubWYy0Yw==}
 
   keyv@5.6.0:
     resolution: {integrity: sha512-CYDD3SOtsHtyXeEORYRx2qBtpDJFjRTGXUtmNEMGyzYOKj1TE3tycdlho7kA1Ufx9OYWZzg52QFBGALTirzDSw==}
@@ -796,6 +852,10 @@ packages:
   uri-js@4.4.1:
     resolution: {integrity: sha512-7rKUyy33Q1yc98pQ1DAmLtwX109F7TIfWlW1Ydo8Wl1ii1SeHieeh0HHfPeL2fMXK6z0s8ecKs9frCuLJvndBg==}
 
+  uuid@14.0.3:
+    resolution: {integrity: sha512-Sc5u1VVln93y1Xnz4R+CunOZc7R9LUcTmhj7Rc7Eg3HVcf7rVn2FOoa812fe0W8p3jD7xeoGSYbfqCGGH2B6xw==}
+    hasBin: true
+
   vite@8.4.0:
     resolution: {integrity: sha512-X2nUJg+9cutlz3hzqyO6p+WTwk9H257DjwAEf9EQYUFrQbDItmetadi9gYmb+l7VDy4r3VXLUnmLTwuPmzejDw==}
     engines: {node: ^20.19.0 || >=22.12.0}
@@ -961,6 +1021,36 @@ snapshots:
   '@humanwhocodes/module-importer@1.0.1': {}
 
   '@humanwhocodes/retry@0.4.3': {}
+
+  '@hyperjump/browser@1.6.0':
+    dependencies:
+      '@hyperjump/json-pointer': 1.1.4
+      '@hyperjump/uri': 1.4.1
+      content-type: 1.0.5
+
+  '@hyperjump/json-pointer@1.1.4': {}
+
+  '@hyperjump/json-schema-formats@1.2.0':
+    dependencies:
+      '@hyperjump/uri': 2.0.2
+      idn-hostname: 16.0.4
+
+  '@hyperjump/json-schema@1.18.1(@hyperjump/browser@1.6.0)':
+    dependencies:
+      '@hyperjump/browser': 1.6.0
+      '@hyperjump/json-pointer': 1.1.4
+      '@hyperjump/json-schema-formats': 1.2.0
+      '@hyperjump/pact': 1.5.1
+      '@hyperjump/uri': 1.4.1
+      content-type: 1.0.5
+      just-curry-it: 5.3.0
+      uuid: 14.0.3
+
+  '@hyperjump/pact@1.5.1': {}
+
+  '@hyperjump/uri@1.4.1': {}
+
+  '@hyperjump/uri@2.0.2': {}
 
   '@isaacs/nonrecursive-glob-match@1.1.0': {}
 
@@ -1207,6 +1297,8 @@ snapshots:
 
   commander@15.1.0: {}
 
+  content-type@1.0.5: {}
+
   cross-spawn@7.0.6:
     dependencies:
       path-key: 3.1.1
@@ -1337,6 +1429,10 @@ snapshots:
 
   hookified@2.2.0: {}
 
+  idn-hostname@16.0.4:
+    dependencies:
+      punycode: 2.3.1
+
   ignore@5.3.2: {}
 
   ignore@7.0.17: {}
@@ -1358,6 +1454,8 @@ snapshots:
   json-schema-traverse@0.4.1: {}
 
   json-stable-stringify-without-jsonify@1.0.1: {}
+
+  just-curry-it@5.3.0: {}
 
   keyv@5.6.0:
     dependencies:
@@ -1559,6 +1657,8 @@ snapshots:
   uri-js@4.4.1:
     dependencies:
       punycode: 2.3.1
+
+  uuid@14.0.3: {}
 
   vite@8.4.0:
     dependencies:

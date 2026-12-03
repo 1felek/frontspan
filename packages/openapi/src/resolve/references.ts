@@ -19,6 +19,8 @@ const messages = {
   REF_DOCUMENT_VALIDATION:
     "Referenced OpenAPI document failed original-version validation.",
   OAS_DUPLICATE_OPERATION_ID: "Operation ID annotation is not unique.",
+  OAS_UNSUPPORTED_DIALECT:
+    "Only original Swagger 2.0 documents are supported for import.",
   REF_CYCLE: "Non-schema reference chain contains a cycle.",
   REF_LIMIT: "Reference graph limit exceeded.",
 } as const;

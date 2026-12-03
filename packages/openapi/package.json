@@ -11,10 +11,12 @@
   "scripts": {
     "typecheck": "tsc -p tsconfig.typecheck.json",
     "test": "vitest run",
-    "build": "tsc"
+    "build": "tsc && node -e \"require('node:fs').copyFileSync('src/resolve/swagger-2.0.schema.json', 'dist/resolve/swagger-2.0.schema.json')\""
   },
   "dependencies": {
     "@frontspan/core": "workspace:*",
+    "@hyperjump/browser": "1.6.0",
+    "@hyperjump/json-schema": "1.18.1",
     "js-yaml": "5.5.0"
   }
 }
