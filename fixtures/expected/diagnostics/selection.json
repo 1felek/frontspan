@@ -1,0 +1,11 @@
+{
+  "unknown": "IR_OPERATION_NOT_FOUND",
+  "invalidCatalogId": "IR_CATALOG_ID_INVALID",
+  "invalidCatalog": "IR_CATALOG_INVALID",
+  "ambiguous": "IR_OPERATION_AMBIGUOUS",
+  "duplicateEndpoint": "IR_ENDPOINT_ID_DUPLICATE",
+  "brokenSelectedRef": "REF_UNRESOLVED",
+  "unsupportedSchema": "IR_UNSUPPORTED_KEYWORD",
+  "unsupportedOperation": "IR_UNSUPPORTED_OPERATION",
+  "unsupportedProjection": "IR_PROJECTION_UNSUPPORTED"
+}

@@ -1,0 +1,129 @@
+swagger: "2.0"
+info:
+  title: "Synthetic catalog and orders"
+  version: "1.0.0"
+security:
+  - CatalogKey: []
+paths:
+  "/catalog/items/{itemId}":
+    parameters:
+      - name: "itemId"
+        in: "path"
+        required: true
+        type: "string"
+    get:
+      operationId: "lookupItem"
+      tags:
+        - "catalog"
+      security: []
+      responses:
+        "200":
+          description: "Catalog item"
+          schema:
+            "$ref": "#/definitions/CatalogItem"
+          headers:
+            "X-Trace":
+              description: "Synthetic trace identifier"
+              type: "string"
+        "404":
+          description: "Item not found"
+          schema:
+            "$ref": "#/definitions/Problem"
+  "/orders":
+    post:
+      operationId: "submitOrder"
+      tags:
+        - "orders"
+      parameters:
+        - name: "body"
+          in: "body"
+          required: true
+          schema:
+            "$ref": "#/definitions/OrderRequest"
+      responses:
+        "201":
+          description: "Created order"
+          schema:
+            "$ref": "#/definitions/Order"
+        "400":
+          description: "Invalid order"
+          schema:
+            "$ref": "#/definitions/Problem"
+  "/internal/audit":
+    get:
+      tags:
+        - "internal"
+      responses:
+        "200":
+          description: "Audit record"
+          schema:
+            "$ref": "#/definitions/AuditRecord"
+consumes:
+  - "application/json"
+produces:
+  - "application/json"
+securityDefinitions:
+  CatalogKey:
+    type: "apiKey"
+    in: "header"
+    name: "X-Catalog-Key"
+definitions:
+  CatalogItem:
+    type: "object"
+    required:
+      - "id"
+      - "name"
+    properties:
+      id:
+        type: "string"
+      name:
+        type: "string"
+      category:
+        "$ref": "#/definitions/Category"
+  Category:
+    type: "object"
+    required:
+      - "id"
+    properties:
+      id:
+        type: "string"
+      children:
+        type: "array"
+        items:
+          "$ref": "#/definitions/Category"
+      featured:
+        "$ref": "#/definitions/CatalogItem"
+  OrderRequest:
+    type: "object"
+    required:
+      - "item"
+      - "quantity"
+    properties:
+      item:
+        "$ref": "#/definitions/CatalogItem"
+      quantity:
+        type: "integer"
+  Order:
+    type: "object"
+    required:
+      - "id"
+      - "item"
+    properties:
+      id:
+        type: "string"
+      item:
+        "$ref": "#/definitions/CatalogItem"
+  Problem:
+    type: "object"
+    required:
+      - "message"
+    properties:
+      message:
+        type: "string"
+  AuditRecord:
+    type: "object"
+    required:
+      - "sequence"
+    properties:
+      sequence:
+        type: "integer"

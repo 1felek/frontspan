@@ -1,0 +1,33 @@
+{
+  "resourceId": "schema-edges",
+  "selected": {
+    "id": "orders.directional",
+    "method": "POST",
+    "path": "/directional"
+  },
+  "success": ["201", "2XX"],
+  "errors": ["default"],
+  "rangeMedia": ["application/json", "text/plain"],
+  "errorHeaders": ["X-Trace"],
+  "retainedNamedSchemas": [
+    "Choice",
+    "Digital",
+    "Envelope",
+    "Label",
+    "Payload",
+    "Physical"
+  ],
+  "required": ["clientNote", "serverId"],
+  "directionalProperties": {
+    "clientNote": "writeOnly",
+    "serverId": "readOnly"
+  },
+  "composition": {
+    "Envelope": { "allOfCount": 2 },
+    "Choice": {
+      "oneOf": ["Physical", "Digital"],
+      "discriminator": { "digital": "Digital", "physical": "Physical" }
+    },
+    "Label": { "anyOfTypes": [["integer"], ["string", "null"]] }
+  }
+}

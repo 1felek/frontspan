@@ -1,0 +1,19 @@
+{
+  "resourceId": "unsupported-schema",
+  "allowedSelection": {
+    "id": "orders.create",
+    "method": "POST",
+    "path": "/orders"
+  },
+  "failingSelection": {
+    "id": "internal.audit",
+    "method": "GET",
+    "path": "/internal/audit"
+  },
+  "expectedFailure": {
+    "phase": "select",
+    "severity": "error",
+    "code": "IR_UNSUPPORTED_KEYWORD",
+    "pointer": "/components/schemas/Deferred/not"
+  }
+}
