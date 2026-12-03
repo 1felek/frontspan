@@ -41,6 +41,12 @@ importers:
 
   packages/core: {}
 
+  packages/openapi:
+    dependencies:
+      '@frontspan/core':
+        specifier: workspace:*
+        version: link:../core
+
 packages:
 
   '@cacheable/memory@2.2.0':

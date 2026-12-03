@@ -1,0 +1,11 @@
+{
+  "name": "frontspan-issue-45-parser-eval",
+  "version": "0.0.0",
+  "private": true,
+  "dependencies": {
+    "@apidevtools/swagger-parser": "13.1.0",
+    "@scalar/openapi-parser": "0.29.31",
+    "@scalar/openapi-validator": "0.1.29",
+    "js-yaml": "5.5.0"
+  }
+}

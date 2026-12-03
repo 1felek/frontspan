@@ -1,0 +1,19 @@
+{
+  "name": "@frontspan/openapi",
+  "version": "0.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": "^24.22.3 || ^26.13.1"
+  },
+  "exports": {},
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.typecheck.json",
+    "test": "vitest run",
+    "build": "tsc"
+  },
+  "dependencies": {
+    "@frontspan/core": "workspace:*"
+  }
+}

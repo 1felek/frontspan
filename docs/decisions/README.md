@@ -20,7 +20,7 @@ Accepted means previously agreed in product discovery; proposed means a recommen
 | ADR-014 | Headless form/table/i18n integrations; no UI builders or app-wide state mandate | Accepted |
 | [ADR-015](ADR-015-toolchain-compatibility.md) | Runtime targets, ESM, engineering stack, CI and release policy | Accepted; verification pending |
 | [ADR-016](ADR-016-openapi-codegen.md) | OpenAPI import, parser adapter, IR, hybrid generation and safe ownership | Accepted; verification and detailed contracts pending |
-| [ADR-017](ADR-017-config-ir-v1.md) | Configuration v1, merge and policy semantics, normalized source/exposed IR | Accepted; implementation and verification pending |
+| [ADR-017](ADR-017-config-ir-v1.md) | Configuration v1, merge and policy semantics, normalized source/exposed IR | Accepted; see the [Sprint 2 import addendum](ADR-017-sprint-02-import-addendum.md) |
 | [ADR-018](ADR-018-codegen-sync-v1.md) | Deterministic generation, ownership, lockfile, contract sync, approvals and recovery | Accepted; implementation and verification pending |
 
 | [ADR-019](ADR-019-http-query-security-v1.md) | HTTP, query, secure proxy and governance | Accepted; security verification pending |
