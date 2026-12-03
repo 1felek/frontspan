@@ -3,3 +3,6 @@ packages:
 
 engineStrict: true
 strictPeerDependencies: true
+
+overrides:
+  "js-yaml@5.5.0>argparse": 3.0.4
