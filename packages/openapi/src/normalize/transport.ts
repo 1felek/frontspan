@@ -43,8 +43,14 @@ function supportedSerialization(
   );
 }
 
-function unsupportedLiteralShape(node: SchemaNode, scalar: boolean): boolean {
-  const values = node.const === undefined ? (node.enum ?? []) : [node.const];
+function literals(node: SchemaNode): readonly Json[] {
+  return node.const === undefined ? (node.enum ?? []) : [node.const];
+}
+
+function unsupportedLiteralShape(
+  values: readonly Json[],
+  scalar: boolean,
+): boolean {
   const nonScalar = (value: Json) =>
     value === null || isObject(value) || isArray(value);
   return (
@@ -113,6 +119,8 @@ export function diagnoseParameterShapes(
     if (!bounded.has(schema)) return true;
     const seen = new Set<string>();
     const pending = [{ id: schema, scalar }];
+    let topLevelArray = false;
+    let topLevelScalar = false;
     for (let i = 0; i < pending.length; i++) {
       const next = pending[i];
       const key = JSON.stringify([next.id, next.scalar]);
@@ -123,11 +131,20 @@ export function diagnoseParameterShapes(
         node.types?.includes("array") ||
         node.items !== undefined ||
         node.prefixItems !== undefined;
+      const values = literals(node);
+      if (!next.scalar) {
+        // A query value has the same encoding for a scalar and a one-element array.
+        topLevelArray ||= isArray || values.some(Array.isArray);
+        topLevelScalar ||=
+          (node.types?.some((type) => type !== "array") ?? false) ||
+          values.some((value) => !Array.isArray(value));
+      }
       if (
+        (topLevelArray && topLevelScalar) ||
         node.types?.includes("object") ||
         node.types?.includes("null") ||
         node.properties !== undefined ||
-        unsupportedLiteralShape(node, next.scalar) ||
+        unsupportedLiteralShape(values, next.scalar) ||
         (isArray &&
           (next.scalar ||
             !node.items ||

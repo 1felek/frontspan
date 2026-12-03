@@ -529,10 +529,17 @@ describe("source operation catalog (synthetic resolved rows)", () => {
     for (const schema of supported) {
       expect(catalog(input(schema)).value.operationFindings).toEqual([]);
     }
-    const unbounded = catalog(input({ anyOf: [{ type: "string" }, {}] }));
-    expect(unbounded.value.operationFindings).toMatchObject([
-      { operationId: id("GET", "/query") },
-    ]);
+    const array = { type: "array", items: { type: "string" } };
+    const deferred: Json[] = [
+      { anyOf: [{ type: "string" }, {}] },
+      { anyOf: [{ type: "string" }, array] },
+      { oneOf: [{ const: "blue" }, { const: ["blue"] }] },
+    ];
+    for (const schema of deferred) {
+      expect(catalog(input(schema)).value.operationFindings).toMatchObject([
+        { operationId: id("GET", "/query") },
+      ]);
+    }
   });
 
   it("rejects a malformed inherited declaration even when the operation overrides it", () => {
