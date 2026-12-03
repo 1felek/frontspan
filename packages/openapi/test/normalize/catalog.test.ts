@@ -542,6 +542,92 @@ describe("source operation catalog (synthetic resolved rows)", () => {
     }
   });
 
+  it("narrows composed query shapes through $ref siblings and allOf without accepting mixed alternatives", () => {
+    const target = "/components/schemas/Mixed";
+    const response = { "200": ok };
+    const op = (schema: Json) => ({
+      responses: response,
+      parameters: [{ name: "q", in: "query", schema }],
+    });
+    const result = catalog(
+      resolved(
+        {
+          openapi: "3.1.0",
+          components: {
+            schemas: {
+              Mixed: {
+                anyOf: [
+                  { type: "string" },
+                  { type: "array", items: { type: "string" } },
+                ],
+              },
+            },
+          },
+          paths: {
+            "/composed": {
+              get: op({ type: "string", $ref: `#${target}` }),
+              post: op({ allOf: [{ $ref: `#${target}` }, { type: "string" }] }),
+              put: op({ $ref: `#${target}` }),
+              patch: op({ allOf: [{ $ref: `#${target}` }, { minLength: 1 }] }),
+            },
+          },
+        },
+        [
+          localEdge("/paths/~1composed/get/parameters/0/schema/$ref", target),
+          localEdge(
+            "/paths/~1composed/post/parameters/0/schema/allOf/0/$ref",
+            target,
+          ),
+          localEdge("/paths/~1composed/put/parameters/0/schema/$ref", target),
+          localEdge(
+            "/paths/~1composed/patch/parameters/0/schema/allOf/0/$ref",
+            target,
+          ),
+        ],
+      ),
+    );
+    expect(
+      result.value.operationFindings.map(({ operationId }) => operationId),
+    ).toEqual([id("PATCH", "/composed"), id("PUT", "/composed")]);
+  });
+
+  it("keeps unconstrained cycles deferred and accounts for array item constraints after composition", () => {
+    const target = "/components/schemas/Cycle";
+    const postSchema: Json = {
+      allOf: [{ type: "array" }, { items: { type: "string" } }],
+    };
+    const op = (schema: Json) => ({
+      responses: { "200": ok },
+      parameters: [{ name: "q", in: "query", schema }],
+    });
+    const result = catalog(
+      resolved(
+        {
+          openapi: "3.1.0",
+          components: { schemas: { Cycle: { $ref: `#${target}` } } },
+          paths: {
+            "/query": {
+              get: op({ $ref: `#${target}` }),
+              post: op(postSchema),
+              put: op({
+                type: "array",
+                items: { type: "string" },
+                prefixItems: [{ type: "object" }],
+              }),
+            },
+          },
+        },
+        [
+          localEdge("/paths/~1query/get/parameters/0/schema/$ref", target),
+          localEdge(`${target}/$ref`, target),
+        ],
+      ),
+    );
+    expect(
+      result.value.operationFindings.map(({ operationId }) => operationId),
+    ).toEqual([id("GET", "/query"), id("PUT", "/query")]);
+  });
+
   it("rejects a malformed inherited declaration even when the operation overrides it", () => {
     const query = { name: "q", in: "query" };
     const op = {

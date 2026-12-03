@@ -7,9 +7,10 @@ import type {
   SourceOperation,
 } from "@frontspan/core";
 import type { Json } from "../internal/contracts.js";
-import { child, Context, isArray, isObject, keys, ordered } from "./context.js";
+import { child, Context, keys, ordered } from "./context.js";
 import type { JsonObject, Location } from "./model.js";
 import { Schemas } from "./schemas.js";
+import { parameterWireShapes } from "./wire-shapes.js";
 
 interface LocatedParameter {
   at: Location;
@@ -43,138 +44,18 @@ function supportedSerialization(
   );
 }
 
-function literals(node: SchemaNode): readonly Json[] {
-  return node.const === undefined ? (node.enum ?? []) : [node.const];
-}
-
-function unsupportedLiteralShape(
-  values: readonly Json[],
-  scalar: boolean,
-): boolean {
-  const nonScalar = (value: Json) =>
-    value === null || isObject(value) || isArray(value);
-  return (
-    values.some(
-      (value) =>
-        value === null ||
-        isObject(value) ||
-        (isArray(value) && (scalar || value.some(nonScalar))),
-    ) ||
-    (values.some(isArray) && values.some((value) => !isArray(value)))
-  );
-}
-
-function boundedShapes(
-  schemas: Record<string, SchemaNode>,
-): ReadonlySet<string> {
-  const proven = new Set<string>();
-  const dependents = new Map<string, { id: string; remaining: number }[]>();
-  const whenBounded = (id: string, edges: readonly string[]) => {
-    const inputs = new Set(edges);
-    if (!inputs.size) return;
-    const rule = { id, remaining: inputs.size };
-    for (const edge of inputs) {
-      const waiting = dependents.get(edge) ?? [];
-      waiting.push(rule);
-      dependents.set(edge, waiting);
-    }
-  };
-  for (const node of Object.values(schemas)) {
-    if (
-      node.types?.length ||
-      node.const !== undefined ||
-      node.enum?.length ||
-      node.booleanSchema === false
-    ) {
-      proven.add(node.id);
-      continue;
-    }
-    // A conjunction needs one concrete bound; a union needs one in every branch.
-    if (node.ref !== undefined) whenBounded(node.id, [node.ref]);
-    for (const edge of node.allOf ?? []) whenBounded(node.id, [edge]);
-    whenBounded(node.id, node.anyOf ?? []);
-    whenBounded(node.id, node.oneOf ?? []);
-  }
-  // Iterating the growing set propagates bounds without recursion. A bare cycle
-  // cannot prove its own bound.
-  for (const edge of proven) {
-    for (const rule of dependents.get(edge) ?? []) {
-      if (--rule.remaining === 0) proven.add(rule.id);
-    }
-  }
-  return proven;
-}
-
 export function diagnoseParameterShapes(
   ctx: Context,
   source: SourceContract,
   schemas: Record<string, SchemaNode>,
 ): void {
-  const checked = new Map<string, boolean>();
-  const bounded = boundedShapes(schemas);
-  const incompatible = (schema: string, scalar: boolean): boolean => {
-    const identity = JSON.stringify([schema, scalar]);
-    const previous = checked.get(identity);
-    if (previous !== undefined) return previous;
-    if (!bounded.has(schema)) return true;
-    const seen = new Set<string>();
-    const pending = [{ id: schema, scalar }];
-    let topLevelArray = false;
-    let topLevelScalar = false;
-    for (let i = 0; i < pending.length; i++) {
-      const next = pending[i];
-      const key = JSON.stringify([next.id, next.scalar]);
-      if (seen.has(key)) continue;
-      seen.add(key);
-      const node = schemas[next.id];
-      const isArray =
-        node.types?.includes("array") ||
-        node.items !== undefined ||
-        node.prefixItems !== undefined;
-      const values = literals(node);
-      if (!next.scalar) {
-        // A query value has the same encoding for a scalar and a one-element array.
-        topLevelArray ||= isArray || values.some(Array.isArray);
-        topLevelScalar ||=
-          (node.types?.some((type) => type !== "array") ?? false) ||
-          values.some((value) => !Array.isArray(value));
-      }
-      if (
-        (topLevelArray && topLevelScalar) ||
-        node.types?.includes("object") ||
-        node.types?.includes("null") ||
-        node.properties !== undefined ||
-        unsupportedLiteralShape(values, next.scalar) ||
-        (isArray &&
-          (next.scalar ||
-            !node.items ||
-            !bounded.has(node.items) ||
-            (node.types?.length ?? 0) > 1))
-      ) {
-        checked.set(identity, true);
-        return true;
-      }
-      if (node.items !== undefined)
-        pending.push({ id: node.items, scalar: true });
-      if (node.ref !== undefined)
-        pending.push({ id: node.ref, scalar: next.scalar });
-      for (const edge of [
-        ...(node.allOf ?? []),
-        ...(node.anyOf ?? []),
-        ...(node.oneOf ?? []),
-      ]) {
-        pending.push({ id: edge, scalar: next.scalar });
-      }
-    }
-    checked.set(identity, false);
-    return false;
-  };
+  const supports = parameterWireShapes(schemas);
   for (const operation of Object.values(source.operations)) {
     if (
       operation.parameters.some(
         (parameter) =>
           supportedSerialization(parameter.in, parameter) &&
-          incompatible(parameter.schema, parameter.in !== "query"),
+          !supports(parameter.schema, parameter.in === "query"),
       )
     ) {
       ctx.warnOperation(
