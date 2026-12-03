@@ -171,6 +171,56 @@ describe("private operation selection", () => {
     }
   });
 
+  it("rejects an empty endpoint when any declared success has body media", () => {
+    const [createOrder, getItem] = catalogIntents;
+    const empty = { ...createOrder, response: { kind: "empty" } } as const;
+    const expected = [
+      { code: "IR_RESPONSE_KIND_MISMATCH", endpointId: empty.id },
+    ];
+    expect(
+      failed(selectUnblocked(catalogOrder, [getItem, empty])),
+    ).toMatchObject(expected);
+
+    const withRange = operation(catalogResource, "POST", "/orders", {
+      responses: [
+        { status: "204", media: [], headers: {} },
+        { status: "2XX", media: [media()], headers: {} },
+      ],
+    });
+    expect(
+      failed(
+        selectUnblocked(catalog(catalogResource, [withRange], []), [empty]),
+      ),
+    ).toMatchObject(expected);
+  });
+
+  it("keeps a valid empty 204 and preserves the declared JSON error model", () => {
+    const r = "empty-response";
+    const error = modelId(r, "Problem");
+    const remove = operation(r, "DELETE", "/items", {
+      responses: [
+        { status: "204", media: [], headers: {} },
+        { status: "404", media: [media(error)], headers: {} },
+      ],
+    });
+    const input = catalog(
+      r,
+      [remove],
+      [node(r, "/components/schemas/Problem", { types: ["object"] })],
+    );
+    const empty = {
+      ...intent("items.remove", r, "DELETE", "/items"),
+      response: { kind: "empty" },
+    } as const;
+    const ir = selected(selectUnblocked(input, [empty]));
+    expect(ir.endpoints[empty.id]).toMatchObject({
+      responseKind: "empty",
+      success: [{ status: "204", media: [], headers: {} }],
+      errors: [{ status: "404", media: [media(error)], headers: {} }],
+    });
+    expect(Object.keys(ir.schemas)).toEqual([error]);
+  });
+
   it("matches exact resource, uppercase method, and path rather than operationId or a wildcard", () => {
     const r = "a";
     const s = "b";

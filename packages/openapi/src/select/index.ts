@@ -354,6 +354,18 @@ export const select: Select = (
         endpointId: intent.id,
       });
     }
+    const endpoint = materializeEndpoint(intent, operation);
+    if (
+      endpoint.responseKind === "empty" &&
+      endpoint.success.some(({ media }) => media.length > 0)
+    ) {
+      report({
+        code: "IR_RESPONSE_KIND_MISMATCH",
+        message: "An empty endpoint cannot declare success response media.",
+        origin: operation.origin,
+        endpointId: intent.id,
+      });
+    }
     const selected = selectedSources.get(source.resourceId) ?? {
       source,
       operations: new Map(),
@@ -366,7 +378,7 @@ export const select: Select = (
       for (const edge of operationEdges(operation)) roots.push(edge);
     }
     selectedSources.set(source.resourceId, selected);
-    endpoints.set(intent.id, materializeEndpoint(intent, operation));
+    endpoints.set(intent.id, endpoint);
   }
 
   const schemas = schemasFor(roots, catalog.schemas, report);
