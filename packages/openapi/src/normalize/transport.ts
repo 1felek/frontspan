@@ -64,6 +64,36 @@ export function diagnoseParameterShapes(
   schemas: Record<string, SchemaNode>,
 ): void {
   const checked = new Map<string, boolean>();
+  const declared = new Map<string, boolean>();
+  // A known wire shape needs a concrete bound, not just absence of conflicting keywords.
+  const hasShape = (id: string): boolean => {
+    const chain = new Set<string>();
+    let proven = false;
+    for (
+      let next: string | undefined = id;
+      next !== undefined && !chain.has(next);
+    ) {
+      const known = declared.get(next);
+      if (known !== undefined) {
+        proven = known;
+        break;
+      }
+      chain.add(next);
+      const node: SchemaNode = schemas[next];
+      if (
+        node.types?.length ||
+        node.const !== undefined ||
+        node.enum?.length ||
+        node.booleanSchema === false
+      ) {
+        proven = true;
+        break;
+      }
+      next = node.ref;
+    }
+    for (const edge of chain) declared.set(edge, proven);
+    return proven;
+  };
   const incompatible = (schema: string, scalar: boolean): boolean => {
     const identity = JSON.stringify([schema, scalar]);
     const previous = checked.get(identity);
@@ -81,6 +111,7 @@ export function diagnoseParameterShapes(
         node.items !== undefined ||
         node.prefixItems !== undefined;
       if (
+        !hasShape(next.id) ||
         node.types?.includes("object") ||
         node.types?.includes("null") ||
         node.properties !== undefined ||
@@ -117,7 +148,7 @@ export function diagnoseParameterShapes(
       ctx.warnOperation(
         operation.id,
         operation.origin,
-        "A parameter schema is outside the scalar and query-array HTTP v1 subset.",
+        "A parameter schema does not establish a supported scalar or query-array HTTP v1 shape.",
       );
     }
   }
@@ -174,9 +205,49 @@ export function parameters(
     );
     if (where === "path" && !required)
       ctx.invalid(location, "A path parameter must be required.");
+    validateParameterDeclaration(ctx, location, value, where);
     result.set(identity, { at: location, value, name, where, required });
   });
   return result;
+}
+
+function validateParameterDeclaration(
+  ctx: Context,
+  at: Location,
+  value: JsonObject,
+  where: LocatedParameter["where"],
+): void {
+  const schema = (raw: Json | undefined, location: Location) => {
+    if (!ctx.jsonSchema || typeof raw !== "boolean") ctx.object(raw, location);
+  };
+  if (ctx.swagger) {
+    if (where === "body") {
+      schema(value.schema, child(at, "schema"));
+      return;
+    }
+    const type = ctx.text(value.type, child(at, "type"));
+    if (type === "array") schema(value.items, child(at, "items"));
+    return;
+  }
+  if ((value.schema === undefined) === (value.content === undefined)) {
+    ctx.invalid(at, "A parameter requires exactly one of schema or content.");
+  }
+  if (value.schema !== undefined) {
+    schema(value.schema, child(at, "schema"));
+    return;
+  }
+  const contentAt = child(at, "content");
+  const content = ctx.object(value.content, contentAt);
+  const mediaTypes = keys(content);
+  if (mediaTypes.length !== 1)
+    ctx.invalid(
+      contentAt,
+      "A parameter content object must have exactly one media type.",
+    );
+  const mediaAt = child(contentAt, mediaTypes[0]);
+  const medium = ctx.object(content[mediaTypes[0]], mediaAt);
+  if (medium.schema !== undefined)
+    schema(medium.schema, child(mediaAt, "schema"));
 }
 
 export class Transport {

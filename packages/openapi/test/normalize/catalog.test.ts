@@ -452,6 +452,87 @@ describe("source operation catalog (synthetic resolved rows)", () => {
     ]);
   });
 
+  it("defers unconstrained parameter and array item shapes without dropping their schemas", () => {
+    const responses = { "200": ok };
+    const root = "/paths/~1query";
+    const query = { name: "q", in: "query" };
+    const target = "/components/schemas/Scalar";
+    const result = catalog(
+      resolved(
+        {
+          openapi: "3.1.0",
+          paths: {
+            "/query": {
+              get: { responses, parameters: [{ ...query, schema: true }] },
+              post: {
+                responses,
+                parameters: [
+                  { ...query, schema: { type: "array", items: {} } },
+                ],
+              },
+              put: {
+                responses,
+                parameters: [{ ...query, schema: { $ref: `#${target}` } }],
+              },
+              patch: {
+                responses,
+                parameters: [
+                  {
+                    ...query,
+                    schema: { type: "array", items: { type: "string" } },
+                  },
+                ],
+              },
+            },
+          },
+          components: { schemas: { Scalar: { type: "integer" } } },
+        },
+        [localEdge(`${root}/put/parameters/0/schema/$ref`, target)],
+      ),
+    );
+    const { catalog: value, operationFindings } = result.value;
+    expect(operationFindings.map(({ operationId }) => operationId)).toEqual([
+      id("GET", "/query"),
+      id("POST", "/query"),
+    ]);
+    const operations = value.sources[resource].operations;
+    expect(
+      value.schemas[operations[id("GET", "/query")].parameters[0].schema]
+        .booleanSchema,
+    ).toBe(true);
+    const array =
+      value.schemas[operations[id("POST", "/query")].parameters[0].schema];
+    expect(array.items).toBe(schema(`${root}/post/parameters/0/schema/items`));
+  });
+
+  it("rejects a malformed inherited declaration even when the operation overrides it", () => {
+    const query = { name: "q", in: "query" };
+    const op = {
+      parameters: [{ ...query, schema: { type: "integer" } }],
+      responses: { "200": ok },
+    };
+    const root = (inherited: Json) =>
+      resolved({
+        openapi: "3.1.0",
+        paths: {
+          "/query": { parameters: [inherited], get: op },
+        },
+      });
+    expect(normalize(root(query))).toMatchObject({
+      ok: false,
+      diagnostics: [
+        {
+          code: "IR_INVALID_STRUCTURE",
+          origin: { pointer: "/paths/~1query/parameters/0" },
+        },
+      ],
+    });
+    const valid = catalog(
+      root({ ...query, style: "deepObject", schema: { type: "object" } }),
+    );
+    expect(valid.value.operationFindings).toEqual([]);
+  });
+
   it("diagnoses incompatible parameter literals even without declared types", () => {
     const responses = { "200": ok };
     const query = { name: "filter", in: "query" };

@@ -485,6 +485,40 @@ it("marks unsupported dialect nodes before interpreting their constraints", () =
   );
 });
 
+it("requires items for an OAS 3.0 array but not for an OAS 3.1 array", () => {
+  const dialect = "3.0.3";
+  const body = {
+    paths: {
+      "/items": {
+        get: {
+          responses: {
+            "200": {
+              description: "OK",
+              content: { "application/json": { schema: { type: "array" } } },
+            },
+          },
+        },
+      },
+    },
+  };
+  const pointer =
+    "/paths/~1items/get/responses/200/content/application~1json/schema";
+  expect(
+    normalize(resolved({ ...body, openapi: dialect }, [], dialect)),
+  ).toMatchObject({
+    ok: false,
+    diagnostics: [
+      { code: "IR_INVALID_STRUCTURE", origin: { pointer: `${pointer}/items` } },
+    ],
+  });
+  const modern = normalize(resolved({ ...body, openapi: "3.1.0" }));
+  if (!modern.ok) throw new Error(JSON.stringify(modern.diagnostics));
+  expect(modern.value.catalog.schemas[id(pointer)]).toMatchObject({
+    types: ["array"],
+  });
+  expect(modern.diagnostics).toEqual([]);
+});
+
 it("translates nullable and exclusive numeric constraints only according to the original dialect", () => {
   const node = `${schemaBase}/A`;
   const input = resolved(

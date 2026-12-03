@@ -237,6 +237,16 @@ export class Schemas {
     const nullable =
       !ctx.jsonSchema &&
       ctx.boolean(schema[nullableKey], child(at, nullableKey), false);
+    if (
+      !ctx.jsonSchema &&
+      schema.type === "array" &&
+      schema.items === undefined
+    ) {
+      ctx.invalid(
+        child(at, "items"),
+        "An array requires an items schema in this dialect.",
+      );
+    }
     if (schema.type !== undefined) {
       const location = child(at, "type");
       const list =
