@@ -30,9 +30,18 @@ function pinnedCompiler() {
   return require.resolve("typescript/bin/tsc");
 }
 
-/** @param {string} phase @param {string[]} args @param {string} cwd */
-function run(phase, args, cwd) {
-  const result = spawnSync(process.execPath, args, {
+/** @param {string} phase @param {string[]} args @param {string} cwd @param {boolean} [denyNetwork] */
+function run(phase, args, cwd, denyNetwork = false) {
+  const command = denyNetwork ? "/usr/bin/sandbox-exec" : process.execPath;
+  const argv = denyNetwork
+    ? [
+        "-p",
+        "(version 1) (allow default) (deny network*) (deny file-write*)",
+        process.execPath,
+        ...args,
+      ]
+    : args;
+  const result = spawnSync(command, argv, {
     cwd,
     env: { NODE_DISABLE_COMPILE_CACHE: "1" },
     encoding: "utf8",
@@ -69,9 +78,10 @@ function checkSource({ path, content }) {
  *
  * @param {Generation} generation Finalizer outcome from the generation pipeline.
  * @param {Consumer} [consumer] Required on success; ignored on failure.
+ * @param {boolean} [denyNetwork] Run the compiled consumer under the reviewed macOS no-network/no-write profile.
  * @returns {{staged: true} | {staged: false}}
  */
-export function runConsumer(generation, consumer) {
+export function runConsumer(generation, consumer, denyNetwork = false) {
   if (generation.ok === false) {
     assert(
       !("value" in generation),
@@ -159,6 +169,7 @@ export function runConsumer(generation, consumer) {
       "Compiled ESM consumer",
       ["--no-strip-types", join(temp, "dist", entry)],
       temp,
+      denyNetwork,
     );
     return { staged: true };
   } finally {
