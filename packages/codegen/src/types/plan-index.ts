@@ -28,6 +28,7 @@ const roleOwner = {
   input: "endpoint",
   data: "endpoint",
   namespace: "domain",
+  service: "endpoint",
 } as const;
 
 function isOwner(owner: unknown): owner is Owner {
@@ -113,7 +114,7 @@ export function indexPlan(
       fail("Two planned artifacts share a path.");
       continue;
     }
-    if (artifact.kind !== "types" && artifact.kind !== "barrel") {
+    if (!["types", "barrel", "service"].includes(artifact.kind)) {
       fail("A planned artifact kind is not rendered by the type emitter.");
       continue;
     }
@@ -169,7 +170,12 @@ export function indexPlan(
     const artifact = artifacts.get(path);
     if (
       artifact === undefined ||
-      artifact.kind !== (role === "namespace" ? "barrel" : "types")
+      artifact.kind !==
+        (role === "namespace"
+          ? "barrel"
+          : role === "service"
+            ? "service"
+            : "types")
     ) {
       reject({
         code: "GEN_PLAN_INVALID",

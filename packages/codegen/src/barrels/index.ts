@@ -1,5 +1,5 @@
 // Renders planned barrel artifacts. A barrel re-exports every symbol of its
-// planned `types` dependencies by name and exposes each planned namespace as
+// planned non-barrel dependencies by name and exposes each planned namespace as
 // `export * as name`, pointing at exactly one domain barrel dependency.
 import type { TextDraft } from "../internal/contracts.js";
 import type { Report } from "../types/diagnostics.js";
@@ -85,7 +85,14 @@ export function renderBarrelArtifacts(
         .filter((name) => !conflict(name));
       if (names.length === 0) continue;
       const specifier = moduleSpecifier(path, dependency);
-      reexports.push([specifier, namedClause("export type", names, specifier)]);
+      reexports.push([
+        specifier,
+        namedClause(
+          target.kind === "types" ? "export type" : "export",
+          names,
+          specifier,
+        ),
+      ]);
     }
 
     const body = [
