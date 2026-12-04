@@ -31,7 +31,19 @@ const roleOwner = {
   "model-schema": "schema",
   "input-schema": "endpoint",
   "data-schema": "endpoint",
+  service: "endpoint",
 } as const;
+
+const roleArtifact = {
+  model: "types",
+  input: "types",
+  data: "types",
+  namespace: "barrel",
+  "model-schema": "schemas",
+  "input-schema": "schemas",
+  "data-schema": "schemas",
+  service: "service",
+} satisfies Record<PlannedSymbol["role"], PlannedArtifact["kind"]>;
 
 function isOwner(owner: unknown): owner is Owner {
   return (
@@ -116,8 +128,10 @@ export function indexPlan(
       fail("Two planned artifacts share a path.");
       continue;
     }
-    if (!["types", "barrel", "schemas"].includes(artifact.kind)) {
-      fail("A planned artifact kind is not rendered by the type emitter.");
+    if (!["types", "barrel", "schemas", "service"].includes(artifact.kind)) {
+      fail(
+        "A planned artifact kind is not supported by this emitter inventory.",
+      );
       continue;
     }
     if (!artifact.owners.every(isOwner))
@@ -170,15 +184,7 @@ export function indexPlan(
       continue;
     }
     const artifact = artifacts.get(path);
-    if (
-      artifact === undefined ||
-      artifact.kind !==
-        (role === "namespace"
-          ? "barrel"
-          : role.endsWith("-schema")
-            ? "schemas"
-            : "types")
-    ) {
+    if (artifact === undefined || artifact.kind !== roleArtifact[role]) {
       reject({
         code: "GEN_PLAN_INVALID",
         message:

@@ -35,13 +35,16 @@ export function planSchemaGeneration(
   input: GenerationInput,
 ): Outcome<SchemaPlan> {
   const base = planGeneration(input);
-  if (!base.ok) return base;
-  if (base.value.artifacts.length === 0)
-    return {
-      ok: true,
-      value: { plan: base.value, bindings: [] },
-      diagnostics: [],
-    };
+  return base.ok ? addSchemaArtifacts(input, base.value) : base;
+}
+
+/** Extend an already allocated plan, retaining the service modules and barrel targets. */
+export function addSchemaArtifacts(
+  input: GenerationInput,
+  base: ResolvedPlan,
+): Outcome<SchemaPlan> {
+  if (base.artifacts.length === 0)
+    return { ok: true, value: { plan: base, bindings: [] }, diagnostics: [] };
 
   const problems = new Problems();
   const graph = reachableSchemas(
@@ -53,8 +56,12 @@ export function planSchemaGeneration(
   const entries = new Map<string, Entry[]>();
   const modelPaths = new Map<string, string>();
   const schemaFiles = new Map<string, string>();
-  for (const { path: typesPath, owner, role, exportName: name } of base.value
-    .symbols) {
+  for (const {
+    path: typesPath,
+    owner,
+    role,
+    exportName: name,
+  } of base.symbols) {
     if (role !== "model" && role !== "input" && role !== "data") continue;
     const path = `${typesPath.slice(0, typesPath.lastIndexOf("/"))}/schemas.ts`;
     const [kind, id] = owner;
@@ -96,16 +103,16 @@ export function planSchemaGeneration(
   }
 
   const names = new Map<string, Set<string>>();
-  for (const { path, exportName } of base.value.symbols) {
-    const target = schemaFiles.get(path);
-    if (!target) continue;
+  for (const { path, exportName } of base.symbols) {
+    const target = `${path.slice(0, path.lastIndexOf("/"))}/schemas.ts`;
+    if (!entries.has(target)) continue;
     let existing = names.get(target);
     if (!existing) names.set(target, (existing = new Set()));
     existing.add(fold(exportName));
   }
   const artifacts: PlannedArtifact[] = [];
   const bindings: SchemaBinding[] = [];
-  const symbols = [...base.value.symbols];
+  const symbols = [...base.symbols];
   for (const [path, list] of [...entries].sort(([a], [b]) => compare(a, b))) {
     const owners = new Map<string, Owner>();
     const pending: string[] = [];
@@ -142,7 +149,7 @@ export function planSchemaGeneration(
     });
     bindings.push(...list.map(({ binding }) => ({ ...binding, dependencies })));
   }
-  for (const artifact of base.value.artifacts) {
+  for (const artifact of base.artifacts) {
     if (artifact.kind !== "barrel") {
       artifacts.push(artifact);
       continue;
@@ -168,7 +175,7 @@ export function planSchemaGeneration(
     canonicalJson({
       version: 1,
       zod: "4.6.7",
-      base: base.value.inputDigest,
+      base: base.inputDigest,
       artifacts,
       symbols,
     }),

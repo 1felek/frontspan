@@ -3,8 +3,12 @@ import type {
   Artifact,
   GenerationInput,
   Outcome,
+  TextDraft,
 } from "../internal/contracts.js";
-import { planSchemaGeneration } from "../plan/schemas.js";
+import { planDirectServices } from "../plan/index.js";
+import { addSchemaArtifacts, planSchemaGeneration } from "../plan/schemas.js";
+import { renderDirectServices } from "../services/index.js";
+import type { DirectServiceAuthority } from "../services/admission.js";
 import { emitTypeArtifacts } from "../types/index.js";
 import { emitSchemaArtifacts } from "./index.js";
 
@@ -12,12 +16,39 @@ import { emitSchemaArtifacts } from "./index.js";
 export function generateSchemas(
   input: GenerationInput,
 ): Outcome<readonly Artifact[]> {
-  const planned = planSchemaGeneration(input);
+  return render(planSchemaGeneration(input), input);
+}
+
+/** Generate services and their mandatory validator inventory as one terminal outcome. */
+export function generateValidatedDirectServices(
+  input: GenerationInput,
+  endpointIds: readonly string[],
+  authority: DirectServiceAuthority,
+): Outcome<readonly Artifact[]> {
+  const direct = planDirectServices(input, endpointIds, authority);
+  if (!direct.ok) return direct;
+  const { plan, typePlan, targets } = direct.value;
+  const planned = addSchemaArtifacts(input, plan);
+  if (!planned.ok) return planned;
+  const services = renderDirectServices(input, typePlan, targets, authority);
+  if (!services.ok) return services;
+  return render(planned, input, services.value);
+}
+
+function render(
+  planned: ReturnType<typeof planSchemaGeneration>,
+  input: GenerationInput,
+  services: readonly TextDraft[] = [],
+): Outcome<readonly Artifact[]> {
   if (!planned.ok) return planned;
   const { plan, bindings } = planned.value;
   const validators = emitSchemaArtifacts(input, bindings);
   if (!validators.ok) return validators;
   const types = emitTypeArtifacts(input, plan);
   if (!types.ok) return types;
-  return finalizeArtifacts(plan, [...types.value, ...validators.value]);
+  return finalizeArtifacts(plan, [
+    ...types.value,
+    ...validators.value,
+    ...services,
+  ]);
 }

@@ -12,7 +12,9 @@ import { dirname, join } from "node:path";
 import process from "node:process";
 import { fileURLToPath, URL } from "node:url";
 import { expect, it } from "vitest";
-import { generateSchemas } from "../../src/schemas/generate.js";
+import { planGeneration } from "../../src/plan/index.js";
+import { generateValidatedDirectServices } from "../../src/schemas/generate.js";
+import { directOperationDigest } from "../../src/services/admission.js";
 import { recursiveCases } from "../fixtures/recursive.js";
 import { stageZod } from "./stage-zod.mjs";
 
@@ -24,7 +26,7 @@ function usable(outcome) {
   return outcome.value;
 }
 
-it("rejects invalid generated input and response through the actual shared Fetch runtime", () => {
+it("binds generated validators to generated services through the real Fetch runtime", () => {
   const input = recursiveCases.reordered();
   const save = input.ir.endpoints["library.save"];
   input.ir.endpoints["library.finish"] = {
@@ -61,6 +63,9 @@ it("rejects invalid generated input and response through the actual shared Fetch
     ...read,
     id: "catalog.readTyped",
     name: "readTyped",
+    parameters: read.parameters.filter(
+      ({ in: location }) => location === "path",
+    ),
     success: [
       {
         status: "200",
@@ -69,7 +74,118 @@ it("rejects invalid generated input and response through the actual shared Fetch
       },
     ],
   };
-  const generated = usable(generateSchemas(input));
+  const source = input.ir.sources[save.source.resourceId];
+  function addOperation(endpoint, method, path) {
+    const id = JSON.stringify([source.resourceId, method, path]);
+    source.operations[id] = {
+      id,
+      method,
+      path,
+      tags: [],
+      origin,
+      parameters: endpoint.parameters,
+      responses: endpoint.success,
+      security: [],
+      ...(endpoint.request === undefined ? {} : { request: endpoint.request }),
+    };
+    endpoint.source = { resourceId: source.resourceId, operationId: id };
+  }
+  addOperation(
+    input.ir.endpoints["catalog.readTyped"],
+    "GET",
+    "/catalog/typed/{id}",
+  );
+  addOperation(input.ir.endpoints["library.finish"], "POST", "/library/finish");
+  const endpointIds = ["library.save", "library.finish", "catalog.readTyped"];
+  function authority() {
+    // Fixture-only proof for these explicitly permitted operations; never infer policy from Swagger.
+    const policyDigest = `sha256:${"e".repeat(64)}`;
+    const { inputDigest } = usable(planGeneration(input));
+    return {
+      policyDigest,
+      admissions: new Map(
+        endpointIds.map((id) => {
+          const endpoint = input.ir.endpoints[id];
+          const { method, path } =
+            source.operations[endpoint.source.operationId];
+          return [
+            id,
+            {
+              inputDigest,
+              policyDigest,
+              operationDigest: directOperationDigest(input.ir, endpoint),
+              policyRef: endpoint.policyRef,
+              access: "public-direct",
+              source: {
+                ...endpoint.source,
+                method,
+                path,
+                swaggerBasePath: "/",
+              },
+              mandatoryChecks:
+                endpoint.responseKind === "empty"
+                  ? "input"
+                  : "input-and-json-data",
+            },
+          ];
+        }),
+      ),
+    };
+  }
+  const admissible = authority();
+  const missing = generateValidatedDirectServices(input, endpointIds, {
+    ...admissible,
+    admissions: new Map(),
+  });
+  expect(missing).toMatchObject({
+    ok: false,
+    diagnostics: [expect.objectContaining({ code: "GEN_SERVICE_UNSUPPORTED" })],
+  });
+  expect(missing).not.toHaveProperty("value");
+  const generated = usable(
+    generateValidatedDirectServices(input, endpointIds, admissible),
+  );
+  expect(
+    generateValidatedDirectServices(
+      input,
+      endpointIds.toReversed(),
+      admissible,
+    ),
+  ).toEqual({ ok: true, value: generated, diagnostics: [] });
+  const root = input.generatedRoot;
+  expect(
+    generated.find(({ path }) => path === `${root}/library/index.ts`),
+  ).toMatchObject({
+    kind: "barrel",
+    dependencies: [
+      `${root}/library/schemas.ts`,
+      `${root}/library/service.ts`,
+      `${root}/library/types.ts`,
+    ],
+  });
+  expect(
+    generated.find(({ path }) => path === `${root}/library/service.ts`),
+  ).toMatchObject({
+    kind: "service",
+    dependencies: [`${root}/library/types.ts`],
+  });
+  expect(
+    generated.find(({ path }) => path === `${root}/catalog/service.ts`).content,
+  ).not.toMatch(/bindReadTree|https?:/u);
+  // Test a constraint that type emission can describe but the approved validator slice cannot enforce.
+  schemas.typedExtras.constraints = { minProperties: 2 };
+  const unsupported = generateValidatedDirectServices(
+    input,
+    endpointIds,
+    authority(),
+  );
+  expect(unsupported).toMatchObject({
+    ok: false,
+    diagnostics: [
+      expect.objectContaining({ code: "GEN_ZOD_UNSUPPORTED_SCHEMA" }),
+    ],
+  });
+  expect(unsupported).not.toHaveProperty("value");
   expect(
     generated.find(({ path }) => path.endsWith("/library/schemas.ts")),
   ).toMatchObject({
@@ -143,11 +259,12 @@ it("rejects invalid generated input and response through the actual shared Fetch
     write(
       "consumer.ts",
       `
-import { bindDirectOperation, type ApiError, type ApiResponse } from "@frontspan/http";
+import type { ApiError, ApiResponse } from "@frontspan/http";
+import { library, catalog } from "./src/generated/index.js";
 import type { FinishTreeInput, SaveTreeInput, SaveTreeData } from "./src/generated/library/index.js";
 import { FinishTreeInputSchema, SaveTreeInputSchema, SaveTreeDataSchema } from "./src/generated/library/index.js";
 
-import { ReadTypedDataSchema, type ReadTypedData } from "./src/generated/catalog/index.js";
+import { ReadTypedInputSchema, ReadTypedDataSchema, type ReadTypedData, type ReadTypedInput } from "./src/generated/catalog/index.js";
 // @ts-expect-error A bodyless endpoint has no result validator.
 import type { FinishTreeDataSchema } from "./src/generated/library/index.js";
 
@@ -157,17 +274,27 @@ function check(condition: boolean, message: string): asserts condition {
 const typed: ReadTypedData = ReadTypedDataSchema.parse({ id: "record", flag: false, extra: "present" });
 check(typed.extra === "present" && typed.flag === false, "Generated catchall lost a value");
 check(!ReadTypedDataSchema.safeParse({ id: "record", extra: 1 }).success, "Generated catchall widened validation");
+const readTyped = catalog.bindReadTyped({
+  origin: "https://api.example.test",
+  checkInput: (value): value is ReadTypedInput => ReadTypedInputSchema.safeParse(value).success,
+  checkData: (value): value is ReadTypedData => ReadTypedDataSchema.safeParse(value).success,
+}, async (url, init) => {
+  check(url === "https://api.example.test/catalog/typed/record" && init?.method === "GET", "Unexpected read");
+  return new Response(JSON.stringify(typed), { headers: { "content-type": "application/json" } });
+});
+const readResult: ApiResponse<ReadTypedData> = await readTyped({path: {id: "record"}});
+check(readResult.data.extra === "present", "Generated read did not preserve validated data");
 const good: SaveTreeData = { id: "root", label: null, state: "live", children: [{ id: "leaf", label: "Leaf", state: "draft" }] };
 let response: unknown = good;
 let requests = 0;
 let wireBody: BodyInit | null | undefined;
 check(SaveTreeInputSchema.safeParse({ body: good }).success, "Generated schema rejected valid input");
 check(SaveTreeDataSchema.safeParse(good).success, "Generated schema rejected valid data");
-// Fixture glue until #65's service emitter consumes the generated validation inventory.
-const save = bindDirectOperation<SaveTreeInput, SaveTreeData>({
-  access: "public-direct", origin: "https://api.example.test", method: "POST", path: "/library/trees",
+const origin = "https://api.example.test";
+const save = library.bindSaveTree({
+  origin,
   checkInput: (value): value is SaveTreeInput => SaveTreeInputSchema.safeParse(value).success,
-  success: { kind: "json", status: 201, checkData: (value): value is SaveTreeData => SaveTreeDataSchema.safeParse(value).success },
+  checkData: (value): value is SaveTreeData => SaveTreeDataSchema.safeParse(value).success,
 }, async (url, init) => {
   requests++;
   check(url === "https://api.example.test/library/trees" && init?.method === "POST", "Unexpected request");
@@ -200,10 +327,9 @@ response = { ...good, extra: "must-not-leak" };
 await rejects(save({ body: good }), "INVALID_RESPONSE", 201, "The upstream response did not match the operation.");
 
 let emptyRequests = 0;
-const finish = bindDirectOperation<FinishTreeInput>({
-  access: "public-direct", origin: "https://api.example.test", method: "POST", path: "/library/finish",
+const finish = library.bindFinishTree({
+  origin,
   checkInput: (value): value is FinishTreeInput => FinishTreeInputSchema.safeParse(value).success,
-  success: { kind: "empty", status: 204 },
 }, async () => {
   emptyRequests++;
   const empty = new Response(null, { status: 204 });

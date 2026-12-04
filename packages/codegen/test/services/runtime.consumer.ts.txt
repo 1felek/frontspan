@@ -1,0 +1,349 @@
+import type { ApiError, ApiResponse, RequestOptions } from "@frontspan/http";
+import { widgets } from "./src/generated/index.js";
+import {
+  bindReadWidget,
+  type ArchiveWidgetInput,
+  type CreateWidgetData,
+  type CreateWidgetInput,
+  type ReadWidgetData,
+  type ReadWidgetInput,
+  type Widget,
+} from "./src/generated/widgets/index.js";
+
+function check(
+  condition: unknown,
+  message = "unexpected consumer result",
+): asserts condition {
+  if (!condition) throw new Error(message);
+}
+
+function record(input: unknown): input is Record<string, unknown> {
+  return typeof input === "object" && input !== null && !Array.isArray(input);
+}
+
+function keys(value: Record<string, unknown>, allowed: string[]) {
+  return Object.keys(value).every((name) => allowed.includes(name));
+}
+
+const widget = (value: unknown): value is Widget =>
+  record(value) &&
+  keys(value, ["name"]) &&
+  typeof value["name"] === "string" &&
+  Array.from(value["name"]).length >= 2;
+const readInput = (value: unknown): value is ReadWidgetInput => {
+  if (!record(value) || !keys(value, ["path", "query"])) return false;
+  const path = value["path"];
+  if (!record(path) || !keys(path, ["id"]) || typeof path["id"] !== "string")
+    return false;
+  const query = value["query"];
+  return (
+    !Object.hasOwn(value, "query") ||
+    (record(query) &&
+      keys(query, ["limit", "zone"]) &&
+      (!Object.hasOwn(query, "limit") ||
+        (typeof query["limit"] === "number" &&
+          Number.isInteger(query["limit"]) &&
+          query["limit"] >= 1)) &&
+      (!Object.hasOwn(query, "zone") || typeof query["zone"] === "string"))
+  );
+};
+const bodyInput = (
+  value: unknown,
+): value is CreateWidgetInput & ArchiveWidgetInput =>
+  record(value) && keys(value, ["body"]) && widget(value["body"]);
+const origin = "https://fixtures.invalid";
+const binding = { origin, checkInput: readInput, checkData: widget };
+const json = (value: unknown, status = 200) =>
+  new Response(JSON.stringify(value), {
+    status,
+    headers: { "content-type": "application/json; charset=utf-8" },
+  });
+
+async function rejects(
+  action: () => unknown | Promise<unknown>,
+  code: ApiError["code"],
+  status: ApiError["status"],
+) {
+  try {
+    await action();
+  } catch (caught) {
+    check(caught instanceof Error, "not an Error");
+    const error: ApiError & Error = caught as ApiError & Error;
+    check(
+      error.name === "ApiError" &&
+        error.code === code &&
+        error.status === status &&
+        error.retryable === false,
+      `wrong error: ${error.code} ${error.status}`,
+    );
+    check(
+      !/fixtures\.invalid|PRIVATE_MARKER/u.test(
+        String(error) + JSON.stringify(error),
+      ),
+      "unredacted error",
+    );
+    check(
+      !("cause" in error) &&
+        !("fieldErrors" in error) &&
+        !("correlationId" in error),
+      "unexpected error metadata",
+    );
+    return;
+  }
+  throw new Error(`expected rejection ${code}`);
+}
+
+// Every successful dispatch must use its injected, network-free Fetch.
+let unexpectedFetchCalls = 0;
+globalThis.fetch = async () => {
+  unexpectedFetchCalls++;
+  throw new Error("unexpected global Fetch");
+};
+
+const { bindCreateWidget, bindArchiveWidget } = widgets;
+check(
+  widgets.bindReadWidget === bindReadWidget,
+  "root and domain barrels differ",
+);
+const calls: Array<{ url: RequestInfo | URL; init: RequestInit | undefined }> =
+  [];
+const read = bindReadWidget(binding, async (url, init) => {
+  calls.push({ url, init });
+  return json({ name: "found" });
+});
+const data: ApiResponse<ReadWidgetData> = await read({
+  path: { id: "blue bird" },
+  query: { zone: "west coast", limit: 1 },
+});
+check(data.data.name === "found");
+check(
+  calls[0]?.url === `${origin}/widgets/blue%20bird?limit=1&zone=west+coast`,
+);
+check(calls[0].init?.method === "GET" && calls[0].init.body === undefined);
+check(
+  calls[0].init.credentials === "omit" &&
+    calls[0].init.redirect === "error" &&
+    calls[0].init.cache === "no-store" &&
+    calls[0].init.referrerPolicy === "no-referrer",
+);
+await rejects(
+  () => read({ path: { id: "x" }, query: { limit: 0 } }),
+  "INVALID_INPUT",
+  null,
+);
+check(calls.length === 1, "schema-invalid input dispatched Fetch");
+await read({ path: { id: "x" } });
+check(
+  calls[1]?.url === `${origin}/widgets/x`,
+  "omitted query parameters reached Fetch",
+);
+
+let mutations = 0;
+const create = bindCreateWidget(
+  { origin, checkInput: bodyInput, checkData: widget },
+  async (url, init) => {
+    mutations++;
+    check(
+      url === `${origin}/widgets` &&
+        init?.method === "POST" &&
+        init.body === '{"name":"new"}',
+      "wrong mutation serialization",
+    );
+    check(
+      new Headers(init.headers).get("content-type") === "application/json",
+      "missing mutation media",
+    );
+    return json({ name: "new" }, 201);
+  },
+);
+await rejects(() => create({ body: { name: "x" } }), "INVALID_INPUT", null);
+await rejects(() => create({ body: { name: "🌳" } }), "INVALID_INPUT", null);
+const singleCodePointResult = bindReadWidget(binding, async () => json({ name: "🌳" }));
+await rejects(() => singleCodePointResult({ path: { id: "x" } }), "INVALID_RESPONSE", 200);
+const created: ApiResponse<CreateWidgetData> = await create({
+  body: { name: "new" },
+});
+check(created.data.name === "new" && mutations === 1);
+
+let bodyReads = 0;
+function unexpectedRead(): never {
+  bodyReads++;
+  throw new Error("204 body accessed");
+}
+class EmptyResponse extends Response {
+  override get body(): Response["body"] {
+    return unexpectedRead();
+  }
+  override json(): Promise<never> {
+    return unexpectedRead();
+  }
+  override text(): Promise<never> {
+    return unexpectedRead();
+  }
+  override arrayBuffer(): Promise<never> {
+    return unexpectedRead();
+  }
+}
+const archive = bindArchiveWidget(
+  { origin, checkInput: bodyInput },
+  async (url, init) => {
+    check(
+      url === `${origin}/widgets/archive` &&
+        init?.method === "POST" &&
+        init.body === '{"name":"old"}',
+    );
+    return new EmptyResponse(null, { status: 204 });
+  },
+);
+const archived: void = await archive({ body: { name: "old" } });
+check(archived === undefined && bodyReads === 0);
+
+const ctl = new AbortController();
+let started!: () => void;
+const dispatch = new Promise<void>((resolve) => {
+  started = resolve;
+});
+let fetchSignal: AbortSignal | null | undefined;
+const slow = bindReadWidget(binding, async (_url, init) => {
+  fetchSignal = init?.signal;
+  started();
+  return new Promise<Response>(() => {});
+});
+const options: RequestOptions = { signal: ctl.signal };
+const pending = slow({ path: { id: "x" } }, options);
+await dispatch;
+ctl.abort("PRIVATE_MARKER abort reason");
+await rejects(() => pending, "REQUEST_CANCELLED", null);
+check(fetchSignal?.aborted, "cancellation did not reach Fetch");
+const beforePreCancelledRead = calls.length;
+await rejects(
+  () => read({ path: { id: "x" } }, options),
+  "REQUEST_CANCELLED",
+  null,
+);
+check(
+  calls.length === beforePreCancelledRead,
+  "pre-cancelled input dispatched Fetch",
+);
+
+const readX: ReadWidgetInput = { path: { id: "x" } };
+await rejects(
+  () =>
+    bindReadWidget(binding, async () => {
+      throw new Error("PRIVATE_MARKER upstream " + origin);
+    })(readX),
+  "NETWORK_ERROR",
+  null,
+);
+await rejects(
+  () =>
+    bindReadWidget(binding, async () =>
+      json({ name: "ok", secret: "PRIVATE_MARKER" }),
+    )(readX),
+  "INVALID_RESPONSE",
+  200,
+);
+await rejects(
+  () => bindReadWidget(binding, async () => json({ name: "x" }))(readX),
+  "INVALID_RESPONSE",
+  200,
+);
+await rejects(
+  () =>
+    bindReadWidget(
+      {
+        ...binding,
+        checkData: (_): _ is Widget => {
+          throw new Error("PRIVATE_MARKER validator");
+        },
+      },
+      async () => json({ name: "ok" }),
+    )(readX),
+  "INVALID_RESPONSE",
+  200,
+);
+await rejects(
+  () =>
+    bindReadWidget(binding, async () =>
+      json({ secret: "PRIVATE_MARKER" }, 403),
+    )(readX),
+  "HTTP_ERROR",
+  403,
+);
+
+// Untyped callers cannot omit mandatory checks or use non-predicate results.
+const asReadBinding = (value: unknown) =>
+  value as Parameters<typeof bindReadWidget>[0];
+const asArchiveBinding = (value: unknown) =>
+  value as Parameters<typeof bindArchiveWidget>[0];
+await rejects(
+  () => bindReadWidget(asReadBinding({ origin, checkInput: readInput })),
+  "INVALID_INPUT",
+  null,
+);
+await rejects(
+  () =>
+    bindReadWidget(asReadBinding({ ...binding, checkData: "PRIVATE_MARKER" })),
+  "INVALID_INPUT",
+  null,
+);
+await rejects(
+  () => bindArchiveWidget(asArchiveBinding({ origin })),
+  "INVALID_INPUT",
+  null,
+);
+const invalidInput = bindReadWidget(
+  asReadBinding({ ...binding, checkInput: () => "PRIVATE_MARKER" }),
+);
+await rejects(() => invalidInput(readX), "INVALID_INPUT", null);
+const invalidData = bindReadWidget(
+  asReadBinding({
+    ...binding,
+    checkData: async () => {
+      throw new Error("PRIVATE_MARKER");
+    },
+  }),
+  async () => json({ name: "ok" }),
+);
+await rejects(() => invalidData(readX), "INVALID_RESPONSE", 200);
+
+let precisionChecks = 0;
+const precision = bindReadWidget(
+  {
+    ...binding,
+    checkData: (value): value is Widget => {
+      precisionChecks++;
+      return widget(value);
+    },
+  },
+  async () =>
+    new Response('{"name":"ok","rounded":9007199254740993}', {
+      headers: { "content-type": "application/json" },
+    }),
+);
+await rejects(() => precision(readX), "INVALID_RESPONSE", 200);
+check(precisionChecks === 0, "rounded wire value reached the validator");
+check(unexpectedFetchCalls === 0, "an operation attempted to use global Fetch");
+
+if (false) {
+  // @ts-expect-error JSON result check is mandatory.
+  bindReadWidget({ origin, checkInput: readInput });
+  // @ts-expect-error Input check is mandatory, including for an empty response.
+  bindArchiveWidget({ origin });
+  // @ts-expect-error An empty response has no data check.
+  bindArchiveWidget({ origin, checkInput: bodyInput, checkData: widget });
+  bindCreateWidget({
+    origin,
+    checkInput: bodyInput,
+    // @ts-expect-error An arbitrary boolean function is not a typed predicate.
+    checkData: (_: unknown): boolean => true,
+  });
+  // @ts-expect-error Callers cannot substitute their own type parameters.
+  bindReadWidget<ReadWidgetInput, ReadWidgetData>(binding);
+  // @ts-expect-error Callers cannot override the reviewed method.
+  void read({ path: { id: "x" } }, { method: "POST" });
+  // @ts-expect-error Inputs stay grouped.
+  void read({ id: "x" });
+  // @ts-expect-error The exposed type does not declare arbitrary upstream fields.
+  void data.data.secret;
+}
