@@ -1,0 +1,15 @@
+{
+  "compilerOptions": {
+    "target": "ES2024",
+    "lib": ["ES2024"],
+    "module": "NodeNext",
+    "strict": true,
+    "declaration": true,
+    "rootDir": "src",
+    "outDir": "dist",
+    "types": [],
+    "allowJs": true,
+    "skipLibCheck": true
+  },
+  "include": ["src/**/*.ts", "src/**/*.mjs"]
+}
