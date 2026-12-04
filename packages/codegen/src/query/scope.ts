@@ -40,7 +40,7 @@ export function queryScope(scope: QueryScope, client?: QueryClient): ScopeState 
   return state;
 }
 
-export function queryPrefix(state: ScopeState, id: string) {
+function queryPrefix(state: ScopeState, id: string) {
   return Object.freeze(["frontspan", state.projectNamespace, state.cacheScope, id] as const);
 }
 

@@ -16,6 +16,7 @@ import type {
 } from "./src/generated/widgets/index.js";
 // @ts-expect-error The root barrel must not export internal generated scope utilities.
 import type { QueryScope } from "./src/generated/index.js";
+import * as scopeModule from "./src/generated/query-scope.js";
 import controls from "./controls.json" with { type: "json" };
 
 const {
@@ -58,6 +59,19 @@ function check(condition: unknown, message: string): asserts condition {
 function sameJson(actual: unknown, expected: unknown, message: string) {
   check(JSON.stringify(actual) === JSON.stringify(expected), message);
 }
+
+// The compiled module exposes only the inventoried cross-module values.
+sameJson(
+  Object.keys(scopeModule).sort(),
+  [
+    "bindQueryScope",
+    "captureKey",
+    "invalidateSuccess",
+    "queryScope",
+    "retireQueryScope",
+  ],
+  "Unexpected generated query scope exports",
+);
 
 function throws(action: () => unknown, label: string) {
   try {
@@ -213,7 +227,8 @@ async function testKeysAndValidation() {
       rejectedInput(vector.case, scope, vector.input);
     }
   }
-  for (const id of ["..", "a/b", "a%2Fb", "", "a" + " ".repeat(3000)]) rejectedInput("unsafe path", scope, { path: { id } });
+  for (const id of ["..", "a/b", "a%2Fb", "", "a" + " ".repeat(3000)])
+    rejectedInput("unsafe path", scope, { path: { id } });
   const path = { id: "blue bird" };
   let getterCalls = 0;
   const accessor = {
@@ -260,11 +275,24 @@ async function testKeysAndValidation() {
   const original = structuredClone(baseline.input);
   const options = readWidgetQueryOptions(scope, original);
   check(options.retry === false, "Read options must disable retry");
-  check(Object.isFrozen(options), "Generated options must not be mutable in place");
+  check(
+    Object.isFrozen(options),
+    "Generated options must not be mutable in place",
+  );
   const foreignClient = newClient();
-  await rejection(() => foreignClient.fetchQuery(options), "wrong-client read options");
+  await rejection(
+    () => foreignClient.fetchQuery(options),
+    "wrong-client read options",
+  );
   check(calls.length === 0, "Wrong-client options dispatched Fetch");
-  throws(() => bindQueryScope({ origin, projectNamespace, cacheScope: "scope-b", client }, fetch), "reused client");
+  throws(
+    () =>
+      bindQueryScope(
+        { origin, projectNamespace, cacheScope: "scope-b", client },
+        fetch,
+      ),
+    "reused client",
+  );
   original.path.id = "red bird";
   original.query.limit = 9;
   sameJson(
@@ -285,7 +313,8 @@ async function testKeysAndValidation() {
     "Read did not dispatch the captured input via HTTP",
   );
   sameJson(
-    client.getQueryData(permutedKey), found,
+    client.getQueryData(permutedKey),
+    found,
     "Fetched result did not replace the intended cache entry",
   );
 
@@ -293,7 +322,11 @@ async function testKeysAndValidation() {
     path: { id: "invalid-response" },
   });
   response = { name: 42, extra: "test-marker" };
-  await apiFailure(() => fetchReadWidgetQuery(scope, { path: { id: "invalid-response" } }), "INVALID_RESPONSE", 200);
+  await apiFailure(
+    () => fetchReadWidgetQuery(scope, { path: { id: "invalid-response" } }),
+    "INVALID_RESPONSE",
+    200,
+  );
   check(
     Number(calls.length) === 2,
     "Invalid response was retried despite generated options",
@@ -303,11 +336,20 @@ async function testKeysAndValidation() {
     "Invalid upstream result became cached data",
   );
   response = { name: "dotted" };
-  const dotted = await fetchReadWidgetQuery(scope, { path: { id: "blue.bird" } });
-  check(dotted.data.name === "dotted" && calls.at(-1)?.url === origin + "/widgets/blue.bird", "A valid dotted path did not reach HTTP");
+  const dotted = await fetchReadWidgetQuery(scope, {
+    path: { id: "blue.bird" },
+  });
+  check(
+    dotted.data.name === "dotted" &&
+      calls.at(-1)?.url === origin + "/widgets/blue.bird",
+    "A valid dotted path did not reach HTTP",
+  );
   for (const id of ["a".repeat(700), "a".repeat(8100)]) {
     await fetchReadWidgetQuery(scope, { path: { id } });
-    check(calls.at(-1)?.url === origin + "/widgets/" + id, "An admissible long ASCII path did not reach HTTP");
+    check(
+      calls.at(-1)?.url === origin + "/widgets/" + id,
+      "An admissible long ASCII path did not reach HTTP",
+    );
   }
 }
 
@@ -413,8 +455,18 @@ async function testMutationsAndRetirement() {
     "Mutation options must disable retry",
   );
   const createInput = { body: { name: "new" } };
-  await rejection(() => freshClient.getMutationCache().build(freshClient, create).execute(createInput), "wrong-client mutation options");
-  check(Number(calls.length) === 0 && freshSeen.length === 0, "Wrong-client mutation dispatched or invalidated");
+  await rejection(
+    () =>
+      freshClient
+        .getMutationCache()
+        .build(freshClient, create)
+        .execute(createInput),
+    "wrong-client mutation options",
+  );
+  check(
+    Number(calls.length) === 0 && freshSeen.length === 0,
+    "Wrong-client mutation dispatched or invalidated",
+  );
   const executeCreate = () =>
     client.getMutationCache().build(client, create).execute(createInput);
 
@@ -503,7 +555,10 @@ async function testMutationsAndRetirement() {
       "Fresh lifecycle did not bind independently",
     );
     throws(() => readWidgetQueryKey(scope, baseline.input), "retired key");
-    throws(() => fetchReadWidgetQuery(scope, { path: { id: "blue bird" } }), "retired imperative read despite cache hit");
+    throws(
+      () => fetchReadWidgetQuery(scope, { path: { id: "blue bird" } }),
+      "retired imperative read despite cache hit",
+    );
     throws(
       () => readWidgetQueryOptions(scope, baseline.input),
       "retired read options",
