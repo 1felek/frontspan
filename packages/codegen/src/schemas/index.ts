@@ -31,37 +31,59 @@ type Field = { key: string; expression: Expression; optional: boolean };
 
 function object(
   fields: readonly Field[],
+  reserve: (units: number) => boolean,
   extra?: Expression,
   open = false,
-): Expression {
-  const shape = `{ ${fields
-    .map(
-      ({ key, expression, optional }) =>
-        `${quote(key)}: ${expression.value}${optional ? ".optional()" : ""}`,
-    )
-    .join(", ")} }`;
-  const known = `{ ${fields
-    .map(
-      ({ key, expression, optional }) =>
-        `${quote(key)}${optional ? "?" : ""}: ${expression.type}`,
-    )
-    .join("; ")} }`;
-  if (!extra) return { value: `z.strictObject(${shape})`, type: known };
-  // Declared fields must also fit the index signature in TypeScript. As in
-  // the types emitter, only undeclared values are checked by the catchall.
-  const index =
-    open && fields.length
-      ? "unknown"
+): Expression | undefined {
+  // Declared fields must fit the TS index signature as in the types emitter.
+  // Count every insertion of a child expression before building the parent.
+  const index = !extra
+    ? []
+    : open && fields.length
+      ? ["unknown"]
       : [
           ...new Set([
             extra.type,
             ...fields.map(({ expression }) => expression.type),
             ...(fields.some(({ optional }) => optional) ? ["undefined"] : []),
           ]),
-        ].join(" | ");
+        ];
+  const size =
+    64 +
+    (extra?.value.length ?? 0) +
+    index.reduce((units, type) => units + type.length + 3, 0);
+  if (!reserve(size)) return;
+  const encoded: string[] = [];
+  for (const { key, expression, optional } of fields) {
+    if (
+      !reserve(
+        key.length +
+          expression.type.length +
+          expression.value.length +
+          (optional ? 25 : 12),
+      )
+    )
+      return;
+    const quoted = quote(key);
+    if (!reserve(quoted.length * 2 - key.length)) return;
+    encoded.push(quoted);
+  }
+  const shape = `{ ${fields
+    .map(
+      ({ expression, optional }, i) =>
+        `${encoded[i]}: ${expression.value}${optional ? ".optional()" : ""}`,
+    )
+    .join(", ")} }`;
+  const known = `{ ${fields
+    .map(
+      ({ expression, optional }, i) =>
+        `${encoded[i]}${optional ? "?" : ""}: ${expression.type}`,
+    )
+    .join("; ")} }`;
+  if (!extra) return { value: `z.strictObject(${shape})`, type: known };
   return {
     value: `z.object(${shape}).catchall(${extra.value})`,
-    type: `${known} & { [key: string]: ${index} }`,
+    type: `${known} & { [key: string]: ${index.join(" | ")} }`,
   };
 }
 
@@ -231,13 +253,24 @@ export function emitSchemaArtifacts(
   const drafts: TextDraft[] = [];
   const dependencyCounts = new Map<string, number>();
   const importers = new Map<string, string[]>();
-  // Bound text expansion even when a shallow DAG has exponentially many inline paths.
+  // Bound visits as well as repeated inline object text, which can grow
+  // faster than the number of visited schemas (typed catchall unions).
   let remainingExpansion = 16_384;
   const consumeExpansion = () => {
     if (remainingExpansion-- > 0) return true;
     problems.report(
       "GEN_ZOD_EXPANSION_LIMIT",
       "Selected validators exceed the supported inline expansion limit.",
+    );
+    return false;
+  };
+  let textBudget = 2 * 1024 * 1024;
+  const reserveText = (units: number) => {
+    textBudget -= units;
+    if (textBudget >= 0) return true;
+    problems.report(
+      "GEN_ZOD_EXPANSION_LIMIT",
+      "Selected validators exceed the supported object text budget.",
     );
     return false;
   };
@@ -361,22 +394,24 @@ export function emitSchemaArtifacts(
               optional: !required.has(key),
             });
           }
-          if (node.additionalProperties === false) expression = object(fields);
+          if (node.additionalProperties === false)
+            expression = object(fields, reserveText);
           else if (typeof node.additionalProperties === "string") {
             const extra = render(node.additionalProperties, next);
             if (!extra) return;
 
-            expression = object(fields, extra);
+            expression = object(fields, reserveText, extra);
           } else {
             if (!fields.length) usesJson = true;
             expression = object(
               fields,
+              reserveText,
               { value: "z.json()", type: jsonType },
               true,
             );
           }
         } else expression = primitive(type);
-        if (!expression) return fail();
+        if (!expression) return problems.any ? undefined : fail();
         parts.push(expression);
       }
       return parts.length === 1
@@ -415,9 +450,11 @@ export function emitSchemaArtifacts(
           if (!expression) return;
           fields.push({ key: name, expression, optional: !required });
         }
+        const expression = object(fields, reserveText);
+        if (!expression) return;
         groups.push({
           key,
-          expression: object(fields),
+          expression,
           optional: fields.every(({ optional }) => optional),
         });
       }
@@ -438,7 +475,7 @@ export function emitSchemaArtifacts(
           optional: !endpoint.request.required,
         });
       }
-      return object(groups);
+      return object(groups, reserveText);
     }
 
     function renderData(endpointId: string): Expression | undefined {

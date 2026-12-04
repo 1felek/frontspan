@@ -332,6 +332,33 @@ describe("standalone Zod emission", () => {
     if (result.ok) expect(result.value[0].content.length).toBeLessThan(10_000);
   });
 
+  it("rejects compounded typed-catchall type text independently of render visits", () => {
+    const input = recursiveCases.reordered();
+    const root = model("TreeNode");
+    const { origin } = input.ir.schemas[root];
+    input.ir.schemas.extra = { id: "extra", origin, types: ["string"] };
+    for (let level = 0; level <= 30; level++) {
+      const id = level === 0 ? root : `catchall-${level}`;
+      input.ir.schemas[id] =
+        level === 30
+          ? { id, origin, types: ["string"] }
+          : {
+              id,
+              origin,
+              types: ["object"],
+              properties: { child: `catchall-${level + 1}` },
+              required: ["child"],
+              additionalProperties: "extra",
+            };
+    }
+    expect(emitSchemaArtifacts(input, [bindings[0]])).toEqual({
+      ok: false,
+      diagnostics: [
+        expect.objectContaining({ code: "GEN_ZOD_EXPANSION_LIMIT" }),
+      ],
+    });
+  });
+
   it("rejects splitting a recursive validator group across modules", () => {
     expect(
       emitSchemaArtifacts(
