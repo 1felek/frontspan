@@ -1,17 +1,21 @@
 # Roadmap
 
-Logical sprint groups, not calendar commitments. Refine sizing after Sprint 0 and pilot evidence.
+Logical sprint groups, not calendar commitments. Status reflects verified delivery, not a percentage of total effort. Refine sizing from implementation and pilot evidence.
 
-| Sprint | Outcome | Prerequisites |
-|---|---|---|
-| 0 | Reviewed product baseline, technical research, ADRs and actionable foundation backlog | repository |
-| 1 | Monorepo, CI, core configuration, CLI and preset foundation | D-01, D-03, D-10 |
-| 2 | OpenAPI import, reference resolution, IR and operation selection | D-04, D-05, core contracts |
-| 3 | Generated types/services/Zod/query and Fetch contracts; synthetic integration | D-06, D-08, IR |
-| 4 | Contract snapshots, deterministic sync, breaking-change review and CI | D-07, generation |
-| 5 | Local Studio, config editing, contract diff, playground | D-02, stable development APIs |
-| 6 | Basic server proxy, existing auth integration and pilot | D-09, D-11, D-12, MVP gates |
+| Sprint | Outcome                                                                               | Status                                                                            |
+| ------ | ------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| 0      | Reviewed product baseline, technical research, ADRs and actionable foundation backlog | [Complete](SPRINT-00.md)                                                          |
+| 1      | Monorepo, CI, core configuration, CLI and preset foundation                           | [Complete](SPRINT-01.md) within foundation limits                                 |
+| 2      | Offline contract import, reference resolution, IR and operation selection             | [Complete](../testing/SPRINT-02-EXIT.md) for the verified Swagger 2.0/macOS scope |
+| 3      | Generated types/services/Zod/query and Fetch contracts; synthetic integration         | [Active](SPRINT-03.md)                                                            |
+| 4      | Contract snapshots, deterministic sync, breaking-change review and CI                 | Planned; D-07, verified generation                                                |
+| 5      | Local Studio, config editing, contract diff, playground                               | Planned; D-02, stable development APIs                                            |
+| 6      | Basic server proxy, existing auth integration and pilot                               | Planned; D-09, D-11, D-12, MVP gates                                              |
 
-Aim for early end-to-end synthetic vertical slices rather than building isolated packages in full. Independent research can run in parallel; implementation must respect accepted contracts. Proxy threat modeling begins in Sprint 0 even though integration is later.
+Sprint 3 starts with a deterministic planner, actual TypeScript emission and an offline consumer before service and helper integration. See [#55](https://github.com/1felek/frontspan/issues/55) for the active issue plan. The reduced initial import scope does not remove the version-aware IR. OpenAPI 3.x is deferred and requires its own approved compatibility work.
+
+[Linux #57](https://github.com/1felek/frontspan/issues/57) and [Windows #58](https://github.com/1felek/frontspan/issues/58) validator isolation are prerequisites for general MVP availability, not for starting codegen. Package publishing, application compatibility and pilot evidence remain separate gates.
+
+Aim for early end-to-end synthetic vertical slices rather than building isolated packages in full. Independent research can run in parallel; implementation must respect accepted contracts. Proxy threat modeling began in Sprint 0 even though integration is later.
 
 V2: composite BFF/security. V3: application toolkit/mocks/observability. V4: managed resources. Replan after pilot.

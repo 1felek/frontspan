@@ -1,6 +1,8 @@
 # Architecture baseline
 
-Status: conceptual architecture, not an implementation specification. Package names and boundaries below are proposed until module contracts are reviewed.
+Status: target architecture, not a claim of complete implementation. Accepted ADRs govern module contracts. Current delivery status is tracked in the [active sprint](../planning/SPRINT-03.md) and [roadmap](../planning/ROADMAP.md).
+
+The private `core` and `cli` packages have delivered their foundation scope. The private `openapi` package has a verified offline Swagger 2.0/macOS import-to-selected-IR path, documented in the [Sprint 2 exit](../testing/SPRINT-02-EXIT.md). The private `codegen` planner/finalizer is merged; actual emitters and shared runtime integration are Sprint 3 work. Other package boundaries in the target map are not delivered modules. No public package or deployment is claimed.
 
 ## Two planes, one project
 
@@ -24,18 +26,18 @@ flowchart TD
 
 ## Proposed package map
 
-| Package | Responsibility |
-|---|---|
-| core | Shared configuration contracts, diagnostics, schema/version handling |
-| openapi | Import, validation, reference resolution, normalized IR |
-| codegen | Deterministic emitters, selection, output ownership and sync |
-| http | Fetch transport, error contracts, request/response handling |
-| query | Query key/options conventions and runtime helpers |
-| next | Next.js server/client entrypoints and proxy adapter |
-| cli | Developer commands, filesystem orchestration and scaffolding |
-| studio | Local developer UI and controlled file/API access |
-| auth, permissions, bff | Future server runtime modules, policy and orchestration |
-| forms, tables, mock, observability, collections | Later independent packages; boundaries pending |
+| Package                                         | Responsibility                                                       |
+| ----------------------------------------------- | -------------------------------------------------------------------- |
+| core                                            | Shared configuration contracts, diagnostics, schema/version handling |
+| openapi                                         | Import, validation, reference resolution, normalized IR              |
+| codegen                                         | Deterministic emitters, selection, output ownership and sync         |
+| http                                            | Fetch transport, error contracts, request/response handling          |
+| query                                           | Query key/options conventions and runtime helpers                    |
+| next                                            | Next.js server/client entrypoints and proxy adapter                  |
+| cli                                             | Developer commands, filesystem orchestration and scaffolding         |
+| studio                                          | Local developer UI and controlled file/API access                    |
+| auth, permissions, bff                          | Future server runtime modules, policy and orchestration              |
+| forms, tables, mock, observability, collections | Later independent packages; boundaries pending                       |
 
 Monorepo, separately installable packages, unified release version. Turborepo/pnpm/Changesets are proposed tooling consistent with prior planning. Dependencies flow toward stable public contracts; no cycles. Studio/CLI depend on development services, not the reverse. Browser entrypoints cannot import server-only credentials/runtime.
 
