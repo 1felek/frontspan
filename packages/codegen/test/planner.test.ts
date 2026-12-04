@@ -305,6 +305,31 @@ describe("deterministic selected-IR generation planning", () => {
     );
   });
 
+  it("hashes grouped parameters by location and name rather than declaration order", () => {
+    const selected = input();
+    const endpoint = selected.ir.endpoints["goods.list"];
+    endpoint.parameters = ["filter", "limit"].map((name) => ({
+      in: "query",
+      name,
+      required: false,
+      schema: "Text",
+      origin,
+      style: "form",
+      explode: true,
+      allowReserved: false,
+    }));
+    const original = success(planGeneration(selected));
+    endpoint.parameters.reverse();
+    expect(planGeneration(selected)).toMatchObject({
+      ok: true,
+      value: original,
+    });
+    endpoint.parameters[0].required = true;
+    expect(success(planGeneration(selected)).inputDigest).not.toBe(
+      original.inputDigest,
+    );
+  });
+
   it("retains meaningful array order in schema and literal values", () => {
     const selected = input();
     const shelf = selected.ir.schemas.Shelf;
@@ -389,6 +414,8 @@ describe("deterministic selected-IR generation planning", () => {
     "C:/root",
     "src\\generated",
     "src/CON.txt",
+    "src/NUL .txt",
+    "src/AUX  .ext",
     "src/.git/out",
     "node_modules/output",
     "Frontspan",

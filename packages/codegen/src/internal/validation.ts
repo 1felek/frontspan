@@ -49,7 +49,7 @@ export function portablePath(path: string): boolean {
           !/[\\:<>"|?*]/u.test(part) &&
           !part.startsWith(".") &&
           !/[. ]$/u.test(part) &&
-          !/^(?:con|prn|aux|nul|conin\$|conout\$|(?:com|lpt)[1-9¹²³])(?:\.|$)/iu.test(
+          !/^(?:con|prn|aux|nul|conin\$|conout\$|(?:com|lpt)[1-9¹²³]) *(?:\.|$)/iu.test(
             part,
           ) &&
           fold(part) !== "node_modules",
@@ -67,7 +67,7 @@ const protectedPaths = [
   "frontspan/resources",
 ];
 
-export function generatedPathRoot(path: string): boolean {
+export function safeGeneratedPath(path: string): boolean {
   if (!portablePath(path)) return false;
   const folded = fold(path);
   return !protectedPaths.some(
@@ -85,10 +85,10 @@ export function validateArtifactGraph(
   const paths = new Set<string>();
   const folded = new Set<string>();
   for (const { path } of artifacts) {
-    if (!portablePath(path)) {
+    if (!safeGeneratedPath(path)) {
       problems.report(
         "GEN_INVALID_PATH",
-        "An artifact path is not portable and project-relative.",
+        "An artifact path is unsafe or overlaps a protected project path.",
       );
     }
     if (paths.has(path)) {

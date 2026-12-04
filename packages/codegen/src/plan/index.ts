@@ -12,7 +12,7 @@ import {
   Problems,
   compare,
   fold,
-  generatedPathRoot,
+  safeGeneratedPath,
   sortedSet,
   validateArtifactGraph,
 } from "../internal/validation.js";
@@ -55,7 +55,7 @@ export function planGeneration(input: GenerationInput): Outcome<ResolvedPlan> {
       "GEN_IR_VERSION",
       "Expected selected contract IR version 1.",
     );
-  if (!generatedPathRoot(generatedRoot))
+  if (!safeGeneratedPath(generatedRoot))
     problems.report(
       "GEN_INVALID_ROOT",
       "Use a portable project-relative generated directory outside reserved paths.",

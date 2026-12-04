@@ -70,14 +70,14 @@ export function semanticEndpoint(endpoint: ExposedContract) {
     id: endpoint.id,
     domain: endpoint.domain,
     name: endpoint.name,
-    parameters: endpoint.parameters.map(
-      ({ name, in: location, required, schema }) => ({
+    parameters: endpoint.parameters
+      .map(({ name, in: location, required, schema }) => ({
         name,
         in: location,
         required,
         schema,
-      }),
-    ),
+      }))
+      .sort((a, b) => compare(a.in, b.in) || compare(a.name, b.name)),
     request: endpoint.request,
     success: endpoint.success,
     errors: endpoint.errors,

@@ -93,6 +93,21 @@ describe("finalizeArtifacts", () => {
     ]);
   });
 
+  it.each(["frontspan.config.json", "Frontspan/contracts/types.ts"])(
+    "rejects a protected artifact even with a matching draft (%s)",
+    (path) => {
+      const result = finalizeArtifacts(
+        { ...plan, artifacts: [{ ...plan.artifacts[1], path }] },
+        [{ path, content: "export {};" }],
+      );
+      expect(result.ok).toBe(false);
+      expect(result).not.toHaveProperty("value");
+      expect(result.diagnostics.map(({ code }) => code)).toEqual([
+        "GEN_INVALID_PATH",
+      ]);
+    },
+  );
+
   it("rejects duplicate or folded artifact producers and absent dependency targets", () => {
     const badPlan = {
       ...plan,
