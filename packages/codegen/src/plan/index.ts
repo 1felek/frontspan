@@ -35,6 +35,13 @@ import {
   pascalEndpoint,
 } from "./names.js";
 
+import {
+  admitDirectOperation,
+  type DirectOperation,
+  type DirectServiceAdmission,
+} from "../services/admission.js";
+import type { ServiceTarget } from "../services/index.js";
+
 const planVersion = 1;
 const namingVersion = 1;
 const typescriptVersion = "6.0.3";
@@ -249,6 +256,155 @@ export function planGeneration(input: GenerationInput): Outcome<ResolvedPlan> {
   }
 }
 
+type DirectPlan = Readonly<{
+  typePlan: ResolvedPlan;
+  plan: ResolvedPlan;
+  targets: readonly ServiceTarget[];
+}>;
+
+/** Extend the same selected inventory; specifying a service requires trusted admission. */
+export function planDirectServices(
+  input: GenerationInput,
+  endpointIds: readonly string[],
+  admissions: ReadonlyMap<string, DirectServiceAdmission>,
+): Outcome<DirectPlan> {
+  const baseline = planGeneration(input);
+  if (!baseline.ok) return baseline;
+  const typePlan = baseline.value;
+  if (endpointIds.length === 0) {
+    return {
+      ok: true,
+      value: { typePlan, plan: typePlan, targets: [] },
+      diagnostics: [],
+    };
+  }
+  const problems = new Problems();
+  const ids = sortedSet(endpointIds);
+  if (ids.length !== endpointIds.length) {
+    problems.report(
+      "GEN_SERVICE_PLAN_INVALID",
+      "A selected service appears more than once.",
+    );
+    return problems.failure();
+  }
+  const inputSymbols = new Map(
+    typePlan.symbols
+      .filter(({ role }) => role === "input")
+      .map((symbol) => [symbol.owner[1], symbol]),
+  );
+  const selections = new Map<string, { typesPath: string; owners: Owner[] }>();
+  const targets: ServiceTarget[] = [];
+  const operations: [string, DirectOperation][] = [];
+  for (const id of ids) {
+    const inputSymbol = inputSymbols.get(id);
+    if (!inputSymbol || !Object.hasOwn(input.ir.endpoints, id)) {
+      problems.report(
+        "GEN_SERVICE_PLAN_INVALID",
+        "A service is not part of the selected endpoint inventory.",
+      );
+      continue;
+    }
+    const endpoint = input.ir.endpoints[id];
+    const operation = admitDirectOperation(
+      input.ir,
+      endpoint,
+      typePlan.inputDigest,
+      admissions.get(id),
+    );
+    if (operation === undefined) {
+      problems.report(
+        "GEN_SERVICE_UNSUPPORTED",
+        "A selected service lacks approved policy and mandatory validation or exceeds the shared public-direct contract.",
+      );
+      continue;
+    }
+    const typesPath = inputSymbol.path;
+    const path = `${typesPath.slice(0, typesPath.lastIndexOf("/"))}/service.ts`;
+    let file = selections.get(path);
+    if (!file) selections.set(path, (file = { typesPath, owners: [] }));
+    file.owners.push(inputSymbol.owner);
+    targets.push({
+      endpointId: id,
+      path,
+      exportName: `bind${pascalEndpoint(endpoint.name)}`,
+      dependencies: [typesPath],
+    });
+    operations.push([id, operation]);
+  }
+  if (problems.any) return problems.failure();
+  const barrelTargets = new Map<string, string>();
+  const artifacts = [...selections].map(
+    ([path, { typesPath, owners }]): PlannedArtifact => {
+      barrelTargets.set(typesPath, path);
+      return { path, kind: "service", owners, dependencies: [typesPath] };
+    },
+  );
+  const barrelExports = new Map<string, Set<string>>();
+  for (const { path, exportName } of typePlan.symbols) {
+    if (!barrelTargets.has(path)) continue;
+    let names = barrelExports.get(path);
+    if (!names) barrelExports.set(path, (names = new Set()));
+    names.add(fold(exportName));
+  }
+  const symbols = [...typePlan.symbols];
+  for (const target of targets) {
+    const names = barrelExports.get(target.dependencies[0])!;
+    const folded = fold(target.exportName);
+    if (names.has(folded))
+      problems.report(
+        "GEN_SYMBOL_COLLISION",
+        "A service collides with another planned domain export.",
+      );
+    names.add(folded);
+    symbols.push({
+      owner: ["endpoint", target.endpointId],
+      role: "service",
+      path: target.path,
+      exportName: target.exportName,
+    });
+  }
+  for (const artifact of typePlan.artifacts) {
+    const add =
+      artifact.kind === "barrel"
+        ? artifact.dependencies.flatMap((from) => {
+            const target = barrelTargets.get(from);
+            return target === undefined ? [] : [target];
+          })
+        : [];
+    artifacts.push(
+      add.length === 0
+        ? artifact
+        : {
+            ...artifact,
+            dependencies: sortedSet([...artifact.dependencies, ...add]),
+          },
+    );
+  }
+  artifacts.sort((a, b) => compare(a.path, b.path));
+  symbols.sort(compareSymbol);
+  validateArtifactGraph(artifacts, problems);
+  validateSymbols(artifacts, symbols, new Map(), problems);
+  if (problems.any) return problems.failure();
+  const inputDigest = sha256(
+    canonicalJson({
+      version: 1,
+      types: typePlan.inputDigest,
+      operations,
+      artifacts,
+      symbols,
+    }),
+  );
+  return {
+    ok: true,
+    value: {
+      typePlan,
+      plan: { planVersion, inputDigest, artifacts, symbols },
+      targets,
+    },
+    diagnostics: [],
+  };
+}
+
 function validateSymbols(
   artifacts: readonly PlannedArtifact[],
   symbols: readonly PlannedSymbol[],
@@ -258,7 +414,14 @@ function validateSymbols(
   const paths = new Map(artifacts.map((artifact) => [artifact.path, artifact]));
   const scopes = new Map<string, Set<string>>();
   for (const { exportName, path, role } of symbols) {
-    if (paths.get(path)?.kind !== (role === "namespace" ? "barrel" : "types")) {
+    if (
+      paths.get(path)?.kind !==
+      (role === "namespace"
+        ? "barrel"
+        : role === "service"
+          ? "service"
+          : "types")
+    ) {
       problems.report(
         "GEN_IMPORT_TARGET",
         "A generated symbol has no defining artifact of the expected kind.",
