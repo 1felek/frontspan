@@ -50,7 +50,23 @@ function replay() {
     if (child.error) throw child.error;
     expect(child.status, child.stderr || child.stdout).toBe(0);
     expect(statSync(file).size).toBeLessThanOrEqual(1024 ** 2);
-    return JSON.parse(readFileSync(file, "utf8"));
+    const rows = JSON.parse(readFileSync(file, "utf8"));
+    for (const row of Object.values(rows)) {
+      if (row.ok === true) {
+        expect(Object.keys(row).sort()).toEqual(["ok", "value"]);
+        expect(Object.keys(row.value).sort()).toEqual(["generatedRoot", "ir"]);
+      } else {
+        expect(row.ok).toBe(false);
+        expect(Object.keys(row).sort()).toEqual(["diagnostics", "ok", "stage"]);
+        for (const diagnostic of row.diagnostics)
+          expect(Object.keys(diagnostic).sort()).toEqual([
+            "code",
+            "phase",
+            "severity",
+          ]);
+      }
+    }
+    return rows;
   } finally {
     rmSync(spool, { recursive: true, force: true });
   }

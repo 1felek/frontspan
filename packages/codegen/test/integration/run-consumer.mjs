@@ -74,7 +74,8 @@ function checkSource({ path, content }) {
  * Stage trusted synthetic output and independent consumer sources, never a raw draft.
  * Consumer controls use `// @ts-expect-error` on intentional errors. A separate
  * negative source, when provided, is typechecked without emit and never run.
- * This helper does not validate generation metadata or sandbox executed code.
+ * This helper does not validate generation metadata. The optional profile
+ * isolates only the compiled consumer, not the pinned compiler.
  *
  * @param {Generation} generation Finalizer outcome from the generation pipeline.
  * @param {Consumer} [consumer] Required on success; ignored on failure.
