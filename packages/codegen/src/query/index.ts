@@ -270,6 +270,14 @@ function planHelpers(
   if (problems.any) return problems.failure();
   const symbols: PlannedSymbol[] = [
     ...base.symbols,
+    ...["captureKey", "queryScope", "invalidateSuccess", "QueryScope"].map(
+      (exportName): PlannedSymbol => ({
+        path: scopePath,
+        role: "query-scope-internal",
+        owner,
+        exportName,
+      }),
+    ),
     ...["bindQueryScope", "retireQueryScope"].map(
       (exportName): PlannedSymbol => ({
         path: scopePath,
@@ -314,7 +322,8 @@ function planHelpers(
       : artifact.dependencies;
     if (add) {
       const names = new Set<string>();
-      for (const { path, exportName } of symbols) {
+      for (const { path, exportName, role } of symbols) {
+        if (role === "query-scope-internal") continue;
         if (path !== artifact.path && !dependencies.includes(path)) continue;
         const name = fold(exportName);
         if (names.has(name))

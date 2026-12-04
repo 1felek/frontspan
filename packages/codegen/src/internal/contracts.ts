@@ -30,6 +30,7 @@ export type PlannedSymbol = Readonly<{
     | "data-schema"
     | "service"
     | "query-scope"
+    | "query-scope-internal"
     | "query-key"
     | "query-options"
     | "query-hook"

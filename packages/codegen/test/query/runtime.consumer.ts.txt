@@ -14,6 +14,8 @@ import type {
   ReadWidgetData,
   ReadWidgetInput,
 } from "./src/generated/widgets/index.js";
+// @ts-expect-error The root barrel must not export internal generated scope utilities.
+import type { QueryScope } from "./src/generated/index.js";
 import controls from "./controls.json" with { type: "json" };
 
 const {
@@ -300,6 +302,9 @@ async function testKeysAndValidation() {
     client.getQueryData(fresh.queryKey) === undefined,
     "Invalid upstream result became cached data",
   );
+  response = { name: "dotted" };
+  const dotted = await fetchReadWidgetQuery(scope, { path: { id: "blue.bird" } });
+  check(dotted.data.name === "dotted" && calls.at(-1)?.url === origin + "/widgets/blue.bird", "A valid dotted path did not reach HTTP");
 }
 
 async function testQueryCancellation() {
