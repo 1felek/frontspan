@@ -646,38 +646,39 @@ describe("schema semantics", () => {
   });
 
   test("reports the same expansion limit for reordered object properties", () => {
-    const chain = Array.from({ length: 17 }, (_, i) =>
-      node(`/expand/${i}`, {
-        types: ["object"],
-        properties: {
-          first: sid(`/expand/${i + 1}`),
-          second: sid(`/expand/${i + 1}`),
-        },
-      }),
-    );
+    const fanout = (count: number, target: string) =>
+      Object.fromEntries(
+        Array.from({ length: count }, (_, i) => [`p${i}`, sid(target)]),
+      );
+    // 99,997 visits below /heavy plus the response wrapper, root and two
+    // siblings hit the real 100,000 cap without printing a large type tree.
+    const expansion = [
+      node("/heavy", { types: ["object"], properties: fanout(156, "/row") }),
+      node("/row", { types: ["object"], properties: fanout(32, "/alias/0") }),
+      ...Array.from({ length: 19 }, (_, i) =>
+        node(`/alias/${i}`, { ref: sid(`/alias/${i + 1}`) }),
+      ),
+      node("/alias/19", { booleanSchema: true }),
+    ];
     const input = (keys: string[]) =>
       probe([
         node(def("Probe"), {
           types: ["object"],
           properties: Object.fromEntries(
-            keys.map((key) => [
-              key,
-              sid(key === "heavy" ? "/expand/0" : `/${key}`),
-            ]),
+            keys.map((key) => [key, sid(`/${key}`)]),
           ),
         }),
-        ...chain,
-        ...["/expand/17", "/after", "/before"].map((path) =>
-          node(path, { types: ["string"] }),
-        ),
+        ...expansion,
+        node("/after", { types: ["string"] }),
+        node("/before", { types: ["string"] }),
       ]);
     const first = failure(emitProbe(input(["before", "heavy", "after"])));
-    expect(first).toContainEqual(
+    expect(first).toEqual([
       expect.objectContaining({
         code: "GEN_OUTPUT_LIMIT",
-        schemaId: sid("/expand/17"),
+        schemaId: sid("/alias/19"),
       }),
-    );
+    ]);
     expect(failure(emitProbe(input(["heavy", "after", "before"])))).toEqual(
       first,
     );
