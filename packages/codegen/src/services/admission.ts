@@ -14,6 +14,7 @@ import { compare } from "../types/syntax.js";
 export type DirectServiceAdmission = Readonly<{
   inputDigest: string;
   operationDigest: string;
+  policyDigest: string;
   policyRef: string;
   access: "public-direct";
   source: Readonly<{
@@ -21,8 +22,15 @@ export type DirectServiceAdmission = Readonly<{
     operationId: string;
     method: "GET" | "POST";
     path: string;
+    swaggerBasePath: "/";
   }>;
   mandatoryChecks: "input-and-json-data" | "input";
+}>;
+
+/** The current trusted policy fingerprint is supplied independently of any saved proofs. */
+export type DirectServiceAuthority = Readonly<{
+  policyDigest: string;
+  admissions: ReadonlyMap<string, DirectServiceAdmission>;
 }>;
 
 type Success =
@@ -264,10 +272,13 @@ export function admitDirectOperation(
   ir: Readonly<ContractIR>,
   endpoint: ExposedContract,
   inputDigest: string,
-  admission: DirectServiceAdmission | undefined,
+  authority: DirectServiceAuthority,
 ): DirectOperation | undefined {
+  const admission = authority.admissions.get(endpoint.id);
   if (
     admission?.access !== "public-direct" ||
+    !/^sha256:[0-9a-f]{64}$/u.test(authority.policyDigest) ||
+    admission.policyDigest !== authority.policyDigest ||
     admission.policyRef !== endpoint.policyRef ||
     admission.inputDigest !== inputDigest ||
     endpoint.execution.mode !== "direct" ||
@@ -289,6 +300,8 @@ export function admitDirectOperation(
     admission.source.resourceId !== endpoint.source.resourceId ||
     admission.source.operationId !== endpoint.source.operationId ||
     admission.source.method !== method ||
+    // SourceOperation does not carry Swagger basePath. Omission is not proof of root.
+    admission.source.swaggerBasePath !== "/" ||
     admission.source.path !== path
   )
     return;

@@ -19,10 +19,13 @@ import { renderTypes } from "../types/index.js";
 import {
   admitDirectOperation,
   type DirectOperation,
-  type DirectServiceAdmission,
+  type DirectServiceAuthority,
 } from "./admission.js";
 
-export type { DirectServiceAdmission } from "./admission.js";
+export type {
+  DirectServiceAdmission,
+  DirectServiceAuthority,
+} from "./admission.js";
 
 /** Service allocations projected by the shared planner for this renderer. */
 export type ServiceTarget = Readonly<{
@@ -110,7 +113,7 @@ export function renderDirectServices(
   input: GenerationInput,
   typePlan: ResolvedPlan,
   targets: readonly ServiceTarget[],
-  admissions: ReadonlyMap<string, DirectServiceAdmission>,
+  authority: DirectServiceAuthority,
 ): Outcome<readonly TextDraft[]> {
   if (targets.length === 0) return { ok: true, diagnostics: [], value: [] };
   const findings = new Findings();
@@ -168,7 +171,7 @@ export function renderDirectServices(
       input.ir,
       endpoint,
       typePlan.inputDigest,
-      admissions.get(endpointId),
+      authority,
     );
     if (operation === undefined) {
       findings.report({

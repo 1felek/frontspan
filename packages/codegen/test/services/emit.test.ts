@@ -12,7 +12,7 @@ const archive = "widgets.archiveWidget";
 const servicePath = "src/generated/widgets/service.ts";
 
 function emit(f: Fixture) {
-  return generateDirectServices(f.input, f.endpointIds, f.admissions);
+  return generateDirectServices(f.input, f.endpointIds, f.authority);
 }
 
 function rejected(result: Outcome<unknown>, code = "GEN_SERVICE_UNSUPPORTED") {
@@ -70,11 +70,10 @@ describe("public-direct service generation", () => {
     expect(unwrap(emit(f))).toEqual(artifacts);
     expect(
       unwrap(
-        generateDirectServices(
-          f.input,
-          f.endpointIds.toReversed(),
-          new Map([...f.admissions].reverse()),
-        ),
+        generateDirectServices(f.input, f.endpointIds.toReversed(), {
+          ...f.authority,
+          admissions: new Map([...f.admissions].reverse()),
+        }),
       ),
     ).toEqual(artifacts);
   });
@@ -82,14 +81,19 @@ describe("public-direct service generation", () => {
   test("omits untargeted binders and leaves type-only generation intact", () => {
     const f = serviceFixtures();
     const artifacts = unwrap(
-      generateDirectServices(f.input, [read], f.admissions),
+      generateDirectServices(f.input, [read], f.authority),
     );
     for (const path of [servicePath, "src/generated/widgets/index.ts"]) {
       const content = artifacts.find((entry) => entry.path === path)?.content;
       expect(content).toContain("bindReadWidget");
       expect(content).not.toMatch(/bindCreateWidget|bindArchiveWidget/u);
     }
-    const noServices = unwrap(generateDirectServices(f.input, [], new Map()));
+    const noServices = unwrap(
+      generateDirectServices(f.input, [], {
+        ...f.authority,
+        admissions: new Map(),
+      }),
+    );
     expect(noServices.map(({ path }) => path)).toEqual([
       "src/generated/index.ts",
       "src/generated/widgets/index.ts",
@@ -103,6 +107,27 @@ describe("public-direct service generation", () => {
     for (const source of Object.values(f.input.ir.sources))
       source.documentDigest = `sha256:${"1".repeat(64)}`;
     rejected(emit(f));
+  });
+
+  test("rejects stale effective-policy proof even when no IR digest changed", () => {
+    const f = serviceFixtures();
+    const revised = {
+      ...f.authority,
+      policyDigest: `sha256:${"d".repeat(64)}`,
+    };
+    rejected(generateDirectServices(f.input, f.endpointIds, revised));
+  });
+
+  test("requires explicit admission for a root Swagger base path", () => {
+    const f = serviceFixtures();
+    const proof = f.admissions.get(read)!;
+    for (const missingOrNonRoot of [undefined, "/upstream/api"]) {
+      f.admissions.set(read, {
+        ...proof,
+        source: { ...proof.source, swaggerBasePath: missingOrNonRoot as "/" },
+      });
+      rejected(emit(f));
+    }
   });
 
   test.each<[string, (f: Fixture) => void]>([
@@ -300,7 +325,7 @@ describe("public-direct service generation", () => {
       generateDirectServices(
         { ...f.input, generatedRoot: "../outside" },
         f.endpointIds,
-        f.admissions,
+        f.authority,
       ),
       "GEN_INVALID_ROOT",
     );
@@ -319,17 +344,17 @@ describe("public-direct service generation", () => {
   test("renderer rejects stale validation evidence even when given the old type plan", () => {
     const f = serviceFixtures();
     const { typePlan, targets } = unwrap(
-      planDirectServices(f.input, f.endpointIds, f.admissions),
+      planDirectServices(f.input, f.endpointIds, f.authority),
     );
     const schema = f.endpoints[read]!.parameters[0]!.schema;
     f.schemas[schema]!.constraints = { minLength: 2 };
-    rejected(renderDirectServices(f.input, typePlan, targets, f.admissions));
+    rejected(renderDirectServices(f.input, typePlan, targets, f.authority));
   });
 
   test("renderer rejects wrong dependencies and duplicate producers even given planned targets", () => {
     const f = serviceFixtures();
     const { typePlan, targets } = unwrap(
-      planDirectServices(f.input, f.endpointIds, f.admissions),
+      planDirectServices(f.input, f.endpointIds, f.authority),
     );
     const [target] = targets;
     rejected(
@@ -337,7 +362,7 @@ describe("public-direct service generation", () => {
         f.input,
         typePlan,
         [{ ...target!, dependencies: [] }],
-        f.admissions,
+        f.authority,
       ),
       "GEN_SERVICE_PLAN_INVALID",
     );
@@ -346,7 +371,7 @@ describe("public-direct service generation", () => {
         f.input,
         typePlan,
         [...targets, target!],
-        f.admissions,
+        f.authority,
       ),
       "GEN_SERVICE_PLAN_INVALID",
     );

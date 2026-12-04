@@ -29,7 +29,7 @@ const widget = (value: unknown): value is Widget =>
   record(value) &&
   keys(value, ["name"]) &&
   typeof value["name"] === "string" &&
-  value["name"].length >= 2;
+  Array.from(value["name"]).length >= 2;
 const readInput = (value: unknown): value is ReadWidgetInput => {
   if (!record(value) || !keys(value, ["path", "query"])) return false;
   const path = value["path"];
@@ -157,6 +157,9 @@ const create = bindCreateWidget(
   },
 );
 await rejects(() => create({ body: { name: "x" } }), "INVALID_INPUT", null);
+await rejects(() => create({ body: { name: "🌳" } }), "INVALID_INPUT", null);
+const singleCodePointResult = bindReadWidget(binding, async () => json({ name: "🌳" }));
+await rejects(() => singleCodePointResult({ path: { id: "x" } }), "INVALID_RESPONSE", 200);
 const created: ApiResponse<CreateWidgetData> = await create({
   body: { name: "new" },
 });

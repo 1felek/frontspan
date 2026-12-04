@@ -6,20 +6,20 @@ import type {
 } from "../internal/contracts.js";
 import { planDirectServices } from "../plan/index.js";
 import { emitTypeArtifacts } from "../types/index.js";
-import type { DirectServiceAdmission } from "./admission.js";
+import type { DirectServiceAuthority } from "./admission.js";
 import { renderDirectServices } from "./index.js";
 
 /** Generate the selected direct services alongside their types and barrels as one result. */
 export function generateDirectServices(
   input: GenerationInput,
   endpointIds: readonly string[],
-  admissions: ReadonlyMap<string, DirectServiceAdmission>,
+  authority: DirectServiceAuthority,
 ): Outcome<readonly Artifact[]> {
-  const planned = planDirectServices(input, endpointIds, admissions);
+  const planned = planDirectServices(input, endpointIds, authority);
   if (!planned.ok) return planned;
   const { typePlan, plan, targets } = planned.value;
 
-  const services = renderDirectServices(input, typePlan, targets, admissions);
+  const services = renderDirectServices(input, typePlan, targets, authority);
   if (!services.ok) return services;
   const typesAndBarrels = emitTypeArtifacts(input, plan);
   if (!typesAndBarrels.ok) return typesAndBarrels;

@@ -38,7 +38,7 @@ import {
 import {
   admitDirectOperation,
   type DirectOperation,
-  type DirectServiceAdmission,
+  type DirectServiceAuthority,
 } from "../services/admission.js";
 import type { ServiceTarget } from "../services/index.js";
 
@@ -266,7 +266,7 @@ type DirectPlan = Readonly<{
 export function planDirectServices(
   input: GenerationInput,
   endpointIds: readonly string[],
-  admissions: ReadonlyMap<string, DirectServiceAdmission>,
+  authority: DirectServiceAuthority,
 ): Outcome<DirectPlan> {
   const baseline = planGeneration(input);
   if (!baseline.ok) return baseline;
@@ -309,7 +309,7 @@ export function planDirectServices(
       input.ir,
       endpoint,
       typePlan.inputDigest,
-      admissions.get(id),
+      authority,
     );
     if (operation === undefined) {
       problems.report(
@@ -390,6 +390,7 @@ export function planDirectServices(
       version: 1,
       types: typePlan.inputDigest,
       operations,
+      policyDigest: authority.policyDigest,
       artifacts,
       symbols,
     }),

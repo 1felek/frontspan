@@ -120,6 +120,8 @@ export function serviceFixtures() {
     return result.value;
   }
   const { inputDigest } = plan();
+  const policyDigest = `sha256:${"f".repeat(64)}`;
+  const authority = { policyDigest, admissions };
   for (const [name, method, path, status] of configs) {
     const endpointId = `widgets.${name}`;
     const endpoint = endpoints[endpointId]!;
@@ -127,23 +129,27 @@ export function serviceFixtures() {
       policyRef: endpoint.policyRef,
       access: "public-direct",
       inputDigest,
+      policyDigest,
       operationDigest: directOperationDigest(ir, endpoint)!,
-      source: { ...endpoint.source, method, path },
+      source: { ...endpoint.source, method, path, swaggerBasePath: "/" },
       mandatoryChecks: status === "204" ? "input" : "input-and-json-data",
     });
   }
   function effectiveFor() {
     const { inputDigest } = plan();
-    return new Map(
-      [...admissions].map(([id, proof]) => [
-        id,
-        {
-          ...proof,
-          inputDigest,
-          operationDigest: directOperationDigest(ir, endpoints[id]!)!,
-        },
-      ]),
-    );
+    return {
+      ...authority,
+      admissions: new Map(
+        [...admissions].map(([id, proof]) => [
+          id,
+          {
+            ...proof,
+            inputDigest,
+            operationDigest: directOperationDigest(ir, endpoints[id]!)!,
+          },
+        ]),
+      ),
+    };
   }
   return {
     input,
@@ -153,6 +159,7 @@ export function serviceFixtures() {
     schemas,
     endpointIds: Object.keys(endpoints),
     admissions,
+    authority,
     effectiveFor,
   };
 }

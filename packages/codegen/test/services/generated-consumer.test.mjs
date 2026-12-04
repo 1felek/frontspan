@@ -29,7 +29,7 @@ function unwrap(outcome) {
 test("the integrated pipeline emits nothing when a selected service lacks mandatory admission", () => {
   const f = serviceFixtures();
   f.admissions.delete("widgets.readWidget");
-  const result = generateDirectServices(f.input, f.endpointIds, f.admissions);
+  const result = generateDirectServices(f.input, f.endpointIds, f.authority);
   assert.equal(result.ok, false);
   assert.equal("value" in result, false);
   assert(
@@ -42,7 +42,7 @@ test("the integrated pipeline emits nothing when a selected service lacks mandat
 test("finalized services compile and execute against the real private Fetch runtime", () => {
   const f = serviceFixtures();
   const artifacts = unwrap(
-    generateDirectServices(f.input, f.endpointIds, f.admissions),
+    generateDirectServices(f.input, f.endpointIds, f.authority),
   );
   const pin = JSON.parse(readFileSync(manifest, "utf8")).devDependencies
     .typescript;
