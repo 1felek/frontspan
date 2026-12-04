@@ -32,6 +32,14 @@ const roleOwner = {
   "input-schema": "endpoint",
   "data-schema": "endpoint",
   service: "endpoint",
+  "query-scope": "domain",
+  "query-scope-internal": "domain",
+  "query-key": "endpoint",
+  "query-options": "endpoint",
+  "query-hook": "endpoint",
+  "query-fetch": "endpoint",
+  "mutation-options": "endpoint",
+  "mutation-hook": "endpoint",
 } as const;
 
 const roleArtifact = {
@@ -43,6 +51,14 @@ const roleArtifact = {
   "input-schema": "schemas",
   "data-schema": "schemas",
   service: "service",
+  "query-scope": "query-scope",
+  "query-scope-internal": "query-scope",
+  "query-key": "queries",
+  "query-options": "queries",
+  "query-hook": "queries",
+  "query-fetch": "queries",
+  "mutation-options": "mutations",
+  "mutation-hook": "mutations",
 } satisfies Record<PlannedSymbol["role"], PlannedArtifact["kind"]>;
 
 function isOwner(owner: unknown): owner is Owner {
@@ -128,7 +144,17 @@ export function indexPlan(
       fail("Two planned artifacts share a path.");
       continue;
     }
-    if (!["types", "barrel", "schemas", "service"].includes(artifact.kind)) {
+    if (
+      ![
+        "types",
+        "barrel",
+        "schemas",
+        "service",
+        "queries",
+        "mutations",
+        "query-scope",
+      ].includes(artifact.kind)
+    ) {
       fail(
         "A planned artifact kind is not supported by this emitter inventory.",
       );

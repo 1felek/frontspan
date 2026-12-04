@@ -1,0 +1,613 @@
+import {
+  isCancelledError,
+  QueryClient,
+  type QueryKey,
+} from "@tanstack/react-query";
+import type { ApiResponse } from "@frontspan/http";
+import {
+  bindQueryScope,
+  retireQueryScope,
+  widgets,
+} from "./src/generated/index.js";
+import type {
+  CreateWidgetData,
+  ReadWidgetData,
+  ReadWidgetInput,
+} from "./src/generated/widgets/index.js";
+// @ts-expect-error The root barrel must not export internal generated scope utilities.
+import type { QueryScope } from "./src/generated/index.js";
+import * as scopeModule from "./src/generated/query-scope.js";
+import controls from "./controls.json" with { type: "json" };
+
+const {
+  readWidgetQueryKey,
+  fetchReadWidgetQuery,
+  readWidgetQueryOptions,
+  createWidgetMutationOptions,
+  archiveWidgetMutationOptions,
+} = widgets;
+type Scope = ReturnType<typeof bindQueryScope>;
+const origin = "https://api.example.test";
+const { projectNamespace, cacheScope } = controls.binding;
+const { baseline, permuted, different, rejectBeforeKeyOrDispatch } =
+  controls.keys;
+
+// Strictly typecheck the hooks without mounting or invoking any hook.
+function useCompileOnly(scope: Scope, input: ReadWidgetInput) {
+  const read: ApiResponse<ReadWidgetData> | undefined =
+    widgets.useReadWidgetQuery(scope, input).data;
+  const create = widgets.useCreateWidgetMutation(scope);
+  const archive = widgets.useArchiveWidgetMutation(scope);
+  const created: ApiResponse<CreateWidgetData> | undefined = create.data;
+  const archived: void = archive.data;
+  create.mutate({ body: { name: "new" } });
+  archive.mutate({ body: { name: "old" } });
+  // @ts-expect-error A finite read requires its path ID.
+  widgets.useReadWidgetQuery(scope, { path: {} });
+  // @ts-expect-error A mutation does not accept an untyped or missing body field.
+  create.mutate({ body: { name: 1 } });
+  // @ts-expect-error A call site cannot replace required query behavior.
+  readWidgetQueryOptions(scope, input, { retry: true });
+  return { read, created, archived };
+}
+void useCompileOnly;
+
+function check(condition: unknown, message: string): asserts condition {
+  if (!condition) throw new Error(message);
+}
+
+function sameJson(actual: unknown, expected: unknown, message: string) {
+  check(JSON.stringify(actual) === JSON.stringify(expected), message);
+}
+
+// The compiled module exposes only the inventoried cross-module values.
+sameJson(
+  Object.keys(scopeModule).sort(),
+  [
+    "bindQueryScope",
+    "captureKey",
+    "invalidateSuccess",
+    "queryScope",
+    "retireQueryScope",
+  ],
+  "Unexpected generated query scope exports",
+);
+
+function throws(action: () => unknown, label: string) {
+  try {
+    action();
+  } catch {
+    return;
+  }
+  throw new Error(`Expected synchronous rejection: ${label}`);
+}
+
+async function rejection(
+  action: () => unknown,
+  label: string,
+): Promise<unknown> {
+  try {
+    await action();
+  } catch (error) {
+    return error;
+  }
+  throw new Error(`Expected rejection: ${label}`);
+}
+
+async function apiFailure(
+  action: () => unknown,
+  code: string,
+  status: number | null,
+) {
+  const error = await rejection(action, code);
+  check(
+    error instanceof Error && error.name === "ApiError",
+    `Expected normalized ${code}`,
+  );
+  check("code" in error && error.code === code, `Wrong code for ${code}`);
+  check(
+    "status" in error && error.status === status,
+    `Wrong status for ${code}`,
+  );
+  check(
+    !/test-marker|api\.example\.test/u.test(
+      String(error) + JSON.stringify(error),
+    ),
+    "Raw value escaped HTTP error",
+  );
+}
+
+const clients: QueryClient[] = [];
+function newClient() {
+  const client = new QueryClient({
+    defaultOptions: {
+      queries: { retry: 2, retryDelay: 0 },
+      mutations: { retry: 2, retryDelay: 0 },
+    },
+  });
+  clients.push(client);
+  return client;
+}
+
+function json(value: unknown, status = 200) {
+  return new Response(JSON.stringify(value), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+}
+
+function noRead204() {
+  const response = new Response(null, { status: 204 });
+  Object.defineProperty(response, "body", {
+    get() {
+      throw new Error("204 body was accessed");
+    },
+  });
+  return response;
+}
+
+const realFetch = globalThis.fetch;
+let unexpectedFetch = 0;
+globalThis.fetch = async () => {
+  unexpectedFetch++;
+  throw new Error("Unexpected global Fetch");
+};
+
+async function testKeysAndValidation() {
+  const client = newClient();
+  const calls: { url: string; method: string | undefined }[] = [];
+  let response: unknown = { name: "found" };
+  const fetch: typeof globalThis.fetch = async (url, init) => {
+    calls.push({ url: String(url), method: init?.method });
+    return json(response);
+  };
+  const scope = bindQueryScope(
+    { origin, projectNamespace, cacheScope, client },
+    fetch,
+  );
+  const key = readWidgetQueryKey(scope, baseline.input);
+  sameJson(
+    key,
+    baseline.expected,
+    "Baseline key must match the independent canonical tuple",
+  );
+  const permutedKey = readWidgetQueryKey(scope, permuted.input);
+  sameJson(permutedKey, key, "Property insertion order changed the key");
+  const sentinel = { name: "seed" };
+  client.setQueryData(key, sentinel);
+  check(
+    client.getQueryData(permutedKey) === sentinel,
+    "Equivalent input missed the seeded cache entry",
+  );
+  for (const vector of different) {
+    const variantScope =
+      vector.cacheScope !== undefined || vector.projectNamespace !== undefined
+        ? bindQueryScope(
+            {
+              origin,
+              client: newClient(),
+              projectNamespace: vector.projectNamespace ?? projectNamespace,
+              cacheScope: vector.cacheScope ?? cacheScope,
+            },
+            fetch,
+          )
+        : scope;
+    const variant = readWidgetQueryKey(
+      variantScope,
+      vector.input ?? baseline.input,
+    );
+    check(
+      JSON.stringify(variant) !== JSON.stringify(key),
+      `${vector.case} aliased the baseline key`,
+    );
+    check(
+      client.getQueryData(variant) === undefined,
+      `${vector.case} accessed the seeded entry`,
+    );
+  }
+
+  const cacheCount = client.getQueryCache().getAll().length;
+  function rejectedInput(label: string, bound: Scope, input: unknown) {
+    const hostile = input as ReadWidgetInput;
+    throws(() => readWidgetQueryKey(bound, hostile), `${label} key`);
+    throws(
+      () => client.fetchQuery(readWidgetQueryOptions(bound, hostile)),
+      `${label} options`,
+    );
+  }
+  for (const vector of rejectBeforeKeyOrDispatch) {
+    if (vector.input === undefined) {
+      rejectedInput(vector.case, undefined as unknown as Scope, baseline.input);
+      rejectedInput(
+        "forged scope",
+        { origin, projectNamespace, cacheScope, client } as unknown as Scope,
+        baseline.input,
+      );
+    } else {
+      rejectedInput(vector.case, scope, vector.input);
+    }
+  }
+  for (const id of ["..", "a/b", "a%2Fb", "", "a" + " ".repeat(3000)])
+    rejectedInput("unsafe path", scope, { path: { id } });
+  const path = { id: "blue bird" };
+  let getterCalls = 0;
+  const accessor = {
+    path,
+    query: {
+      get zone() {
+        getterCalls++;
+        throw new Error("getter invoked");
+      },
+    },
+  };
+  const cycle: { path: typeof path; query?: unknown } = { path };
+  cycle.query = cycle;
+  const sparse = Array.from({ length: 2 }, () => "west coast");
+  delete sparse[0];
+  const invalid: Record<string, unknown> = {
+    "explicit undefined": { path, query: { zone: undefined } },
+    "accessor without invocation": accessor,
+    "own prototype-sensitive key": {
+      path,
+      query: { ["__proto__"]: "test-marker" },
+    },
+    cycle,
+    NaN: { path, query: { limit: NaN } },
+    "sparse array": { path, query: { zone: sparse } },
+  };
+  for (const label of controls.keys.programmaticOnlyRejects) {
+    if (label === "retired scope binding") continue;
+    check(
+      Object.hasOwn(invalid, label),
+      `Missing programmatic control: ${label}`,
+    );
+    rejectedInput(label, scope, invalid[label]);
+  }
+  check(
+    !getterCalls && !calls.length,
+    "Invalid key/options invoked a getter or dispatched Fetch",
+  );
+  check(
+    client.getQueryCache().getAll().length === cacheCount,
+    "Rejected inputs created cache entries",
+  );
+
+  const original = structuredClone(baseline.input);
+  const options = readWidgetQueryOptions(scope, original);
+  check(options.retry === false, "Read options must disable retry");
+  check(
+    Object.isFrozen(options),
+    "Generated options must not be mutable in place",
+  );
+  const foreignClient = newClient();
+  await rejection(
+    () => foreignClient.fetchQuery(options),
+    "wrong-client read options",
+  );
+  check(calls.length === 0, "Wrong-client options dispatched Fetch");
+  throws(
+    () =>
+      bindQueryScope(
+        { origin, projectNamespace, cacheScope: "scope-b", client },
+        fetch,
+      ),
+    "reused client",
+  );
+  original.path.id = "red bird";
+  original.query.limit = 9;
+  sameJson(
+    options.queryKey,
+    baseline.expected,
+    "Caller changes mutated the query key",
+  );
+  const found: ApiResponse<ReadWidgetData> = await client.fetchQuery(options);
+  check(found.data.name === "found", "Validated read response was lost");
+  sameJson(
+    calls,
+    [
+      {
+        url: `${origin}/widgets/blue%20bird?limit=1&zone=west+coast`,
+        method: "GET",
+      },
+    ],
+    "Read did not dispatch the captured input via HTTP",
+  );
+  sameJson(
+    client.getQueryData(permutedKey),
+    found,
+    "Fetched result did not replace the intended cache entry",
+  );
+
+  const fresh = readWidgetQueryOptions(scope, {
+    path: { id: "invalid-response" },
+  });
+  response = { name: 42, extra: "test-marker" };
+  await apiFailure(
+    () => fetchReadWidgetQuery(scope, { path: { id: "invalid-response" } }),
+    "INVALID_RESPONSE",
+    200,
+  );
+  check(
+    Number(calls.length) === 2,
+    "Invalid response was retried despite generated options",
+  );
+  check(
+    client.getQueryData(fresh.queryKey) === undefined,
+    "Invalid upstream result became cached data",
+  );
+  response = { name: "dotted" };
+  const dotted = await fetchReadWidgetQuery(scope, {
+    path: { id: "blue.bird" },
+  });
+  check(
+    dotted.data.name === "dotted" &&
+      calls.at(-1)?.url === origin + "/widgets/blue.bird",
+    "A valid dotted path did not reach HTTP",
+  );
+  for (const id of ["a".repeat(700), "a".repeat(8100)]) {
+    await fetchReadWidgetQuery(scope, { path: { id } });
+    check(
+      calls.at(-1)?.url === origin + "/widgets/" + id,
+      "An admissible long ASCII path did not reach HTTP",
+    );
+  }
+}
+
+async function testQueryCancellation() {
+  const client = newClient();
+  const started = Promise.withResolvers<AbortSignal>();
+  const release = Promise.withResolvers<Response>();
+  const scope = bindQueryScope(
+    { origin, projectNamespace, cacheScope, client },
+    async (_url, init) => {
+      check(
+        init?.signal instanceof AbortSignal,
+        "HTTP did not supply a composed signal to Fetch",
+      );
+      started.resolve(init.signal);
+      return release.promise;
+    },
+  );
+  const options = readWidgetQueryOptions(scope, { path: { id: "slow-query" } });
+  const pending = client.fetchQuery(options);
+  const cancelled = rejection(() => pending, "QueryClient cancellation");
+  try {
+    const signal = await Promise.race([
+      started.promise,
+      cancelled.then(() => {
+        throw new Error("Query rejected before reaching Fetch");
+      }),
+    ]);
+    check(!signal.aborted, "Fetch started with an aborted signal");
+    await client.cancelQueries({ queryKey: options.queryKey, exact: true });
+    check(
+      signal.aborted,
+      "QueryClient cancellation did not reach the composed Fetch signal",
+    );
+    check(
+      isCancelledError(await cancelled),
+      "QueryClient did not report cancellation",
+    );
+  } finally {
+    release.resolve(json({ name: "late" }));
+  }
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  check(
+    client.getQueryData(options.queryKey) === undefined,
+    "Cancelled read populated the cache",
+  );
+}
+
+function observeInvalidation(client: QueryClient) {
+  const seen: Parameters<QueryClient["invalidateQueries"]>[0][] = [];
+  const invalidate = client.invalidateQueries.bind(client);
+  client.invalidateQueries = (filters, options) => {
+    seen.push(filters);
+    return invalidate(filters, options);
+  };
+  return seen;
+}
+
+const seed = controls.invalidation.seed;
+function seedQueries(client: QueryClient) {
+  for (const { key } of seed) client.setQueryData(key, { name: "seed" });
+}
+
+function checkInvalidation(
+  client: QueryClient,
+  expected: (selected: boolean) => boolean,
+) {
+  for (const { key, invalidated } of seed) {
+    check(
+      client.getQueryState(key)?.isInvalidated === expected(invalidated),
+      `Wrong invalidation state for ${JSON.stringify(key)}`,
+    );
+  }
+}
+
+async function testMutationsAndRetirement() {
+  const client = newClient();
+  // Reuse the same public key strings on a fresh client to detect an ABA leak.
+  const freshClient = newClient();
+  const seen = observeInvalidation(client);
+  const freshSeen = observeInvalidation(freshClient);
+  seedQueries(client);
+  seedQueries(freshClient);
+
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<Response>();
+  let respond = async () => json({ name: "new" }, 201);
+  const calls: string[] = [];
+  const scope = bindQueryScope(
+    { origin, projectNamespace, cacheScope, client },
+    async (url, init) => {
+      calls.push(`${init?.method} ${String(url)}`);
+      if (url === `${origin}/widgets/archive`) return noRead204();
+      check(url === `${origin}/widgets`, "Unexpected mutation URL");
+      check(init?.body === '{"name":"new"}', "Incorrect JSON POST body");
+      return respond();
+    },
+  );
+  const create = createWidgetMutationOptions(scope);
+  const archive = archiveWidgetMutationOptions(scope);
+  check(
+    create.retry === false && archive.retry === false,
+    "Mutation options must disable retry",
+  );
+  const createInput = { body: { name: "new" } };
+  await rejection(
+    () =>
+      freshClient
+        .getMutationCache()
+        .build(freshClient, create)
+        .execute(createInput),
+    "wrong-client mutation options",
+  );
+  check(
+    Number(calls.length) === 0 && freshSeen.length === 0,
+    "Wrong-client mutation dispatched or invalidated",
+  );
+  const executeCreate = () =>
+    client.getMutationCache().build(client, create).execute(createInput);
+
+  function noInvalidation(label: string) {
+    check(
+      seen.length === 0 && freshSeen.length === 0,
+      `Unexpected invalidation: ${label}`,
+    );
+    checkInvalidation(client, () => false);
+    checkInvalidation(freshClient, () => false);
+  }
+  const empty: void = await client
+    .getMutationCache()
+    .build(client, archive)
+    .execute({ body: { name: "old" } });
+  check(empty === undefined, "Archive must return void");
+  noInvalidation("mutation with no explicit target");
+
+  await apiFailure(
+    () =>
+      client
+        .getMutationCache()
+        .build(client, create)
+        .execute({ body: {} } as typeof createInput),
+    "INVALID_INPUT",
+    null,
+  );
+  check(calls.length === 1, "Invalid mutation input reached Fetch");
+  noInvalidation("invalid request input");
+
+  respond = async () => json({ name: false, extra: "test-marker" }, 201);
+  await apiFailure(executeCreate, "INVALID_RESPONSE", 201);
+  check(Number(calls.length) === 2, "Invalid mutation response was retried");
+  noInvalidation("invalid upstream response");
+
+  respond = async () => json({ name: "offline" }, 503);
+  await apiFailure(executeCreate, "HTTP_ERROR", 503);
+  check(Number(calls.length) === 3, "Failed mutation was retried");
+  noInvalidation("failed service");
+
+  respond = async () => json({ name: "new" }, 201);
+  const created: ApiResponse<CreateWidgetData> = await executeCreate();
+  check(created.data.name === "new", "JSON mutation lost validated data");
+  const [filter] = seen;
+  check(
+    Number(seen.length) === 1 && freshSeen.length === 0 && filter,
+    "Success must invalidate exactly once on the bound client",
+  );
+  sameJson(
+    filter.queryKey,
+    controls.invalidation.expectedPrefix,
+    "Mutation used the wrong invalidation prefix",
+  );
+  check(
+    filter.exact === controls.invalidation.expectedExact,
+    "Mutation must invalidate by prefix",
+  );
+  checkInvalidation(client, (selected) => selected);
+  checkInvalidation(freshClient, () => false);
+
+  const prebuilt = readWidgetQueryOptions(scope, {
+    path: { id: "after-retirement" },
+  });
+  respond = () => {
+    started.resolve();
+    return release.promise;
+  };
+  const pending = executeCreate();
+  try {
+    await Promise.race([
+      started.promise,
+      pending.then(() => {
+        throw new Error("Mutation completed before Fetch was released");
+      }),
+    ]);
+    const retired: void = retireQueryScope(scope);
+    check(retired === undefined, "Scope retirement is synchronous");
+    const freshScope = bindQueryScope(
+      { origin, projectNamespace, cacheScope, client: freshClient },
+      async () => json({ name: "fresh" }),
+    );
+    const seedKey: QueryKey = seed[0]!.key;
+    sameJson(
+      readWidgetQueryKey(freshScope, { path: { id: "blue bird" } }),
+      seedKey,
+      "Fresh lifecycle did not bind independently",
+    );
+    throws(() => readWidgetQueryKey(scope, baseline.input), "retired key");
+    throws(
+      () => fetchReadWidgetQuery(scope, { path: { id: "blue bird" } }),
+      "retired imperative read despite cache hit",
+    );
+    throws(
+      () => readWidgetQueryOptions(scope, baseline.input),
+      "retired read options",
+    );
+    throws(
+      () => createWidgetMutationOptions(scope),
+      "retired mutation options",
+    );
+    const before = calls.length;
+    await rejection(
+      () => client.fetchQuery(prebuilt),
+      "prebuilt read after retirement",
+    );
+    await rejection(executeCreate, "prebuilt mutation after retirement");
+    check(
+      calls.length === before,
+      "Prebuilt options dispatched after retirement",
+    );
+  } finally {
+    release.resolve(json({ name: "late" }, 201));
+    await pending;
+  }
+  check(
+    Number(seen.length) === 1 && freshSeen.length === 0,
+    "Late mutation invalidated after retirement",
+  );
+  checkInvalidation(freshClient, () => false);
+  sameJson(
+    calls,
+    [
+      `POST ${origin}/widgets/archive`,
+      ...Array.from({ length: 4 }, () => `POST ${origin}/widgets`),
+    ],
+    "Unexpected mutation dispatches",
+  );
+}
+
+try {
+  await testKeysAndValidation();
+  await testQueryCancellation();
+  await testMutationsAndRetirement();
+  check(
+    unexpectedFetch === 0,
+    "Generated calls escaped the injected Fetch boundary",
+  );
+} finally {
+  for (const client of clients) {
+    await client.cancelQueries();
+    client.clear();
+  }
+  globalThis.fetch = realFetch;
+}
