@@ -12,9 +12,11 @@ import { dirname, join } from "node:path";
 import process from "node:process";
 import { fileURLToPath, URL } from "node:url";
 import { expect, it } from "vitest";
-import { planGeneration } from "../../src/plan/index.js";
+import { planDirectServices, planGeneration } from "../../src/plan/index.js";
+import { addSchemaArtifacts } from "../../src/plan/schemas.js";
 import { generateValidatedDirectServices } from "../../src/schemas/generate.js";
 import { directOperationDigest } from "../../src/services/admission.js";
+import { renderDirectServices } from "../../src/services/index.js";
 import { recursiveCases } from "../fixtures/recursive.js";
 import { stageZod } from "./stage-zod.mjs";
 
@@ -142,6 +144,33 @@ it("binds generated validators to generated services through the real Fetch runt
     diagnostics: [expect.objectContaining({ code: "GEN_SERVICE_UNSUPPORTED" })],
   });
   expect(missing).not.toHaveProperty("value");
+  const servicePlan = usable(
+    planDirectServices(input, endpointIds, admissible),
+  );
+  const withValidators = usable(
+    addSchemaArtifacts(input, servicePlan.plan),
+  ).plan;
+  const incomplete = {
+    ...withValidators,
+    symbols: withValidators.symbols.filter(
+      ({ owner, role }) =>
+        owner[1] !== "library.save" || role !== "data-schema",
+    ),
+  };
+  const missingValidator = renderDirectServices(
+    input,
+    servicePlan.typePlan,
+    servicePlan.targets,
+    admissible,
+    incomplete,
+  );
+  expect(missingValidator).toMatchObject({
+    ok: false,
+    diagnostics: [
+      expect.objectContaining({ code: "GEN_SERVICE_PLAN_INVALID" }),
+    ],
+  });
+  expect(missingValidator).not.toHaveProperty("value");
   const generated = usable(
     generateValidatedDirectServices(input, endpointIds, admissible),
   );
@@ -167,11 +196,24 @@ it("binds generated validators to generated services through the real Fetch runt
     generated.find(({ path }) => path === `${root}/library/service.ts`),
   ).toMatchObject({
     kind: "service",
-    dependencies: [`${root}/library/types.ts`],
+    dependencies: [`${root}/library/schemas.ts`, `${root}/library/types.ts`],
   });
   expect(
     generated.find(({ path }) => path === `${root}/catalog/service.ts`).content,
   ).not.toMatch(/bindReadTree|https?:/u);
+  const libraryService = generated.find(
+    ({ path }) => path === `${root}/library/service.ts`,
+  ).content;
+  expect(libraryService).toContain('from "./schemas.js"');
+  expect(libraryService).toContain(
+    ".FinishTreeInputSchema.safeParse(value).success",
+  );
+  expect(libraryService).toContain(
+    ".SaveTreeDataSchema.safeParse(value).success",
+  );
+  expect(libraryService).not.toMatch(
+    /FinishTreeDataSchema|binding.checkInput|binding.checkData/u,
+  );
   // Test a constraint that type emission can describe but the approved validator slice cannot enforce.
   schemas.typedExtras.constraints = { minProperties: 2 };
   const unsupported = generateValidatedDirectServices(
@@ -261,10 +303,10 @@ it("binds generated validators to generated services through the real Fetch runt
       `
 import type { ApiError, ApiResponse } from "@frontspan/http";
 import { library, catalog } from "./src/generated/index.js";
-import type { FinishTreeInput, SaveTreeInput, SaveTreeData } from "./src/generated/library/index.js";
-import { FinishTreeInputSchema, SaveTreeInputSchema, SaveTreeDataSchema } from "./src/generated/library/index.js";
+import type { SaveTreeData } from "./src/generated/library/index.js";
+import { SaveTreeInputSchema, SaveTreeDataSchema } from "./src/generated/library/index.js";
 
-import { ReadTypedInputSchema, ReadTypedDataSchema, type ReadTypedData, type ReadTypedInput } from "./src/generated/catalog/index.js";
+import { ReadTypedDataSchema, type ReadTypedData } from "./src/generated/catalog/index.js";
 // @ts-expect-error A bodyless endpoint has no result validator.
 import type { FinishTreeDataSchema } from "./src/generated/library/index.js";
 
@@ -276,8 +318,6 @@ check(typed.extra === "present" && typed.flag === false, "Generated catchall los
 check(!ReadTypedDataSchema.safeParse({ id: "record", extra: 1 }).success, "Generated catchall widened validation");
 const readTyped = catalog.bindReadTyped({
   origin: "https://api.example.test",
-  checkInput: (value): value is ReadTypedInput => ReadTypedInputSchema.safeParse(value).success,
-  checkData: (value): value is ReadTypedData => ReadTypedDataSchema.safeParse(value).success,
 }, async (url, init) => {
   check(url === "https://api.example.test/catalog/typed/record" && init?.method === "GET", "Unexpected read");
   return new Response(JSON.stringify(typed), { headers: { "content-type": "application/json" } });
@@ -293,8 +333,6 @@ check(SaveTreeDataSchema.safeParse(good).success, "Generated schema rejected val
 const origin = "https://api.example.test";
 const save = library.bindSaveTree({
   origin,
-  checkInput: (value): value is SaveTreeInput => SaveTreeInputSchema.safeParse(value).success,
-  checkData: (value): value is SaveTreeData => SaveTreeDataSchema.safeParse(value).success,
 }, async (url, init) => {
   requests++;
   check(url === "https://api.example.test/library/trees" && init?.method === "POST", "Unexpected request");
@@ -329,13 +367,18 @@ await rejects(save({ body: good }), "INVALID_RESPONSE", 201, "The upstream respo
 let emptyRequests = 0;
 const finish = library.bindFinishTree({
   origin,
-  checkInput: (value): value is FinishTreeInput => FinishTreeInputSchema.safeParse(value).success,
 }, async () => {
   emptyRequests++;
   const empty = new Response(null, { status: 204 });
   Object.defineProperty(empty, "body", { get() { throw new Error("204 body was read"); } });
   return empty;
 });
+// @ts-expect-error The combined binder does not accept a caller-provided checker.
+const attemptedOverride = library.bindFinishTree({ origin, checkInput: () => true }, async () => {
+  throw new Error("invalid input reached injected Fetch");
+});
+// @ts-expect-error The mandatory allocated predicate still runs on the supplied data.
+await rejects(attemptedOverride({ body: {} }), "INVALID_INPUT", null, "The operation or request input is invalid.");
 const empty: void = await finish({ body: good });
 check(empty === undefined && emptyRequests === 1, "Expected a bodyless result");
 // @ts-expect-error Bodyless success does not waive the mandatory input schema.

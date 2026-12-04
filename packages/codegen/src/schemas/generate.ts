@@ -30,7 +30,13 @@ export function generateValidatedDirectServices(
   const { plan, typePlan, targets } = direct.value;
   const planned = addSchemaArtifacts(input, plan);
   if (!planned.ok) return planned;
-  const services = renderDirectServices(input, typePlan, targets, authority);
+  const services = renderDirectServices(
+    input,
+    typePlan,
+    targets,
+    authority,
+    planned.value.plan,
+  );
   if (!services.ok) return services;
   return render(planned, input, services.value);
 }

@@ -150,6 +150,21 @@ export function addSchemaArtifacts(
     bindings.push(...list.map(({ binding }) => ({ ...binding, dependencies })));
   }
   for (const artifact of base.artifacts) {
+    if (artifact.kind === "service") {
+      const schema = schemaFiles.get(artifact.dependencies[0]);
+      if (schema === undefined) {
+        problems.report(
+          "GEN_SERVICE_PLAN_INVALID",
+          "A service has no planned validator module.",
+        );
+        continue;
+      }
+      artifacts.push({
+        ...artifact,
+        dependencies: sortedSet([...artifact.dependencies, schema]),
+      });
+      continue;
+    }
     if (artifact.kind !== "barrel") {
       artifacts.push(artifact);
       continue;
