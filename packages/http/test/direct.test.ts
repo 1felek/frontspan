@@ -70,6 +70,7 @@ describe("shared direct Fetch", () => {
         signal: expect.any(AbortSignal),
         redirect: "error",
         credentials: "omit",
+        referrerPolicy: "no-referrer",
         cache: "no-store",
       },
     );
@@ -103,6 +104,7 @@ describe("shared direct Fetch", () => {
       signal: expect.any(AbortSignal),
       redirect: "error",
       credentials: "omit",
+      referrerPolicy: "no-referrer",
       cache: "no-store",
       headers: { "content-type": "application/json" },
       body: '{"count":-0,"label":null,"nested":[true,{"name":"é"}]}',
@@ -212,6 +214,7 @@ describe("shared direct Fetch", () => {
     for (const options of [
       { cache: "force-cache" },
       { redirect: "follow" },
+      { referrerPolicy: "unsafe-url" },
       { signal: {} },
       { signal: undefined },
       null,
@@ -334,6 +337,43 @@ describe("shared direct Fetch", () => {
       expect(fetcher).toHaveBeenCalledTimes(1);
     },
   );
+
+  it("rejects any rounded, overflowed or underflowed response number before checking data", async () => {
+    const seen = vi.fn(checkAny);
+    const checkData = (value: unknown): value is unknown => seen(value);
+    const payload = [
+      "1e400",
+      "1e-400",
+      "9007199254740993",
+      "0.10000000000000001",
+    ];
+    for (const token of payload) {
+      const get = bindDirectOperation(
+        { ...direct, success: { ...jsonReply, checkData } },
+        async () => json(`{"nested":[${token}]}`),
+      );
+      await expect(get({})).rejects.toMatchObject(
+        observed("INVALID_RESPONSE", 200),
+      );
+    }
+    expect(seen).not.toHaveBeenCalled();
+  });
+
+  it("accepts equivalent decimal forms and does not inspect numbers inside strings", async () => {
+    const get = bindDirectOperation(
+      { ...direct, success: { ...jsonReply, checkData: checkAny } },
+      async () =>
+        json(
+          String.raw`{"decimals":[1.0e-1,-0.000e+2,1.25e2],"label":"\"1e400 and 0.10000000000000001"}`,
+        ),
+    );
+    await expect(get({})).resolves.toEqual({
+      data: {
+        decimals: [0.1, -0, 125],
+        label: '"1e400 and 0.10000000000000001',
+      },
+    });
+  });
 
   it("decodes a UTF-8 scalar split across stream chunks", async () => {
     const body = new ReadableStream({
@@ -459,6 +499,29 @@ describe("shared direct Fetch", () => {
     await rejected;
     expect(fetcher.mock.calls[0][1]?.signal?.aborted).toBe(true);
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("classifies an abort after the monotonic deadline as timeout before the timer runs", async () => {
+    const clock = vi.spyOn(performance, "now").mockReturnValue(0);
+    try {
+      const caller = new AbortController();
+      const fetcher = vi
+        .fn<typeof fetch>()
+        .mockReturnValue(new Promise(() => {}));
+      const result = bindDirectOperation(direct, fetcher)(
+        {},
+        { signal: caller.signal },
+      );
+      const rejected = expect(result).rejects.toMatchObject(
+        observed("TIMEOUT", null),
+      );
+      clock.mockReturnValue(15_001);
+      caller.abort();
+      await rejected;
+      expect(fetcher.mock.calls[0][1]?.signal?.aborted).toBe(true);
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   it.each(["REQUEST_CANCELLED", "TIMEOUT"] as const)(

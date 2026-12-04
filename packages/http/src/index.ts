@@ -1,4 +1,5 @@
 import { compileRequest, only, records } from "./request.js";
+import { decodeJson } from "./response.js";
 
 export interface ApiResponse<T> {
   data: T;
@@ -211,12 +212,12 @@ export function bindDirectOperation<I, T>(
       return stopped;
     };
     const onAbort = () => {
-      stop("REQUEST_CANCELLED");
+      stop(performance.now() >= deadline ? "TIMEOUT" : "REQUEST_CANCELLED");
     };
     const assertRunning = () => {
       if (stopped) throw stopped;
-      if (caller && aborted.call(caller)) throw stop("REQUEST_CANCELLED");
       if (performance.now() >= deadline) throw stop("TIMEOUT");
+      if (caller && aborted.call(caller)) throw stop("REQUEST_CANCELLED");
     };
     if (caller)
       EventTarget.prototype.addEventListener.call(caller, "abort", onAbort, {
@@ -249,6 +250,7 @@ export function bindDirectOperation<I, T>(
           signal: controller.signal,
           redirect: "error",
           credentials: "omit",
+          referrerPolicy: "no-referrer",
           cache: "no-store",
           ...(body === undefined
             ? {}
@@ -322,7 +324,7 @@ export function bindDirectOperation<I, T>(
           }
         }
         try {
-          const data: unknown = JSON.parse(text.join("") + decoder.decode());
+          const data = decodeJson(text.join("") + decoder.decode());
           if (!passes(binding.checkData, data))
             throw new DirectError("INVALID_RESPONSE", status);
           assertRunning();
