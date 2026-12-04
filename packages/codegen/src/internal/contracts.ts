@@ -7,13 +7,20 @@ export type GenerationInput = Readonly<{
 export type Owner = readonly ["endpoint" | "schema" | "domain", string];
 export type PlannedArtifact = Readonly<{
   path: string;
-  kind: "types" | "barrel";
+  kind: "types" | "barrel" | "schemas";
   owners: readonly Owner[];
   dependencies: readonly string[];
 }>;
 export type PlannedSymbol = Readonly<{
   owner: Owner;
-  role: "model" | "input" | "data" | "namespace";
+  role:
+    | "model"
+    | "input"
+    | "data"
+    | "namespace"
+    | "model-schema"
+    | "input-schema"
+    | "data-schema";
   exportName: string;
   path: string;
 }>;
