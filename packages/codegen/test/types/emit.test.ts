@@ -500,35 +500,39 @@ describe("schema semantics", () => {
     );
   });
 
-  test("rejects an intersection whose closed branch forbids another branch's required property", () => {
-    const outcome = emitProbe(
-      probe(
-        [
-          node(def("Probe"), { allOf: [sid("/closed-ref"), sid("/open")] }),
-          node("/closed-ref", { ref: sid(def("Closed")) }),
-          node(def("Closed"), {
-            types: ["object"],
-            properties: { a: sid("/text") },
-            required: ["a"],
-            additionalProperties: false,
-          }),
-          node("/open", {
-            types: ["object"],
-            properties: { b: sid("/text") },
-            required: ["b"],
-          }),
-          node("/text", { types: ["string"] }),
-        ],
-        { Probe: "Probe", Closed: "Closed" },
-      ),
-    );
-    expect(failure(outcome)).toContainEqual(
-      expect.objectContaining({
-        code: "GEN_SCHEMA_UNSUPPORTED",
-        schemaId: sid(def("Probe")),
-      }),
-    );
-  });
+  test.each([false, sid("/numeric-extra")] as const)(
+    "rejects an intersection with incompatible additionalProperties: %s",
+    (additionalProperties) => {
+      const outcome = emitProbe(
+        probe(
+          [
+            node(def("Probe"), { allOf: [sid("/closed-ref"), sid("/open")] }),
+            node("/closed-ref", { ref: sid(def("Closed")) }),
+            node(def("Closed"), {
+              types: ["object"],
+              properties: { a: sid("/text") },
+              required: ["a"],
+              additionalProperties,
+            }),
+            node("/numeric-extra", { types: ["integer"] }),
+            node("/open", {
+              types: ["object"],
+              properties: { b: sid("/text") },
+              required: ["b"],
+            }),
+            node("/text", { types: ["string"] }),
+          ],
+          { Probe: "Probe", Closed: "Closed" },
+        ),
+      );
+      expect(failure(outcome)).toContainEqual(
+        expect.objectContaining({
+          code: "GEN_SCHEMA_UNSUPPORTED",
+          schemaId: sid(def("Probe")),
+        }),
+      );
+    },
+  );
 
   test("allows productive self-recursion through properties and arrays", () => {
     expect(

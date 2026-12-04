@@ -81,7 +81,7 @@ const isLiteral = (value: Json): value is Literal =>
 
 export class SchemaTypes {
   private expanded = 0;
-  private closedAtValue: ReadonlySet<string> | undefined;
+  private restrictedAtValue: ReadonlySet<string> | undefined;
 
   constructor(
     private readonly index: PlanIndex,
@@ -140,14 +140,18 @@ export class SchemaTypes {
   }
 
   /** Follow composition and aliases, not edges to nested property/item values. */
-  private closedObjectExpressions(): ReadonlySet<string> {
-    if (this.closedAtValue !== undefined) return this.closedAtValue;
+  private restrictedObjectExpressions(): ReadonlySet<string> {
+    if (this.restrictedAtValue !== undefined) return this.restrictedAtValue;
     const parents = new Map<string, string[]>();
-    const closed = new Set<string>();
+    const restricted = new Set<string>();
     for (const id of this.index.selectedSchemaIds) {
       const node = this.index.ir.schemas[id]!;
-      if (node.additionalProperties === false && node.types?.includes("object"))
-        closed.add(id);
+      if (
+        node.types?.includes("object") &&
+        (node.additionalProperties === false ||
+          typeof node.additionalProperties === "string")
+      )
+        restricted.add(id);
       for (const children of [
         node.allOf,
         node.anyOf,
@@ -162,11 +166,11 @@ export class SchemaTypes {
       }
     }
     // Set iteration visits newly added parents as well and terminates on cycles.
-    for (const id of closed) {
-      for (const parent of parents.get(id) ?? []) closed.add(parent);
+    for (const id of restricted) {
+      for (const parent of parents.get(id) ?? []) restricted.add(parent);
     }
-    this.closedAtValue = closed;
-    return closed;
+    this.restrictedAtValue = restricted;
+    return restricted;
   }
 
   private expand(
@@ -243,10 +247,10 @@ export class SchemaTypes {
           node.enum !== undefined ||
           Object.hasOwn(node, "const"),
       );
-    if (constraintCount > 1 && this.closedObjectExpressions().has(schemaId))
+    if (constraintCount > 1 && this.restrictedObjectExpressions().has(schemaId))
       return this.fail(
         "GEN_SCHEMA_UNSUPPORTED",
-        "An intersection involving closed objects cannot preserve additionalProperties restrictions in TypeScript.",
+        "An intersection cannot preserve the selected additionalProperties restrictions in TypeScript.",
         schemaId,
       );
 

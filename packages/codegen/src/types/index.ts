@@ -9,8 +9,8 @@
 //   absent, `true` and `false` render alike when properties are declared.
 //   A schema-valued index signature also admits the declared property types
 //   (and `undefined` when any property is optional), as TypeScript requires.
-//   Intersections involving closed objects at the same value are rejected:
-//   structural intersections cannot faithfully combine exact key sets.
+//   Intersections involving closed objects or schema-valued additional keys at
+//   the same value are rejected: structural intersections cannot combine those restrictions.
 // - Optional means "may be absent" (`k?: T`); nullable means `T | null`.
 //   Under `exactOptionalPropertyTypes: false` consumers may also pass
 //   `undefined` for an optional property.
