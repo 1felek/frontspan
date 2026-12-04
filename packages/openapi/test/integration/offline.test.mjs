@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { log } from "node:console";
 import { createHash } from "node:crypto";
 import {
   copyFileSync,
@@ -190,6 +191,8 @@ async function exercise(authorizedPath, allowedRoots = []) {
     ok: true,
     input: imported.value,
     catalog: normalized.value.catalog,
+    effective: effective.config,
+    operationFindings: normalized.value.operationFindings,
     ir: selected.value,
     diagnostics: [
       ...imported.diagnostics,
@@ -266,8 +269,28 @@ describe.skipIf(!ready)("real production-import gate on macOS", () => {
         expect(result.diagnostics).toEqual([]);
         expectCatalogSelection(result);
         expect(
-          Object.keys(result.catalog.sources[resourceId].operations),
-        ).toHaveLength(3);
+          Object.keys(result.catalog.sources[resourceId].operations).sort(),
+        ).toEqual(
+          [
+            ["GET", "/catalog/items/{itemId}"],
+            ["GET", "/internal/audit"],
+            ["POST", "/orders"],
+          ]
+            .map(([method, path]) => JSON.stringify([resourceId, method, path]))
+            .sort(),
+        );
+        expect(result.operationFindings).toEqual([]);
+        for (const exposed of Object.values(result.ir.endpoints)) {
+          expect(
+            result.effective.endpoints.find(
+              (item) => item.id === exposed.policyRef,
+            ),
+          ).toMatchObject({
+            id: exposed.id,
+            resourceId,
+            executionMode: exposed.execution.mode,
+          });
+        }
         expect(Object.keys(result.catalog.schemas)).toHaveLength(27);
         expect(result.input.refs).toHaveLength(11);
         const { documentDigest, ...source } = result.ir.sources[resourceId];
@@ -286,6 +309,9 @@ describe.skipIf(!ready)("real production-import gate on macOS", () => {
             source,
             catalogSource,
             catalogSchemas: result.catalog.schemas,
+            effective: result.effective,
+            operationFindings: result.operationFindings,
+            diagnostics: result.diagnostics,
             endpoints: result.ir.endpoints,
             schemas: result.ir.schemas,
           },
@@ -293,6 +319,9 @@ describe.skipIf(!ready)("real production-import gate on macOS", () => {
       }
       expect(results[0].documentDigest).not.toBe(results[1].documentDigest);
       expect(results[0].semantics).toEqual(results[1].semantics);
+      if (process.env.FRONTSPAN_PRINT_S2_REPLAY === "1") {
+        log(`FRONTSPAN_S2_REPLAY ${digest(JSON.stringify(results))}`);
+      }
     },
   );
 
