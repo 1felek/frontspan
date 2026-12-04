@@ -1,6 +1,8 @@
 # Release scope
 
-This sequence reflects the requested planning recommendation, not delivery dates.
+This sequence describes release targets, not delivered features or delivery dates. See the [roadmap](../planning/ROADMAP.md) and [active sprint](../planning/SPRINT-03.md) for implementation status.
+
+The initial importer scope is original Swagger 2.0 JSON/YAML only, as approved in the [Sprint 2 import addendum](../decisions/ADR-017-sprint-02-import-addendum.md). Positive import-to-selected-IR verification currently covers macOS with the reviewed sandbox profile; OpenAPI 3.x is explicitly deferred, not downgraded. [Linux #57](https://github.com/1felek/frontspan/issues/57) and [Windows #58](https://github.com/1felek/frontspan/issues/58) are required before general MVP availability. These are additional readiness boundaries, not a reduction of the remaining MVP acceptance gates below.
 
 ## MVP — API development with basic BFF
 

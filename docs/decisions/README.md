@@ -21,10 +21,11 @@ Accepted means previously agreed in product discovery; proposed means a recommen
 | [ADR-015](ADR-015-toolchain-compatibility.md) | Runtime targets, ESM, engineering stack, CI and release policy | Accepted; verification pending |
 | [ADR-016](ADR-016-openapi-codegen.md) | OpenAPI import, parser adapter, IR, hybrid generation and safe ownership | Accepted; verification and detailed contracts pending |
 | [ADR-017](ADR-017-config-ir-v1.md) | Configuration v1, merge and policy semantics, normalized source/exposed IR | Accepted; see the [Sprint 2 import addendum](ADR-017-sprint-02-import-addendum.md) |
-| [ADR-018](ADR-018-codegen-sync-v1.md) | Deterministic generation, ownership, lockfile, contract sync, approvals and recovery | Accepted; implementation and verification pending |
+| [ADR-018](ADR-018-codegen-sync-v1.md) | Deterministic generation, ownership, lockfile, contract sync, approvals and recovery | Accepted; private planner/finalizer merged, emitter and sync verification pending |
+| [ADR-019](ADR-019-http-query-security-v1.md) | HTTP, query, secure proxy and governance | Accepted; limited Fetch contract approved, implementation and security verification pending |
+| [ADR-020](ADR-020-cli-studio-v1.md) | CLI and local Studio | Accepted; CLI foundation delivered, Studio/security/packaging verification pending |
 
-| [ADR-019](ADR-019-http-query-security-v1.md) | HTTP, query, secure proxy and governance | Accepted; security verification pending |
-| [ADR-020](ADR-020-cli-studio-v1.md) | CLI and local Studio | Accepted; security and packaging verification pending |
+The register records design decisions, not release readiness. See [open decision follow-up](OPEN-DECISIONS.md), [Sprint 2 exit evidence](../testing/SPRINT-02-EXIT.md), and the [active Sprint 3 plan](../planning/SPRINT-03.md) for the implemented subset and remaining gates. The approved Sprint 2 addendum supersedes the initial broader dialect scope; it does not certify OpenAPI 3.x.
 
 ## ADR-001 to ADR-009 — rationale and implications
 

@@ -1,6 +1,6 @@
 # Sprint 2 proposal — offline OpenAPI import and operation selection
 
-**For maintainer review only.** Depends on acceptance of the [Sprint 1 exit](SPRINT-01.md) in [#27](https://github.com/frontspan/frontspan/issues/27). No Sprint 2 task is claimed or authorized by this document. Start with synthetic fixtures and the [IR v1 contract](../specifications/IR-V1.md).
+**Historical proposal; Sprint 2 has completed.** The initial plan below is retained for traceability. The actual approved dialect and host scope is narrower: see the [Sprint 2 import addendum](../decisions/ADR-017-sprint-02-import-addendum.md) and [verified exit report](../testing/SPRINT-02-EXIT.md). Issues #45–#49 are closed, and [Sprint 3](SPRINT-03.md) is active. This proposal is not authorization to reopen deferred dialect research.
 
 | Order | Work item | Acceptance evidence |
 |---|---|---|
