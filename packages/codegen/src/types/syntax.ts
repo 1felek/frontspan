@@ -2,6 +2,8 @@
 // contract (property names, enum values, descriptions) passes through one of
 // these helpers; planned identifiers are validated, never rewritten.
 
+import { safeGeneratedPath } from "../internal/validation.js";
+
 export const compare = (a: string, b: string): number =>
   a < b ? -1 : a > b ? 1 : 0;
 
@@ -139,14 +141,19 @@ export function propertyKey(name: string): string {
 }
 
 /**
- * JSDoc lines for untrusted documentation text. Comment terminators are
- * neutralized and unsafe characters are shown as visible escape text.
+ * JSDoc lines for untrusted documentation text. Escape comment terminators,
+ * compiler/JSDoc directive markers and unsafe characters.
  */
 export function docLines(text: string | undefined): string[] {
   if (text === undefined) return [];
   const lines = text
     .split(/\r\n|[\n\r\u2028\u2029]/)
-    .map((line) => escapeHidden(line).replaceAll("*/", "*\\/").trimEnd());
+    .map((line) =>
+      escapeHidden(line)
+        .replaceAll("*/", "*\\/")
+        .replaceAll("@", "\\u0040")
+        .trimEnd(),
+    );
   while (lines.length > 0 && lines[0] === "") lines.shift();
   while (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
   return lines;
@@ -163,16 +170,11 @@ export function printDoc(lines: readonly string[], indent: string): string {
 
 /** A project-relative POSIX module path such as `src/generated/a/types.ts`. */
 export function isModulePath(path: unknown): path is string {
-  if (typeof path !== "string" || !path.endsWith(".ts")) return false;
-  if (path.endsWith(".d.ts")) return false;
-  const segments = path.split("/");
-  return segments.every(
-    (segment) =>
-      segment !== "" &&
-      segment !== "." &&
-      segment !== ".." &&
-      // Specifiers are emitted as string literals; keep them plain.
-      /^[A-Za-z0-9._-]+$/.test(segment),
+  return (
+    typeof path === "string" &&
+    path.endsWith(".ts") &&
+    !path.endsWith(".d.ts") &&
+    safeGeneratedPath(path)
   );
 }
 

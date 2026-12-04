@@ -15,9 +15,13 @@ import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import ts from "typescript";
 import { describe, expect, test } from "vitest";
+import { planGeneration } from "../../src/plan/index.js";
 import { emitTypeArtifacts } from "../../src/types/index.js";
 import {
+  def,
   hostileProbe,
+  node,
+  probe,
   semanticProbe,
   syntheticInput,
   syntheticPlan,
@@ -290,6 +294,42 @@ describe(`emitted TypeScript compiles with pinned TypeScript ${pinned}`, () => {
       expect((await compile(files, options)).diagnostics).toEqual([]);
     });
   }
+
+  test("documentation cannot introduce TypeScript compiler directives", async () => {
+    const options = configs["NodeNext, exactOptionalPropertyTypes"];
+    for (const description of [
+      "@ts-expect-error",
+      "@ts-ignore",
+      "@ts-nocheck",
+    ]) {
+      const path = "src/generated/probe/types.ts";
+      const files = emitted(
+        probe([node(def("Probe"), { types: ["string"], description })]),
+      );
+      expect((await compile(files, options)).diagnostics).toEqual([]);
+      const invalid = files[path].replace(
+        "export type Probe = string;",
+        "export type Probe = UnknownProbeType;",
+      );
+      expect(
+        (await compile({ ...files, [path]: invalid }, options)).diagnostics,
+      ).toEqual([
+        expect.stringContaining("Cannot find name 'UnknownProbeType'"),
+      ]);
+    }
+  });
+
+  test("actual planner output compiles with a portable non-default root", async () => {
+    const input = { ...syntheticInput(), generatedRoot: "src/générated types" };
+    const outcome = planGeneration(input);
+    if (!outcome.ok) throw new Error(JSON.stringify(outcome.diagnostics));
+    const files = emitted({ input, plan: outcome.value });
+    expect(Object.keys(files)).toContain(`${input.generatedRoot}/index.ts`);
+    expect(
+      (await compile(files, configs["NodeNext, exactOptionalPropertyTypes"]))
+        .diagnostics,
+    ).toEqual([]);
+  });
 
   test("emitted ESM barrels resolve and execute in Node", async () => {
     const files = {

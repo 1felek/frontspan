@@ -14,6 +14,7 @@ import { compare, isExportName, isModulePath } from "./syntax.js";
 
 export type PlanIndex = Readonly<{
   ir: Readonly<ContractIR>;
+  selectedSchemaIds: ReadonlySet<string>;
   artifacts: ReadonlyMap<string, PlannedArtifact>;
   /** Symbols per defining artifact path, sorted by export name. */
   symbolsByPath: ReadonlyMap<string, readonly PlannedSymbol[]>;
@@ -243,5 +244,13 @@ export function indexPlan(
     symbolsByPath.set(path, list);
   }
   if (failed) return;
-  return { ir, artifacts, symbolsByPath, models, inputs, data };
+  return {
+    ir,
+    selectedSchemaIds: closure,
+    artifacts,
+    symbolsByPath,
+    models,
+    inputs,
+    data,
+  };
 }

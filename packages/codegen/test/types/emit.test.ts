@@ -500,6 +500,36 @@ describe("schema semantics", () => {
     );
   });
 
+  test("rejects an intersection whose closed branch forbids another branch's required property", () => {
+    const outcome = emitProbe(
+      probe(
+        [
+          node(def("Probe"), { allOf: [sid("/closed-ref"), sid("/open")] }),
+          node("/closed-ref", { ref: sid(def("Closed")) }),
+          node(def("Closed"), {
+            types: ["object"],
+            properties: { a: sid("/text") },
+            required: ["a"],
+            additionalProperties: false,
+          }),
+          node("/open", {
+            types: ["object"],
+            properties: { b: sid("/text") },
+            required: ["b"],
+          }),
+          node("/text", { types: ["string"] }),
+        ],
+        { Probe: "Probe", Closed: "Closed" },
+      ),
+    );
+    expect(failure(outcome)).toContainEqual(
+      expect.objectContaining({
+        code: "GEN_SCHEMA_UNSUPPORTED",
+        schemaId: sid(def("Probe")),
+      }),
+    );
+  });
+
   test("allows productive self-recursion through properties and arrays", () => {
     expect(
       model({ types: ["array"], items: leafId("self") }, [
@@ -609,6 +639,44 @@ describe("schema semantics", () => {
     expect(
       codes(emitProbe(probe([node(def("Probe"), fields), node("/x", {})]))),
     ).toContain(code);
+  });
+
+  test("reports the same expansion limit for reordered object properties", () => {
+    const chain = Array.from({ length: 17 }, (_, i) =>
+      node(`/expand/${i}`, {
+        types: ["object"],
+        properties: {
+          first: sid(`/expand/${i + 1}`),
+          second: sid(`/expand/${i + 1}`),
+        },
+      }),
+    );
+    const input = (keys: string[]) =>
+      probe([
+        node(def("Probe"), {
+          types: ["object"],
+          properties: Object.fromEntries(
+            keys.map((key) => [
+              key,
+              sid(key === "heavy" ? "/expand/0" : `/${key}`),
+            ]),
+          ),
+        }),
+        ...chain,
+        ...["/expand/17", "/after", "/before"].map((path) =>
+          node(path, { types: ["string"] }),
+        ),
+      ]);
+    const first = failure(emitProbe(input(["before", "heavy", "after"])));
+    expect(first).toContainEqual(
+      expect.objectContaining({
+        code: "GEN_OUTPUT_LIMIT",
+        schemaId: sid("/expand/17"),
+      }),
+    );
+    expect(failure(emitProbe(input(["heavy", "after", "before"])))).toEqual(
+      first,
+    );
   });
 
   test("bounds inline nesting depth", () => {
@@ -737,6 +805,26 @@ describe("endpoint input and data", () => {
       }),
     ).toBe("export type GetProbeData = void;\n");
   });
+
+  test.each(["204", "205"])(
+    "rejects a declared JSON body for HTTP %s",
+    (status) => {
+      const outcome = emitProbe(
+        probe(plain, undefined, {
+          success: [
+            {
+              status,
+              media: [
+                { contentType: "application/json", schema: sid(probePath) },
+              ],
+              headers: {},
+            },
+          ],
+        }),
+      );
+      expect(codes(outcome)).toContain("GEN_RESPONSE_UNSUPPORTED");
+    },
+  );
 
   test.each<[string, Parameters<typeof probe>[2], string]>([
     [

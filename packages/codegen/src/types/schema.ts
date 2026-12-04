@@ -81,6 +81,7 @@ const isLiteral = (value: Json): value is Literal =>
 
 export class SchemaTypes {
   private expanded = 0;
+  private closedAtValue: ReadonlySet<string> | undefined;
 
   constructor(
     private readonly index: PlanIndex,
@@ -136,6 +137,36 @@ export class SchemaTypes {
   private fail(code: string, message: string, schemaId: string): TypeExpr {
     this.report({ code, message, schemaId });
     return never;
+  }
+
+  /** Follow composition and aliases, not edges to nested property/item values. */
+  private closedObjectExpressions(): ReadonlySet<string> {
+    if (this.closedAtValue !== undefined) return this.closedAtValue;
+    const parents = new Map<string, string[]>();
+    const closed = new Set<string>();
+    for (const id of this.index.selectedSchemaIds) {
+      const node = this.index.ir.schemas[id]!;
+      if (node.additionalProperties === false && node.types?.includes("object"))
+        closed.add(id);
+      for (const children of [
+        node.allOf,
+        node.anyOf,
+        node.oneOf,
+        node.ref === undefined ? undefined : [node.ref],
+      ]) {
+        for (const child of children ?? []) {
+          const list = parents.get(child) ?? [];
+          list.push(id);
+          parents.set(child, list);
+        }
+      }
+    }
+    // Set iteration visits newly added parents as well and terminates on cycles.
+    for (const id of closed) {
+      for (const parent of parents.get(id) ?? []) closed.add(parent);
+    }
+    this.closedAtValue = closed;
+    return closed;
   }
 
   private expand(
@@ -202,6 +233,22 @@ export class SchemaTypes {
         );
       return this.use(node.ref, usage, guarded, stack);
     }
+
+    const constraintCount =
+      (node.allOf?.length ?? 0) +
+      Number(node.anyOf !== undefined) +
+      Number(node.oneOf !== undefined) +
+      Number(
+        node.types !== undefined ||
+          node.enum !== undefined ||
+          Object.hasOwn(node, "const"),
+      );
+    if (constraintCount > 1 && this.closedObjectExpressions().has(schemaId))
+      return this.fail(
+        "GEN_SCHEMA_UNSUPPORTED",
+        "An intersection involving closed objects cannot preserve additionalProperties restrictions in TypeScript.",
+        schemaId,
+      );
 
     const parts: TypeExpr[] = [];
     for (const member of node.allOf ?? [])
@@ -343,7 +390,7 @@ export class SchemaTypes {
         ? this.use(additional, usage, true, stack)
         : undefined;
     const members: Member[] = [];
-    for (const key of Object.keys(properties)) {
+    for (const key of Object.keys(properties).sort(compare)) {
       const id = properties[key]!;
       members.push({
         key,

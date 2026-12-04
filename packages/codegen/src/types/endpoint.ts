@@ -36,7 +36,10 @@ export class EndpointTypes {
     const endpointId = endpoint.id;
     const members = new Map<Group, Member[]>(groups.map((g) => [g, []]));
     const seen = new Map<Group, Set<string>>(groups.map((g) => [g, new Set()]));
-    for (const parameter of endpoint.parameters) {
+    const parameters = [...endpoint.parameters].sort(
+      (a, b) => compare(a.in, b.in) || compare(a.name, b.name),
+    );
+    for (const parameter of parameters) {
       if (!Object.hasOwn(groupOf, parameter.in)) {
         this.report({
           code: "GEN_INPUT_UNSUPPORTED",
@@ -106,6 +109,13 @@ export class EndpointTypes {
     const success = [...endpoint.success].sort((a, b) =>
       compare(a.status, b.status),
     );
+    if (
+      success.some(
+        ({ status, media }) =>
+          (status === "204" || status === "205") && media.length > 0,
+      )
+    )
+      return fail("A bodyless success status declares response media.");
     switch (endpoint.responseKind) {
       case "empty":
         if (success.some((response) => response.media.length > 0))
