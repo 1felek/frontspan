@@ -81,6 +81,7 @@ export function renderBarrelArtifacts(
         continue;
       }
       const names = (index.symbolsByPath.get(dependency) ?? [])
+        .filter(({ role }) => role !== "query-scope-internal")
         .map((symbol) => symbol.exportName)
         .filter((name) => !conflict(name));
       if (names.length === 0) continue;

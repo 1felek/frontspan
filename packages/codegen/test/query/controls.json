@@ -1,0 +1,180 @@
+{
+  "status": "Preparation only; candidate test data, not implementation output or execution evidence.",
+  "binding": {
+    "projectNamespace": "synthetic-project",
+    "cacheScope": "scope-a",
+    "readEndpointId": "widgets.readWidget",
+    "jsonMutationEndpointId": "widgets.createWidget",
+    "emptyMutationEndpointId": "widgets.archiveWidget",
+    "keySafeFields": ["path.id", "query.limit", "query.zone"]
+  },
+  "keys": {
+    "baseline": {
+      "input": {
+        "query": { "zone": "west coast", "limit": 1 },
+        "path": { "id": "blue bird" }
+      },
+      "expected": [
+        "frontspan",
+        "synthetic-project",
+        "scope-a",
+        "widgets.readWidget",
+        "finite",
+        {
+          "path": { "id": "blue bird" },
+          "query": { "limit": 1, "zone": "west coast" }
+        }
+      ]
+    },
+    "permuted": {
+      "input": {
+        "path": { "id": "blue bird" },
+        "query": { "limit": 1, "zone": "west coast" }
+      },
+      "expected": "same key and client entry as baseline"
+    },
+    "different": [
+      {
+        "case": "omitted query field",
+        "input": { "path": { "id": "blue bird" }, "query": { "limit": 1 } }
+      },
+      {
+        "case": "different query value",
+        "input": {
+          "path": { "id": "blue bird" },
+          "query": { "limit": 2, "zone": "west coast" }
+        }
+      },
+      {
+        "case": "different path",
+        "input": {
+          "path": { "id": "red bird" },
+          "query": { "limit": 1, "zone": "west coast" }
+        }
+      },
+      { "case": "different scope", "cacheScope": "scope-b" },
+      { "case": "different project", "projectNamespace": "another-project" }
+    ],
+    "rejectBeforeKeyOrDispatch": [
+      {
+        "case": "input attempts to supply scope",
+        "input": { "path": { "id": "blue bird" }, "cacheScope": "scope-b" }
+      },
+      {
+        "case": "headers outside delivered service slice",
+        "input": {
+          "path": { "id": "blue bird" },
+          "headers": { "x-view": "summary" }
+        }
+      },
+      {
+        "case": "explicit null outside delivered query scalar slice",
+        "input": { "path": { "id": "blue bird" }, "query": { "zone": null } }
+      },
+      {
+        "case": "unapproved query member",
+        "input": {
+          "path": { "id": "blue bird" },
+          "query": { "unapproved": "test-marker" }
+        }
+      },
+      { "case": "missing required path value", "input": { "path": {} } },
+      {
+        "case": "wrong query scalar type",
+        "input": { "path": { "id": "blue bird" }, "query": { "limit": "1" } }
+      },
+      { "case": "unbound scope" }
+    ],
+    "programmaticOnlyRejects": [
+      "explicit undefined",
+      "accessor without invocation",
+      "own prototype-sensitive key",
+      "cycle",
+      "NaN",
+      "sparse array",
+      "retired scope binding"
+    ]
+  },
+  "invalidation": {
+    "explicitQueryTarget": "widgets.readWidget",
+    "expectedPrefix": [
+      "frontspan",
+      "synthetic-project",
+      "scope-a",
+      "widgets.readWidget"
+    ],
+    "expectedExact": false,
+    "seed": [
+      {
+        "key": [
+          "frontspan",
+          "synthetic-project",
+          "scope-a",
+          "widgets.readWidget",
+          "finite",
+          { "path": { "id": "blue bird" } }
+        ],
+        "invalidated": true
+      },
+      {
+        "key": [
+          "frontspan",
+          "synthetic-project",
+          "scope-a",
+          "widgets.readWidget",
+          "finite",
+          { "path": { "id": "red bird" } }
+        ],
+        "invalidated": true
+      },
+      {
+        "key": [
+          "frontspan",
+          "synthetic-project",
+          "scope-b",
+          "widgets.readWidget",
+          "finite",
+          { "path": { "id": "blue bird" } }
+        ],
+        "invalidated": false
+      },
+      {
+        "key": [
+          "frontspan",
+          "another-project",
+          "scope-a",
+          "widgets.readWidget",
+          "finite",
+          { "path": { "id": "blue bird" } }
+        ],
+        "invalidated": false
+      },
+      {
+        "key": [
+          "frontspan",
+          "synthetic-project",
+          "scope-a",
+          "widgets.otherRead",
+          "finite",
+          { "path": { "id": "blue bird" } }
+        ],
+        "invalidated": false
+      }
+    ],
+    "noInvalidation": [
+      "no explicit target",
+      "failed request validation",
+      "invalid upstream response",
+      "service cancellation",
+      "other service failure",
+      "late mutation success after scope retirement"
+    ],
+    "terminalPlanning": [
+      "unselected target",
+      "non-query target",
+      "service-only target",
+      "missing mandatory validator",
+      "confidential key field without approved safe representation"
+    ]
+  }
+}
