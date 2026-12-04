@@ -305,6 +305,10 @@ async function testKeysAndValidation() {
   response = { name: "dotted" };
   const dotted = await fetchReadWidgetQuery(scope, { path: { id: "blue.bird" } });
   check(dotted.data.name === "dotted" && calls.at(-1)?.url === origin + "/widgets/blue.bird", "A valid dotted path did not reach HTTP");
+  for (const id of ["a".repeat(700), "a".repeat(8100)]) {
+    await fetchReadWidgetQuery(scope, { path: { id } });
+    check(calls.at(-1)?.url === origin + "/widgets/" + id, "An admissible long ASCII path did not reach HTTP");
+  }
 }
 
 async function testQueryCancellation() {

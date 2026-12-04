@@ -262,7 +262,13 @@ function planHelpers(
       input: inputSymbol,
       schema,
       fields,
-      pathLength: admittedSource!.path.length,
+      pathLength:
+        admittedSource!.path.length -
+        endpoint.parameters.reduce(
+          (length, { in: location, name }) =>
+            length + (location === "path" ? name.length + 2 : 0),
+          0,
+        ),
       invalidates,
     });
     modules.set(path, group);

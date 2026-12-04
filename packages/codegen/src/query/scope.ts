@@ -7,6 +7,7 @@ export type QueryScope = Readonly<{ [scopeBrand]: true }>;
 type ScopeState = Readonly<{
   client: QueryClient;
   origin: string;
+  originLength: number;
   projectNamespace: string;
   cacheScope: string;
   fetchImpl?: typeof globalThis.fetch;
@@ -17,14 +18,16 @@ const scopeToken = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u;
 const invalidScope = () => new Error("Invalid or retired Frontspan query scope.");
 const invalidInput = () => new Error("Invalid Frontspan query key input.");
 
-export function bindQueryScope(binding: Omit<ScopeState, "fetchImpl">, fetchImpl?: typeof globalThis.fetch): QueryScope {
+export function bindQueryScope(binding: Omit<ScopeState, "fetchImpl" | "originLength">, fetchImpl?: typeof globalThis.fetch): QueryScope {
   const { client, origin, projectNamespace, cacheScope } = binding;
   if (!(client instanceof QueryClient) || usedClients.has(client) ||
     typeof origin !== "string" || typeof projectNamespace !== "string" ||
     typeof cacheScope !== "string" || !scopeToken.test(projectNamespace) || !scopeToken.test(cacheScope)) throw invalidScope();
+  let originLength: number;
+  try { originLength = new URL(origin).origin.length; } catch { throw invalidScope(); }
   const handle = Object.freeze({}) as QueryScope;
   usedClients.add(client);
-  scopes.set(handle, Object.freeze({ client, origin, projectNamespace, cacheScope, ...(fetchImpl === undefined ? {} : { fetchImpl }) }));
+  scopes.set(handle, Object.freeze({ client, origin, originLength, projectNamespace, cacheScope, ...(fetchImpl === undefined ? {} : { fetchImpl }) }));
   return handle;
 }
 
@@ -69,21 +72,25 @@ function record(value: unknown): readonly [string, unknown][] {
 
 export function captureKey<T>(state: ScopeState, endpoint: string, source: unknown, fields: readonly string[], pathLength: number, check: (value: unknown) => value is T) {
   const groups: [string, object][] = [];
-  let size = state.origin.length + pathLength;
+  let size = state.originLength + pathLength;
+  if (size > 8192) throw invalidInput();
   for (const [group, value] of record(source)) {
     if (group !== "path" && group !== "query") throw invalidInput();
     const entries = record(value);
     for (const [name, scalar] of entries) {
       if (!fields.includes(group + "." + name) || !(typeof scalar === "boolean" ||
         (typeof scalar === "number" && Number.isFinite(scalar) && !Object.is(scalar, -0)) ||
-        (typeof scalar === "string" && scalar.isWellFormed()))) throw invalidInput();
-      // Bound the worst-case encoded size without constructing a URL or copying HTTP serialization.
-      size += (name.length + (typeof scalar === "string" ? scalar.length : 32)) * 12 + 2;
-      if (size > 8192) throw invalidInput();
+        (typeof scalar === "string" && scalar.length <= 8192 && scalar.isWellFormed()))) throw invalidInput();
       // Keep ambiguous segments out of the cache; the real service still owns URL encoding.
       if (group === "path" && typeof scalar === "string" && (!scalar || scalar === "." || scalar === ".." ||
         scalar.includes("%") || scalar.includes("/") || scalar.includes(String.fromCharCode(92)) ||
         [...scalar].some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127))) throw invalidInput();
+      // Measure encoded components only; the bound HTTP service constructs and validates the request.
+      const text = String(scalar);
+      size += group === "path"
+        ? encodeURIComponent(text).length + 2 * (text.match(/[!'()*]/gu)?.length ?? 0)
+        : 1 + new URLSearchParams([[name, text]]).toString().length;
+      if (size > 8192) throw invalidInput();
     }
     groups.push([group, Object.freeze(Object.fromEntries(entries))]);
   }
