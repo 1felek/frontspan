@@ -1,0 +1,92 @@
+import { catalog, library, shared } from "./src/generated/index.js";
+import type { ReadTreeInput } from "./src/generated/catalog/index.js";
+import type { TreeNode } from "./src/generated/shared/types.js";
+
+type IsAny<T> = 0 extends 1 & T ? true : false;
+type ExpectFalse<T extends false> = T;
+export type NoAny = [
+  ExpectFalse<IsAny<catalog.ReadTreeData>>,
+  ExpectFalse<IsAny<ReadTreeInput["path"]["id"]>>,
+  ExpectFalse<IsAny<TreeNode["label"]>>,
+  ExpectFalse<IsAny<NonNullable<TreeNode["children"]>[number]>>,
+  ExpectFalse<IsAny<shared.Branch["node"]>>,
+  ExpectFalse<IsAny<library.SaveTreeInput["body"]>>,
+];
+
+const leaf: TreeNode = { id: "leaf", label: null, state: "draft" };
+const tree: catalog.ReadTreeData = {
+  id: "root",
+  label: "Root",
+  state: "live",
+  note: "optional and non-null",
+  'display/name~"': "escaped property",
+  children: [leaf],
+  branch: { node: leaf },
+};
+const read: ReadTreeInput = {
+  path: { id: "root" },
+  headers: { "x-view": "summary" },
+};
+const withSearch: ReadTreeInput = { ...read, query: { search: "seed" } };
+const save: library.SaveTreeInput = { body: tree };
+const saved: library.SaveTreeData = save.body;
+const child: shared.TreeNode | undefined = saved.children?.[0];
+
+// @ts-expect-error Required nullable is not optional.
+const missingLabel: TreeNode = { id: "leaf", state: "draft" };
+// @ts-expect-error A required nullable field cannot be explicitly undefined.
+const undefinedLabel: TreeNode = { ...leaf, label: undefined };
+// @ts-expect-error An optional non-null field does not accept null.
+const nullNote: TreeNode = { ...leaf, note: null };
+// @ts-expect-error The enum is not widened to string.
+const wrongState: TreeNode = { ...leaf, state: "archived" };
+const badChild: TreeNode = {
+  ...leaf,
+  children: [
+    // @ts-expect-error Self-recursive array elements must retain the full type.
+    { id: "leaf", state: "draft" },
+  ],
+};
+// @ts-expect-error The mutual reference must retain the full type.
+const badBranch: shared.Branch = { node: { ...leaf, id: 1 } };
+// @ts-expect-error The escaped property must still have the declared type.
+const badEscaped: TreeNode = { ...leaf, 'display/name~"': 1 };
+// @ts-expect-error Closing the model rejects an excess key on a fresh literal.
+const extra: TreeNode = { ...leaf, unexpected: true };
+// @ts-expect-error Header group is required.
+const missingHeaders: ReadTreeInput = { path: { id: "root" } };
+// @ts-expect-error Parameters cannot be passed as flat fields.
+const flat: ReadTreeInput = { id: "root", search: "seed", "x-view": "summary" };
+// @ts-expect-error The body group is not optional.
+const missingBody: library.SaveTreeInput = {};
+// @ts-expect-error The upstream wrapper is not the exposed data type.
+const wrapper: catalog.ReadTreeData = { payload: tree };
+// @ts-expect-error Audit source was not selected; no namespace.
+export type AuditNamespace = typeof import("./src/generated/index.js").audit;
+// @ts-expect-error Audit model is not reachable from selected endpoints.
+export type AuditModel = shared.AuditRecord;
+
+void [
+  missingLabel,
+  undefinedLabel,
+  nullNote,
+  wrongState,
+  badChild,
+  badBranch,
+  badEscaped,
+  extra,
+  missingHeaders,
+  flat,
+  missingBody,
+  wrapper,
+];
+if (
+  child?.label !== null ||
+  saved.branch?.node.id !== "leaf" ||
+  withSearch.query?.search !== "seed" ||
+  typeof catalog !== "object" ||
+  typeof library !== "object" ||
+  typeof shared !== "object"
+) {
+  throw new Error("Recursive consumer smoke failed");
+}

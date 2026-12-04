@@ -1,0 +1,59 @@
+{
+  "artifacts": [
+    {
+      "path": "src/generated/index.ts",
+      "kind": "barrel",
+      "owners": [["domain", "widgets"]],
+      "dependencies": ["src/generated/widgets/index.ts"]
+    },
+    {
+      "path": "src/generated/widgets/index.ts",
+      "kind": "barrel",
+      "owners": [["domain", "widgets"]],
+      "dependencies": ["src/generated/widgets/types.ts"]
+    },
+    {
+      "path": "src/generated/widgets/types.ts",
+      "kind": "types",
+      "owners": [["endpoint", "widgets.read"]],
+      "dependencies": []
+    }
+  ],
+  "symbols": [
+    {
+      "owner": ["domain", "widgets"],
+      "role": "namespace",
+      "exportName": "widgets",
+      "path": "src/generated/index.ts"
+    },
+    {
+      "owner": ["endpoint", "widgets.read"],
+      "role": "data",
+      "exportName": "ReadWidgetData",
+      "path": "src/generated/widgets/types.ts"
+    },
+    {
+      "owner": ["endpoint", "widgets.read"],
+      "role": "input",
+      "exportName": "ReadWidgetInput",
+      "path": "src/generated/widgets/types.ts"
+    }
+  ],
+  "modules": {
+    "src/generated/index.ts": [
+      {
+        "kind": "namespace-export",
+        "from": "./widgets/index.js",
+        "names": ["widgets"]
+      }
+    ],
+    "src/generated/widgets/index.ts": [
+      {
+        "kind": "type-export",
+        "from": "./types.js",
+        "names": ["ReadWidgetData", "ReadWidgetInput"]
+      }
+    ],
+    "src/generated/widgets/types.ts": []
+  }
+}

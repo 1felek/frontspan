@@ -1,0 +1,228 @@
+{
+  "scope": "Plain acceptance data only. No library interface or runtime is authorized by these cases.",
+  "validation": [
+    {
+      "case": "required null is valid; optional note absent",
+      "model": "TreeNode",
+      "input": {
+        "id": "root",
+        "label": null,
+        "state": "live"
+      },
+      "valid": true
+    },
+    {
+      "case": "missing required nullable",
+      "model": "TreeNode",
+      "input": {
+        "id": "root",
+        "state": "live"
+      },
+      "valid": false,
+      "path": ["label"]
+    },
+    {
+      "case": "optional is not nullable",
+      "model": "TreeNode",
+      "input": {
+        "id": "root",
+        "label": null,
+        "state": "live",
+        "note": null
+      },
+      "valid": false,
+      "path": ["note"]
+    },
+    {
+      "case": "no coercion",
+      "model": "TreeNode",
+      "input": {
+        "id": 7,
+        "label": null,
+        "state": "live"
+      },
+      "valid": false,
+      "path": ["id"]
+    },
+    {
+      "case": "closed object rejects rather than strips",
+      "model": "TreeNode",
+      "input": {
+        "id": "root",
+        "label": null,
+        "state": "live",
+        "extra": true
+      },
+      "valid": false,
+      "path": ["extra"]
+    },
+    {
+      "case": "open object preserves undeclared JSON member",
+      "shape": {
+        "requiredString": "id",
+        "additionalProperties": "absent or true"
+      },
+      "input": {
+        "id": "root",
+        "extra": {
+          "count": 1
+        }
+      },
+      "valid": true,
+      "output": {
+        "id": "root",
+        "extra": {
+          "count": 1
+        }
+      }
+    },
+    {
+      "case": "typed extra values are retained",
+      "shape": {
+        "additionalProperties": "string",
+        "declaredProperties": []
+      },
+      "input": {
+        "newKey": "seed"
+      },
+      "valid": true,
+      "output": {
+        "newKey": "seed"
+      }
+    },
+    {
+      "case": "typed extra values reject mismatches",
+      "shape": {
+        "additionalProperties": "string",
+        "declaredProperties": []
+      },
+      "input": {
+        "newKey": 7
+      },
+      "valid": false,
+      "path": ["newKey"]
+    },
+    {
+      "case": "mutual recursion preserves the same requiredness",
+      "model": "TreeNode",
+      "input": {
+        "id": "root",
+        "label": null,
+        "state": "live",
+        "branch": {
+          "node": {
+            "id": "leaf",
+            "state": "draft"
+          }
+        }
+      },
+      "valid": false,
+      "path": ["branch", "node", "label"]
+    },
+    {
+      "case": "self-recursive array accepts finite data",
+      "model": "TreeNode",
+      "input": {
+        "id": "root",
+        "label": null,
+        "state": "live",
+        "children": [
+          {
+            "id": "leaf",
+            "label": "Leaf",
+            "state": "draft"
+          }
+        ]
+      },
+      "valid": true
+    },
+    {
+      "case": "selected unsupported mandatory validation",
+      "variant": "unsupportedSelected",
+      "outcome": "terminal generation diagnostic; no validator, service call, or partial artifacts"
+    }
+  ],
+  "query": {
+    "key": {
+      "tuple": [
+        "frontspan",
+        "projectNamespace",
+        "cacheScope",
+        "endpointId",
+        "finite",
+        "canonicalInput"
+      ],
+      "projectNamespace": "synthetic-project",
+      "scope": "scope-a",
+      "endpointId": "catalog.read",
+      "canonicalInput": {
+        "path": {
+          "id": "root"
+        },
+        "headers": {
+          "x-view": "summary"
+        }
+      }
+    },
+    "cases": [
+      {
+        "case": "same canonical data with permuted object keys",
+        "expected": "equal key"
+      },
+      {
+        "case": "different data-affecting x-view or search",
+        "expected": "different key"
+      },
+      {
+        "case": "scope changes from scope-a to scope-b",
+        "expected": "different key; no cross-scope cache hit"
+      },
+      {
+        "case": "same scope and input in another project namespace",
+        "expected": "different key"
+      },
+      {
+        "case": "nullable canonical input",
+        "expected": "explicit null distinct from absence where both are permitted"
+      },
+      {
+        "case": "confidential data-affecting input without approved safe surrogate",
+        "expected": "no query helper; never key by secret or hash of secret"
+      },
+      {
+        "case": "query aborted by framework",
+        "expected": "forward the exact abort signal to the service; retry:false"
+      },
+      {
+        "case": "mutation is rejected, including cancellation",
+        "expected": "retry:false; no invalidation"
+      },
+      {
+        "case": "cache scope missing",
+        "expected": "no fallback scope, key, or service execution"
+      },
+      {
+        "case": "library.save succeeds in scope-a and explicitly invalidates catalog.read by prefix",
+        "expectedPrefix": [
+          "frontspan",
+          "synthetic-project",
+          "scope-a",
+          "catalog.read"
+        ],
+        "unmatched": [
+          "scope-b",
+          "another project namespace",
+          "another endpoint"
+        ]
+      },
+      {
+        "case": "library.save succeeds without declared targets",
+        "expected": "no invalidation"
+      },
+      {
+        "case": "mandatory validation unavailable",
+        "expected": "do not generate a helper that can execute the service"
+      }
+    ]
+  }
+}

@@ -1,0 +1,15 @@
+import { widgets } from "./src/generated/index.js";
+import type { ReadWidgetInput } from "./src/generated/widgets/index.js";
+
+const input: ReadWidgetInput = { path: { id: "widget-1" } };
+const data: widgets.ReadWidgetData = "widget-1";
+
+// @ts-expect-error The path group is required.
+const ungrouped: ReadWidgetInput = { id: "widget-1" };
+// @ts-expect-error The exposed data is a string, not a transport wrapper.
+const wrapped: widgets.ReadWidgetData = { data: "widget-1" };
+
+void [ungrouped, wrapped];
+if (input.path.id !== data || typeof widgets !== "object") {
+  throw new Error("Minimal consumer smoke failed");
+}
