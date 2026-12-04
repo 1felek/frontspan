@@ -63,6 +63,8 @@ importers:
 
   packages/core: {}
 
+  packages/http: {}
+
   packages/openapi:
     dependencies:
       '@frontspan/core':
