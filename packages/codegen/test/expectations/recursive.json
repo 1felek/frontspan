@@ -1,0 +1,228 @@
+{
+  "artifacts": [
+    {
+      "path": "src/generated/catalog/index.ts",
+      "kind": "barrel",
+      "owners": [["domain", "catalog"]],
+      "dependencies": ["src/generated/catalog/types.ts"]
+    },
+    {
+      "path": "src/generated/catalog/types.ts",
+      "kind": "types",
+      "owners": [["endpoint", "catalog.read"]],
+      "dependencies": ["src/generated/shared/types.ts"]
+    },
+    {
+      "path": "src/generated/index.ts",
+      "kind": "barrel",
+      "owners": [
+        ["domain", "catalog"],
+        ["domain", "library"],
+        ["domain", "shared"]
+      ],
+      "dependencies": [
+        "src/generated/catalog/index.ts",
+        "src/generated/library/index.ts",
+        "src/generated/shared/index.ts"
+      ]
+    },
+    {
+      "path": "src/generated/library/index.ts",
+      "kind": "barrel",
+      "owners": [["domain", "library"]],
+      "dependencies": ["src/generated/library/types.ts"]
+    },
+    {
+      "path": "src/generated/library/types.ts",
+      "kind": "types",
+      "owners": [["endpoint", "library.save"]],
+      "dependencies": ["src/generated/shared/types.ts"]
+    },
+    {
+      "path": "src/generated/shared/index.ts",
+      "kind": "barrel",
+      "owners": [["domain", "shared"]],
+      "dependencies": ["src/generated/shared/types.ts"]
+    },
+    {
+      "path": "src/generated/shared/types.ts",
+      "kind": "types",
+      "owners": [
+        [
+          "schema",
+          "[\"synthetic-trees\",\"trees.json\",\"/definitions/Branch\"]"
+        ],
+        [
+          "schema",
+          "[\"synthetic-trees\",\"trees.json\",\"/definitions/TreeNode\"]"
+        ]
+      ],
+      "dependencies": []
+    }
+  ],
+  "symbols": [
+    {
+      "owner": ["domain", "catalog"],
+      "role": "namespace",
+      "exportName": "catalog",
+      "path": "src/generated/index.ts"
+    },
+    {
+      "owner": ["domain", "library"],
+      "role": "namespace",
+      "exportName": "library",
+      "path": "src/generated/index.ts"
+    },
+    {
+      "owner": ["domain", "shared"],
+      "role": "namespace",
+      "exportName": "shared",
+      "path": "src/generated/index.ts"
+    },
+    {
+      "owner": ["endpoint", "catalog.read"],
+      "role": "data",
+      "exportName": "ReadTreeData",
+      "path": "src/generated/catalog/types.ts"
+    },
+    {
+      "owner": ["endpoint", "catalog.read"],
+      "role": "input",
+      "exportName": "ReadTreeInput",
+      "path": "src/generated/catalog/types.ts"
+    },
+    {
+      "owner": ["endpoint", "library.save"],
+      "role": "data",
+      "exportName": "SaveTreeData",
+      "path": "src/generated/library/types.ts"
+    },
+    {
+      "owner": ["endpoint", "library.save"],
+      "role": "input",
+      "exportName": "SaveTreeInput",
+      "path": "src/generated/library/types.ts"
+    },
+    {
+      "owner": [
+        "schema",
+        "[\"synthetic-trees\",\"trees.json\",\"/definitions/Branch\"]"
+      ],
+      "role": "model",
+      "exportName": "Branch",
+      "path": "src/generated/shared/types.ts"
+    },
+    {
+      "owner": [
+        "schema",
+        "[\"synthetic-trees\",\"trees.json\",\"/definitions/TreeNode\"]"
+      ],
+      "role": "model",
+      "exportName": "TreeNode",
+      "path": "src/generated/shared/types.ts"
+    }
+  ],
+  "modules": {
+    "src/generated/catalog/index.ts": [
+      {
+        "kind": "type-export",
+        "from": "./types.js",
+        "names": ["ReadTreeData", "ReadTreeInput"]
+      }
+    ],
+    "src/generated/catalog/types.ts": [
+      {
+        "kind": "type-import",
+        "from": "../shared/types.js",
+        "names": ["TreeNode"]
+      }
+    ],
+    "src/generated/index.ts": [
+      {
+        "kind": "namespace-export",
+        "from": "./catalog/index.js",
+        "names": ["catalog"]
+      },
+      {
+        "kind": "namespace-export",
+        "from": "./library/index.js",
+        "names": ["library"]
+      },
+      {
+        "kind": "namespace-export",
+        "from": "./shared/index.js",
+        "names": ["shared"]
+      }
+    ],
+    "src/generated/library/index.ts": [
+      {
+        "kind": "type-export",
+        "from": "./types.js",
+        "names": ["SaveTreeData", "SaveTreeInput"]
+      }
+    ],
+    "src/generated/library/types.ts": [
+      {
+        "kind": "type-import",
+        "from": "../shared/types.js",
+        "names": ["TreeNode"]
+      }
+    ],
+    "src/generated/shared/index.ts": [
+      {
+        "kind": "type-export",
+        "from": "./types.js",
+        "names": ["Branch", "TreeNode"]
+      }
+    ],
+    "src/generated/shared/types.ts": []
+  },
+  "recursiveEdges": [
+    ["TreeNode", "children", "items", "TreeNode"],
+    ["TreeNode", "branch", "Branch"],
+    ["Branch", "node", "TreeNode"]
+  ],
+  "omittedSymbols": [
+    "AuditRecord",
+    "GetAuditData",
+    "GetAuditInput",
+    "UpstreamEnvelope",
+    "audit"
+  ],
+  "variants": {
+    "reordered": {
+      "identical": [
+        "inputDigest",
+        "artifacts",
+        "symbols",
+        "diagnostics",
+        "finalBytes",
+        "artifactDigests"
+      ]
+    },
+    "symbolCollision": {
+      "outcome": "terminal",
+      "phase": "generate",
+      "severity": "error",
+      "reason": "Two endpoints in one domain allocate the same names"
+    },
+    "invalidName": {
+      "outcome": "terminal",
+      "phase": "generate",
+      "severity": "error",
+      "reason": "Invalid explicit TypeScript endpoint identifier; no silent renaming"
+    },
+    "reservedDomain": {
+      "outcome": "terminal",
+      "phase": "generate",
+      "severity": "error",
+      "reason": "Domain slug collides with reserved shared namespace"
+    },
+    "unsupportedSelected": {
+      "outcome": "terminal",
+      "phase": "generate",
+      "severity": "error",
+      "reason": "Selected tree reaches the unsupported prefixItems keyword on children"
+    }
+  }
+}

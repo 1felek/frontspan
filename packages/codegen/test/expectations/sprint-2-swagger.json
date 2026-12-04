@@ -1,0 +1,53 @@
+{
+  "stage": "#68 follow-on; not part of the synthetic compile verdict",
+  "sourceInputs": [
+    "fixtures/contracts/catalog-order/swagger-2.0.json",
+    "fixtures/contracts/catalog-order/swagger-2.0.yaml"
+  ],
+  "sourceOracle": "fixtures/expected/ir/catalog-order.selection.json",
+  "generatedRoot": "src/generated",
+  "endpoints": {
+    "catalog.get-item": {
+      "sourceMethod": "GET",
+      "sourcePath": "/catalog/items/{itemId}",
+      "artifact": "src/generated/catalog/types.ts",
+      "inputSymbol": "GetItemInput",
+      "dataSymbol": "GetItemData",
+      "inputShape": { "path": { "itemId": "string (required)" } },
+      "bodyDataModel": "CatalogItem"
+    },
+    "orders.create": {
+      "sourceMethod": "POST",
+      "sourcePath": "/orders",
+      "artifact": "src/generated/orders/types.ts",
+      "inputSymbol": "CreateOrderInput",
+      "dataSymbol": "CreateOrderData",
+      "inputShape": { "body": "OrderRequest (required)" },
+      "bodyDataModel": "Order"
+    }
+  },
+  "modelArtifacts": {
+    "CatalogItem": "src/generated/shared/types.ts",
+    "Category": "src/generated/shared/types.ts",
+    "Order": "src/generated/orders/types.ts",
+    "OrderRequest": "src/generated/orders/types.ts",
+    "Problem": "src/generated/shared/types.ts"
+  },
+  "imports": {
+    "src/generated/catalog/types.ts": {
+      "from": "../shared/types.js",
+      "namesInclude": ["CatalogItem"]
+    },
+    "src/generated/orders/types.ts": {
+      "from": "../shared/types.js",
+      "namesInclude": ["CatalogItem"]
+    }
+  },
+  "rootNamespaces": ["catalog", "orders", "shared"],
+  "unselected": {
+    "sourceMethod": "GET",
+    "sourcePath": "/internal/audit",
+    "model": "AuditRecord",
+    "domain": "internal"
+  }
+}
