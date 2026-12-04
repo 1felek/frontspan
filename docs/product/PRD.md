@@ -17,22 +17,22 @@ Frontend teams repeatedly integrate existing APIs, reconcile changing contracts,
 
 ## Requirements
 
-| ID | Requirement | Release target |
-|---|---|---|
-| FR-01 | Incrementally install modules into existing Next.js projects or scaffold a new project. | MVP |
-| FR-02 | Import API descriptions and normalize into an internal contract model; select services/tags/operations with transitive types. | MVP |
-| FR-03 | Generate project-owned domain-organized types, services, query/mutation hooks and options, query keys and validation schemas. | MVP |
-| FR-04 | Detect contract changes, auto-apply compatible changes under configured workflow, require approval for breaking changes and preserve manual code. | MVP |
-| FR-05 | Standardize Fetch transport, cancellation, timeouts, errors, pagination, response/request mapping and configurable validation. | MVP |
-| FR-06 | Provide CLI and local Studio over the same modular Git-tracked JSON configuration. | MVP |
-| FR-07 | Test endpoints via a local playground, with redacted results and contract checks. | MVP |
-| FR-08 | Support direct API integration and basic embedded Next.js proxy with existing authentication forwarding. | MVP |
-| FR-09 | Version shared presets and allow bounded overrides. Mandatory security constraints cannot be weakened. | MVP foundation; governance enforcement design pending |
-| FR-10 | Interpret composite workflows: conditions, sequential/parallel steps, bounded iteration, transformations, reusable modules; request-response only. | V2 |
-| FR-11 | Integrate external authentication, JWT, server-managed sessions and refresh; role/claim mapping, endpoint/action/record/field permissions and typed UI wrappers. | V2 |
-| FR-12 | Integrate headless React Hook Form, TanStack Table, URL state and i18n; application owns UI and translations. | V3 |
-| FR-13 | Native observability, request tracing, masking and mock scenarios; storage/topology unresolved. | V3 |
-| FR-14 | Authorized external database access and managed collections with schema, CRUD and admin records; storage ownership unresolved. | V4 |
+| ID    | Requirement                                                                                                                                                      | Release target                                        |
+| ----- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
+| FR-01 | Incrementally install modules into existing Next.js projects or scaffold a new project.                                                                          | MVP                                                   |
+| FR-02 | Import API descriptions and normalize into an internal contract model; select services/tags/operations with transitive types.                                    | MVP                                                   |
+| FR-03 | Generate project-owned domain-organized types, services, query/mutation hooks and options, query keys and validation schemas.                                    | MVP                                                   |
+| FR-04 | Detect contract changes, auto-apply compatible changes under configured workflow, require approval for breaking changes and preserve manual code.                | MVP                                                   |
+| FR-05 | Standardize Fetch transport, cancellation, timeouts, errors, pagination, response/request mapping and configurable validation.                                   | MVP                                                   |
+| FR-06 | Provide CLI and local Studio over the same modular Git-tracked JSON configuration.                                                                               | MVP                                                   |
+| FR-07 | Test endpoints via a local playground, with redacted results and contract checks.                                                                                | MVP                                                   |
+| FR-08 | Support direct API integration and basic embedded Next.js proxy with existing authentication forwarding.                                                         | MVP                                                   |
+| FR-09 | Version shared presets and allow bounded overrides. Mandatory security constraints cannot be weakened.                                                           | MVP foundation; governance enforcement design pending |
+| FR-10 | Interpret composite workflows: conditions, sequential/parallel steps, bounded iteration, transformations, reusable modules; request-response only.               | V2                                                    |
+| FR-11 | Integrate external authentication, JWT, server-managed sessions and refresh; role/claim mapping, endpoint/action/record/field permissions and typed UI wrappers. | V2                                                    |
+| FR-12 | Integrate headless React Hook Form, TanStack Table, URL state and i18n; application owns UI and translations.                                                    | V3                                                    |
+| FR-13 | Native observability, request tracing, masking and mock scenarios; storage/topology unresolved.                                                                  | V3                                                    |
+| FR-14 | Authorized external database access and managed collections with schema, CRUD and admin records; storage ownership unresolved.                                   | V4                                                    |
 
 ## Workflow
 
