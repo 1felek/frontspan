@@ -13,7 +13,7 @@ import process from "node:process";
 import { fileURLToPath, URL } from "node:url";
 import { expect, it } from "vitest";
 import { generateSchemas } from "../../src/schemas/generate.js";
-import { recursiveInput } from "../fixtures/recursive.js";
+import { recursiveCases } from "../fixtures/recursive.js";
 import { stageZod } from "./stage-zod.mjs";
 
 const require = createRequire(import.meta.url);
@@ -25,12 +25,56 @@ function usable(outcome) {
 }
 
 it("rejects invalid generated input and response through the actual shared Fetch runtime", () => {
-  const generated = usable(generateSchemas(recursiveInput));
+  const input = recursiveCases.reordered();
+  const save = input.ir.endpoints["library.save"];
+  input.ir.endpoints["library.finish"] = {
+    ...save,
+    id: "library.finish",
+    name: "finishTree",
+    success: [{ status: "204", media: [], headers: {} }],
+    responseKind: "empty",
+  };
+  const origin = Object.values(input.ir.schemas).find(
+    ({ origin }) => origin.pointer === "/definitions/TreeNode",
+  ).origin;
+  const schemas = input.ir.schemas;
+  schemas.syntheticId = {
+    id: "syntheticId",
+    types: ["string"],
+    origin: { ...origin, pointer: "/inline/id" },
+  };
+  schemas.syntheticFlag = {
+    id: "syntheticFlag",
+    types: ["boolean"],
+    origin: { ...origin, pointer: "/inline/flag" },
+  };
+  schemas.typedExtras = {
+    id: "typedExtras",
+    types: ["object"],
+    origin: { ...origin, pointer: "/definitions/TypedExtras" },
+    required: ["id"],
+    properties: { id: "syntheticId", flag: "syntheticFlag" },
+    additionalProperties: "syntheticId",
+  };
+  const read = input.ir.endpoints["catalog.read"];
+  input.ir.endpoints["catalog.readTyped"] = {
+    ...read,
+    id: "catalog.readTyped",
+    name: "readTyped",
+    success: [
+      {
+        status: "200",
+        headers: {},
+        media: [{ contentType: "application/json", schema: "typedExtras" }],
+      },
+    ],
+  };
+  const generated = usable(generateSchemas(input));
   expect(
     generated.find(({ path }) => path.endsWith("/library/schemas.ts")),
   ).toMatchObject({
     kind: "schemas",
-    dependencies: [`${recursiveInput.generatedRoot}/shared/schemas.ts`],
+    dependencies: [`${input.generatedRoot}/shared/schemas.ts`],
   });
   expect(
     generated.find(({ path }) => path.endsWith("/shared/schemas.ts")),
@@ -100,12 +144,19 @@ it("rejects invalid generated input and response through the actual shared Fetch
       "consumer.ts",
       `
 import { bindDirectOperation, type ApiError, type ApiResponse } from "@frontspan/http";
-import type { SaveTreeInput, SaveTreeData } from "./src/generated/library/index.js";
-import { SaveTreeInputSchema, SaveTreeDataSchema } from "./src/generated/library/index.js";
+import type { FinishTreeInput, SaveTreeInput, SaveTreeData } from "./src/generated/library/index.js";
+import { FinishTreeInputSchema, SaveTreeInputSchema, SaveTreeDataSchema } from "./src/generated/library/index.js";
+
+import { ReadTypedDataSchema, type ReadTypedData } from "./src/generated/catalog/index.js";
+// @ts-expect-error A bodyless endpoint has no result validator.
+import type { FinishTreeDataSchema } from "./src/generated/library/index.js";
 
 function check(condition: boolean, message: string): asserts condition {
   if (!condition) throw new Error(message);
 }
+const typed: ReadTypedData = ReadTypedDataSchema.parse({ id: "record", flag: false, extra: "present" });
+check(typed.extra === "present" && typed.flag === false, "Generated catchall lost a value");
+check(!ReadTypedDataSchema.safeParse({ id: "record", extra: 1 }).success, "Generated catchall widened validation");
 const good: SaveTreeData = { id: "root", label: null, state: "live", children: [{ id: "leaf", label: "Leaf", state: "draft" }] };
 let response: unknown = good;
 let requests = 0;
@@ -149,9 +200,9 @@ response = { ...good, extra: "must-not-leak" };
 await rejects(save({ body: good }), "INVALID_RESPONSE", 201, "The upstream response did not match the operation.");
 
 let emptyRequests = 0;
-const finish = bindDirectOperation<SaveTreeInput>({
+const finish = bindDirectOperation<FinishTreeInput>({
   access: "public-direct", origin: "https://api.example.test", method: "POST", path: "/library/finish",
-  checkInput: (value): value is SaveTreeInput => SaveTreeInputSchema.safeParse(value).success,
+  checkInput: (value): value is FinishTreeInput => FinishTreeInputSchema.safeParse(value).success,
   success: { kind: "empty", status: 204 },
 }, async () => {
   emptyRequests++;

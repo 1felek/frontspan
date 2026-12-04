@@ -29,7 +29,11 @@ type ModelBinding = SchemaBinding & Readonly<{ schemaId: string }>;
 type Expression = { value: string; type: string };
 type Field = { key: string; expression: Expression; optional: boolean };
 
-function object(fields: readonly Field[], extra?: Expression): Expression {
+function object(
+  fields: readonly Field[],
+  extra?: Expression,
+  open = false,
+): Expression {
   const shape = `{ ${fields
     .map(
       ({ key, expression, optional }) =>
@@ -43,13 +47,24 @@ function object(fields: readonly Field[], extra?: Expression): Expression {
     )
     .join("; ")} }`;
   if (!extra) return { value: `z.strictObject(${shape})`, type: known };
-  // TypeScript cannot express an index signature for undeclared keys only.
-  // Keep declared fields precise and let Zod enforce the catchall on extra keys.
+  // Declared fields must also fit the index signature in TypeScript. As in
+  // the types emitter, only undeclared values are checked by the catchall.
+  const index =
+    open && fields.length
+      ? "unknown"
+      : [
+          ...new Set([
+            extra.type,
+            ...fields.map(({ expression }) => expression.type),
+            ...(fields.some(({ optional }) => optional) ? ["undefined"] : []),
+          ]),
+        ].join(" | ");
   return {
     value: `z.object(${shape}).catchall(${extra.value})`,
-    type: `${known} & { [key: string]: ${fields.length ? "unknown" : extra.type} }`,
+    type: `${known} & { [key: string]: ${index} }`,
   };
 }
+
 const reservedKeys = ["__proto__", "constructor", "prototype"];
 // Zod reads declared fields through the prototype chain, including absent optional fields.
 const unsupportedField = (key: string) =>
@@ -66,9 +81,11 @@ const invalidPlan = "GEN_ZOD_INVALID_BINDING";
 
 // Zod object modes can normalize JS-only input or omit prototype-sensitive keys.
 // Check the finite JSON data model before parsing rather than accepting a lossy result.
+// Limit container nesting before handing recursive data to Zod's parser.
+const maxValueDepth = 64;
 const jsonGuard = `function _isJson(value: unknown): boolean {
   const ancestors = new Set<object>();
-  const pending: { value: unknown; leave?: true }[] = [{ value }];
+  const pending: { value: unknown; depth: number; leave?: true }[] = [{ value, depth: 0 }];
   while (pending.length) {
     const entry = pending.pop()!;
     const next = entry.value;
@@ -76,9 +93,9 @@ const jsonGuard = `function _isJson(value: unknown): boolean {
     if (typeof next === "number" && Number.isFinite(next)) continue;
     if (typeof next !== "object" || next === null) return false;
     if (entry.leave) { ancestors.delete(next); continue; }
-    if (ancestors.has(next)) return false;
+    if (entry.depth >= ${maxValueDepth} || ancestors.has(next)) return false;
     ancestors.add(next);
-    pending.push({ value: next, leave: true });
+    pending.push({ value: next, depth: entry.depth, leave: true });
     const array = Array.isArray(next);
     const prototype: unknown = Object.getPrototypeOf(next);
     if (array ? prototype !== Array.prototype : prototype !== Object.prototype && prototype !== null) return false;
@@ -90,7 +107,7 @@ const jsonGuard = `function _isJson(value: unknown): boolean {
       if (array && (!/^(?:0|[1-9][0-9]*)$/.test(key) || Number(key) >= next.length)) return false;
       const descriptor = Object.getOwnPropertyDescriptor(next, key);
       if (!descriptor?.enumerable || !("value" in descriptor)) return false;
-      pending.push({ value: descriptor.value });
+      pending.push({ value: descriptor.value, depth: entry.depth + 1 });
     }
   }
   return true;
@@ -352,7 +369,11 @@ export function emitSchemaArtifacts(
             expression = object(fields, extra);
           } else {
             if (!fields.length) usesJson = true;
-            expression = object(fields, { value: "z.json()", type: jsonType });
+            expression = object(
+              fields,
+              { value: "z.json()", type: jsonType },
+              true,
+            );
           }
         } else expression = primitive(type);
         if (!expression) return fail();

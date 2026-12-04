@@ -203,6 +203,10 @@ assert.equal(validators.OpenSchema.safeParse(JSON.parse('{"id":"root","__proto__
 const openTree = { id: "root", child: { id: "child", arbitrary: [1, null] } };
 assert.deepEqual(validators.OpenSchema.parse(openTree), openTree);
 assert.equal(validators.OpenSchema.safeParse({ id: "root", child: {} }).success, false);
+let depth64 = { id: "leaf" };
+for (let depth = 1; depth < 64; depth++) depth64 = { id: "node", child: depth64 };
+assert.equal(validators.OpenSchema.safeParse(depth64).success, true);
+assert.equal(validators.OpenSchema.safeParse({ id: "too deep", child: depth64 }).success, false);
 const cyclic = { ...good, children: [] };
 cyclic.children.push(cyclic);
 assert.equal(validators.TreeNodeSchema.safeParse(cyclic).success, false);
