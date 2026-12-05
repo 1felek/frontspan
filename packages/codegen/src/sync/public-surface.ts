@@ -89,7 +89,12 @@ export function observePublicSurface(artifacts: readonly Artifact[]) {
   if (program.getSyntacticDiagnostics().length) fail();
   const checker = program.getTypeChecker();
   const modules = new Map<string, Module>();
-  const namedImports: { module: string; name: string; space: number }[] = [];
+  const namedImports: {
+    module: string;
+    name: string;
+    space: number;
+    namespaceMember?: boolean;
+  }[] = [];
   for (const [path, source] of sources) {
     const file = files.get(path)!;
     if (
@@ -166,6 +171,7 @@ export function observePublicSurface(artifacts: readonly Artifact[]) {
             module: namespace.module,
             name: name.text,
             space: needsValue ? valueSpace : typeSpace,
+            namespaceMember: true,
           });
         }
       }
@@ -284,8 +290,13 @@ export function observePublicSurface(artifacts: readonly Artifact[]) {
       name = entry.name;
     }
   };
-  for (const { module, name, space } of namedImports)
-    if (!(resolve(module, name).space & space)) fail();
+  for (const { module, name, space, namespaceMember } of namedImports) {
+    const binding = resolve(module, name);
+    // Emitters access concrete exports through an import namespace. Do not
+    // admit a nested module namespace whose subsequent uses are unverified.
+    if (!(binding.space & space) || (namespaceMember && binding.namespace))
+      fail();
+  }
   for (const [module, { exports }] of modules)
     for (const name of exports.keys()) resolve(module, name);
 

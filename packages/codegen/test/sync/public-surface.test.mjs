@@ -130,3 +130,35 @@ it.each([
     usablePlan: false,
   });
 });
+
+it.each(["Shared.N.DoesNotExist", 'Shared.N["DoesNotExist"]'])(
+  "rejects unverified nested generated namespace access: %s",
+  (expression) => {
+    const next = fixture();
+    const shared = next.artifacts.find(
+      (file) => file.path === path("shared/types"),
+    );
+    shared.dependencies.push(path("widgets/types"));
+    changeText(
+      next,
+      "shared/types",
+      (text) => `${text}export * as N from "../widgets/types.js";\n`,
+    );
+    changeText(next, "widgets/types", () => "export const Widget = 1;\n");
+    changeText(
+      next,
+      "widgets/index",
+      () => 'export { Widget } from "./types.js";\n',
+    );
+    changeText(
+      next,
+      "catalog/types",
+      () =>
+        `import * as Shared from "../shared/types.js";\nexport const TreeResult = ${expression};\n`,
+    );
+    expect(compare(fixture(), next)).toEqual({
+      classification: "invalid",
+      usablePlan: false,
+    });
+  },
+);
