@@ -277,11 +277,36 @@ async function bridge(root, authorization, checkGolden, runtime) {
   ]).toEqual([]);
   if (checkGolden)
     expectCatalogSelection({ input: imported.value, ir: selected.value });
+  const includeSnapshot =
+    process.env.FRONTSPAN_S4_SNAPSHOT_BRIDGE === "1" && runtime;
+  const snapshot = includeSnapshot
+    ? {
+        snapshotVersion: 1,
+        irVersion: 1,
+        basePath:
+          imported.value.documents[imported.value.rootDocumentId].json
+            .basePath ?? "/",
+        source: catalog.sources[resourceId],
+        schemas: Object.fromEntries(
+          Object.entries(catalog.schemas).map(([id, original]) => {
+            const schema = { ...original };
+            delete schema.title;
+            delete schema.description;
+            return [id, schema];
+          }),
+        ),
+        blockedOperations: [
+          ...new Set(operationFindings.map(({ operationId }) => operationId)),
+        ].sort(),
+        endpoints: selected.value.endpoints,
+      }
+    : undefined;
   return {
     ok: true,
     value: {
       ir: selected.value,
       generatedRoot: authored.config.paths.generated,
+      ...(snapshot === undefined ? {} : { snapshot }),
     },
   };
 }

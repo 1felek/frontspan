@@ -12,7 +12,9 @@ import { finalizeArtifacts } from "../../src/artifacts/index.js";
 import { planGeneration } from "../../src/plan/index.js";
 import { generateDirectServices } from "../../src/services/generate.js";
 import { directOperationDigest } from "../../src/services/admission.js";
+import { verifySnapshot } from "../../src/sync/snapshot.js";
 import { emitTypeArtifacts } from "../../src/types/index.js";
+import { bytes as snapshotBytes } from "../sync/snapshot-fixture.mjs";
 import { runConsumer } from "./run-consumer.mjs";
 import { verifyEligible } from "./eligible-swagger.mjs";
 
@@ -24,7 +26,7 @@ const consumer = {
   positive: { path: "consumer.ts", content: read("./swagger.consumer.ts.txt") },
 };
 
-function replay() {
+function replay(includeSnapshot = false) {
   const manifest = require.resolve("vitest/package.json");
   const bin = resolve(dirname(manifest), require(manifest).bin.vitest);
   const spool = mkdtempSync(join(tmpdir(), "frontspan-s3-handoff-"));
@@ -45,6 +47,7 @@ function replay() {
           NODE_DISABLE_COMPILE_CACHE: "1",
           FRONTSPAN_S3_CODEGEN_BRIDGE: "1",
           FRONTSPAN_S3_CODEGEN_BRIDGE_FILE: file,
+          ...(includeSnapshot ? { FRONTSPAN_S4_SNAPSHOT_BRIDGE: "1" } : {}),
         },
       },
     );
@@ -55,7 +58,11 @@ function replay() {
     for (const row of Object.values(rows)) {
       if (row.ok === true) {
         expect(Object.keys(row).sort()).toEqual(["ok", "value"]);
-        expect(Object.keys(row.value).sort()).toEqual(["generatedRoot", "ir"]);
+        expect(Object.keys(row.value).sort()).toEqual([
+          "generatedRoot",
+          "ir",
+          ...(row.value.snapshot && includeSnapshot ? ["snapshot"] : []),
+        ]);
       } else {
         expect(row.ok).toBe(false);
         expect(Object.keys(row).sort()).toEqual(["diagnostics", "ok", "stage"]);
@@ -228,7 +235,7 @@ test(
   "real Swagger bridge repeats both formats, or refuses before staging on unavailable hosts",
   { timeout: 75_000 },
   () => {
-    const first = replay();
+    const first = replay(true);
     if (Object.hasOwn(first, "unavailable")) {
       expect(
         process.env.FRONTSPAN_S3_REQUIRE_IMPORTER,
@@ -239,7 +246,7 @@ test(
       fail(first.unavailable, "OAS_VALIDATOR_UNAVAILABLE", "parse");
       return;
     }
-    const second = replay();
+    const second = replay(true);
     expect(second).toEqual(first);
     const baseline = {};
     for (const format of ["json", "yaml", "reordered"]) {
@@ -262,6 +269,19 @@ test(
     expect(new Set(raw).size).toBe(3);
     const eligibleJson = pass(first["eligible-json"]);
     const eligibleYaml = pass(first["eligible-yaml"]);
+    for (const input of [eligibleJson, eligibleYaml]) {
+      const verified = pass(
+        verifySnapshot("catalog-order", snapshotBytes(input.snapshot)),
+      );
+      expect(verified.selectedIR.endpoints).toEqual(input.ir.endpoints);
+      expect(
+        Object.keys(verified.snapshot.source.operations).length,
+      ).toBeGreaterThan(
+        Object.keys(verified.selectedIR.sources["catalog-order"].operations)
+          .length,
+      );
+      expect(verified.selectedIR.sources).toEqual(input.ir.sources);
+    }
     expect(eligibleJson.ir.sources["catalog-order"].documentDigest).not.toBe(
       eligibleYaml.ir.sources["catalog-order"].documentDigest,
     );
