@@ -1,0 +1,15 @@
+# Private Sprint 4 Sync handoff
+
+This work is internal to `@frontspan/codegen`; nothing in this directory is a package export. [S4-01](https://github.com/1felek/frontspan/issues/83) is delivering the data contract in reviewable increments under [Sync v1](../../../../docs/specifications/SYNC-V1.md). Scope approval does not approve a sensitive implementation head.
+
+## Lock and ownership increment
+
+- `BaselineLock` is v1 lock data: the three explicit versions; exact toolchain identifiers; generation input and effective policy digests; resource pins (`rawDigest`, `sourceDigest`, `snapshotDigest`); and exposed endpoint and artifact pins. Endpoint source identity uses the existing encoded `[resourceId, method, path]` tuple. This increment accepts the approved Swagger 2.0 source only.
+- `ArtifactPin` reuses `PlannedArtifact.kind` and the planner's `[kind, id]` owner tuples. It records the last finalized byte digest, never TypeScript source, an absolute path, or permission to write. `parseBaselineLock` reads canonical UTF-8 text (one terminal LF, no BOM), rejects unknown fields and versions or duplicate keys, and returns the exact text digest. Its caller is responsible for strict bounded UTF-8 byte decoding and safe reads.
+- `snapshotPath` derives the same fixed `frontspan/contracts/.snapshots/<resource-id>/<hex>.json` lookup key that Core uses for revisions. It does not open paths, check authority, or prove bytes. `withinGeneratedRoot` checks lexical intersection with the effective configured root only; it is not a filesystem check. Later preflight must compare verified baseline metadata, planner output and actual bytes, reject symlinks and nonregular paths, and prevent stale or conflicting writes. A digest or manifest never authenticates a source, user, or plan.
+
+## Upcoming data views for B and C
+
+S4-02 fixtures should keep the normalized source catalog, selected exposed `ContractIR`, and observed emitted public surface separate. Raw source-byte digests are provenance, not semantic changes. Selected IR alone cannot prove catalog-only changes; the source catalog comes from the existing importer/normalizer, not a parallel importer. Source and exposed graph edges remain ID references (including recursive edges). The planned and finalized outputs continue to use `ResolvedPlan` and `Artifact`; planner symbols alone are not evidence that an export is reachable through a public barrel. Snapshot graph validation, source/exposed digests, and how to verify pinned bytes before using those views are not implemented in this increment.
+
+S4-03 fixtures can now use exact lock resource/path/digest and ownership examples, but writer implementation remains gated on this reviewed contract and S4-02's reviewed plan. The tracked baseline lock is not Core's exclusive transaction lock. Core's current config transaction supports only validated existing-config replacements: do not deep-import it, repurpose a config path, or introduce a competing lock. A coordinates any needed private Core edit and review for shared coordination, ownership-aware operations, recovery evidence, and lock-last ordering.
