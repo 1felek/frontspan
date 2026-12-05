@@ -1,0 +1,70 @@
+swagger: "2.0"
+info:
+  title: Synthetic Sprint 3 public widgets
+  version: "1"
+basePath: /
+consumes:
+  - application/json
+produces:
+  - application/json
+paths:
+  /widgets/{id}:
+    get:
+      parameters:
+        - name: id
+          in: path
+          required: true
+          type: string
+        - name: zone
+          in: query
+          type: string
+        - name: limit
+          in: query
+          type: integer
+      responses:
+        "200":
+          description: Read widget
+          schema:
+            $ref: "#/definitions/Widget"
+  /widgets:
+    post:
+      parameters:
+        - name: body
+          in: body
+          required: true
+          schema:
+            $ref: "#/definitions/Widget"
+      responses:
+        "201":
+          description: Created widget
+          schema:
+            $ref: "#/definitions/Widget"
+  /widgets/archive:
+    post:
+      parameters:
+        - name: body
+          in: body
+          required: true
+          schema:
+            $ref: "#/definitions/Widget"
+      responses:
+        "204":
+          description: Archived widget
+  /internal/audit:
+    get:
+      responses:
+        "200":
+          description: Audit
+          schema:
+            $ref: "#/definitions/Audit"
+definitions:
+  Widget:
+    type: object
+    required:
+      - name
+    properties:
+      name:
+        type: string
+    additionalProperties: false
+  Audit:
+    type: string

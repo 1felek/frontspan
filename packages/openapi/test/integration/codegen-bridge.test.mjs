@@ -42,6 +42,35 @@ const endpoints = [
   },
 ];
 
+const runtimeContracts = new URL(
+  "../../../../fixtures/contracts/sprint-3-direct/",
+  import.meta.url,
+);
+const runtimeEndpoints = [
+  {
+    id: "widgets.read-widget",
+    domain: "widgets",
+    name: "readWidget",
+    source: { method: "GET", path: "/widgets/{id}" },
+    query: { kind: "query" },
+  },
+  {
+    id: "widgets.create-widget",
+    domain: "widgets",
+    name: "createWidget",
+    source: { method: "POST", path: "/widgets" },
+    query: { kind: "mutation" },
+  },
+  {
+    id: "widgets.archive-widget",
+    domain: "widgets",
+    name: "archiveWidget",
+    source: { method: "POST", path: "/widgets/archive" },
+    response: { kind: "empty" },
+    query: { kind: "mutation" },
+  },
+];
+
 function workerAvailable() {
   if (process.platform !== "darwin") return false;
   const probe = spawnSync(
@@ -101,10 +130,13 @@ function reordered(value) {
 }
 
 function stageProject(root, variant) {
-  const format = variant === "yaml" ? "yaml" : "json";
+  const runtime = variant.startsWith("eligible-");
+  const format = variant.endsWith("yaml") ? "yaml" : "json";
   const name = `swagger-2.0.${format}`;
   const file = `contracts/${name}`;
-  let bytes = readFileSync(new URL(name, contracts));
+  let bytes = readFileSync(
+    new URL(name, runtime ? runtimeContracts : contracts),
+  );
   if (["reordered", "invalid-document", "empty-success"].includes(variant)) {
     const document = JSON.parse(bytes.toString("utf8"));
     if (variant === "invalid-document") delete document.info;
@@ -121,7 +153,13 @@ function stageProject(root, variant) {
     projectFile,
     variant === "invalid-config"
       ? { schemaVersion: 1 }
-      : { schemaVersion: 1, project: { name: "synthetic-integration" } },
+      : {
+          schemaVersion: 1,
+          project: { name: "synthetic-integration" },
+          ...(runtime
+            ? { modules: { codegen: true, query: true, validation: true } }
+            : {}),
+        },
   );
   put("frontspan/resources/catalog.json", {
     schemaVersion: 1,
@@ -134,11 +172,16 @@ function stageProject(root, variant) {
       publicBaseUrl: { kind: "literal", value: "https://example.invalid" },
     },
   });
-  for (const [index, row] of endpoints.entries()) {
+  for (const [index, row] of (runtime
+    ? runtimeEndpoints
+    : endpoints
+  ).entries()) {
     put(
-      index === 0
-        ? "frontspan/endpoints/catalog/get-item.json"
-        : "frontspan/endpoints/orders/create.json",
+      runtime
+        ? `frontspan/endpoints/widgets/${row.id.split(".")[1]}.json`
+        : index === 0
+          ? "frontspan/endpoints/catalog/get-item.json"
+          : "frontspan/endpoints/orders/create.json",
       {
         schemaVersion: 1,
         resourceId,
@@ -167,7 +210,7 @@ const refused = (stage, { diagnostics }) => ({
   })),
 });
 
-async function bridge(root, authorization, checkGolden) {
+async function bridge(root, authorization, checkGolden, runtime) {
   const authored = await loadConfig(root);
   if (!authored.ok) return refused("config", authored);
   const effective = await loadEffectiveConfig(root, { evidence: [] });
@@ -191,6 +234,14 @@ async function bridge(root, authorization, checkGolden) {
     allowedRoots: [],
   });
   if (!imported.ok) return refused("import", imported);
+  if (runtime) {
+    // Confirm the test authority's reviewed root assertion against the original
+    // decoded fixture. This fact is not recoverable from selected IR alone.
+    const original =
+      imported.value.documents[imported.value.rootDocumentId].json;
+    expect(original.basePath).toBe("/");
+    expect(original).not.toHaveProperty("security");
+  }
   const normalized = normalize(imported.value);
   if (!normalized.ok) return refused("normalize", normalized);
   const intents = authored.config.endpoints
@@ -251,6 +302,8 @@ test.skipIf(process.env.FRONTSPAN_S3_CODEGEN_BRIDGE !== "1")(
             "json",
             "yaml",
             "reordered",
+            "eligible-json",
+            "eligible-yaml",
             "invalid-config",
             "invalid-document",
             "wrong-authority",
@@ -270,6 +323,7 @@ test.skipIf(process.env.FRONTSPAN_S3_CODEGEN_BRIDGE !== "1")(
             root,
             variant === "wrong-authority" ? `${source}.other` : source,
             ["json", "yaml", "reordered"].includes(variant),
+            variant.startsWith("eligible-"),
           );
           expect(snapshot(root)).toEqual(before);
           expect(JSON.stringify(value)).not.toContain(root);

@@ -14,6 +14,7 @@ import { generateDirectServices } from "../../src/services/generate.js";
 import { directOperationDigest } from "../../src/services/admission.js";
 import { emitTypeArtifacts } from "../../src/types/index.js";
 import { runConsumer } from "./run-consumer.mjs";
+import { verifyEligible } from "./eligible-swagger.mjs";
 
 const require = createRequire(import.meta.url);
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
@@ -259,6 +260,14 @@ test(
       (key) => first[key].value.ir.sources["catalog-order"].documentDigest,
     );
     expect(new Set(raw).size).toBe(3);
+    const eligibleJson = pass(first["eligible-json"]);
+    const eligibleYaml = pass(first["eligible-yaml"]);
+    expect(eligibleJson.ir.sources["catalog-order"].documentDigest).not.toBe(
+      eligibleYaml.ir.sources["catalog-order"].documentDigest,
+    );
+    expect(verifyEligible(eligibleJson, pass(second["eligible-json"]))).toEqual(
+      verifyEligible(eligibleYaml, pass(second["eligible-yaml"])),
+    );
     expect(first["invalid-config"].stage).toBe("config");
     fail(first["invalid-config"], "CFG_SCHEMA_INVALID", "config");
     expect(first["wrong-authority"].stage).toBe("authorize");
