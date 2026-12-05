@@ -1,0 +1,44 @@
+import { catalog, orders, shared } from "./src/generated/index.js";
+import type {
+  GetItemData,
+  GetItemInput,
+} from "./src/generated/catalog/index.js";
+import type {
+  CreateOrderData,
+  CreateOrderInput,
+} from "./src/generated/orders/index.js";
+import type {
+  Category,
+  CatalogItem,
+  Problem,
+} from "./src/generated/shared/index.js";
+// @ts-expect-error An unselected domain must not be in the root barrel.
+import type { internal } from "./src/generated/index.js";
+// @ts-expect-error An unselected model must not be in the shared barrel.
+import type { AuditRecord } from "./src/generated/shared/index.js";
+
+const details: Category = { id: "root", children: [{ id: "leaf" }] };
+const item: CatalogItem = { id: "item", name: "Book", category: details };
+details.featured = item;
+const get: GetItemInput = { path: { itemId: "item" } };
+const getData: GetItemData = item;
+const create: CreateOrderInput = { body: { item, quantity: 1 } };
+const created: CreateOrderData = { id: "order", item };
+const problem: Problem = { message: "fixture" };
+// @ts-expect-error Path input is grouped, not flattened.
+const invalidRead: GetItemInput = { itemId: "item" };
+// @ts-expect-error The required JSON body cannot be omitted.
+const invalidMutation: CreateOrderInput = {};
+// @ts-expect-error A closed nullable choice is not declared for the name.
+const invalidItem: GetItemData = { id: "item", name: null };
+// @ts-expect-error Error payloads are not the success model.
+const invalidResult: CreateOrderData = problem;
+
+if (
+  get.path.itemId !== getData.id ||
+  created.item !== create.body.item ||
+  created.item.category?.children?.[0]?.id !== "leaf" ||
+  [catalog, orders, shared].some((barrel) => Object.keys(barrel).length !== 0)
+) {
+  throw new Error("Unexpected generated types-only consumer shape");
+}

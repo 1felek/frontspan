@@ -1,0 +1,383 @@
+import type { ApiError, ApiResponse, RequestOptions } from "@frontspan/http";
+import {
+  bindQueryScope,
+  retireQueryScope,
+  widgets,
+} from "./src/generated/index.js";
+import { isCancelledError, QueryClient } from "@tanstack/react-query";
+import * as domain from "./src/generated/widgets/index.js";
+import type {
+  ArchiveWidgetInput,
+  CreateWidgetData,
+  CreateWidgetInput,
+  ReadWidgetData,
+  ReadWidgetInput,
+} from "./src/generated/widgets/index.js";
+
+function verify(value: unknown, message: string): asserts value {
+  if (!value) throw new Error(message);
+}
+async function reject(
+  action: () => Promise<unknown>,
+  code: string,
+  status: number | null,
+) {
+  try {
+    await action();
+  } catch (caught) {
+    verify(caught instanceof Error, `expected Error for ${code}`);
+    const error: Error & ApiError = caught as Error & ApiError;
+    verify(
+      error.name === "ApiError" &&
+        error.code === code &&
+        error.status === status &&
+        !error.retryable,
+      `wrong category for ${code}`,
+    );
+    verify(
+      !("cause" in error) &&
+        !("correlationId" in error) &&
+        !("fieldErrors" in error),
+      `unexpected metadata for ${code}`,
+    );
+    verify(
+      !/COMBINED_SECRET|fixtures\.invalid/.test(
+        String(error) + JSON.stringify(error),
+      ),
+      `unredacted ${code}`,
+    );
+    return;
+  }
+  throw new Error(`did not reject ${code}`);
+}
+const origin = "https://fixtures.invalid";
+verify(
+  widgets.bindReadWidget === domain.bindReadWidget &&
+    widgets.ReadWidgetInputSchema === domain.ReadWidgetInputSchema,
+  "root and domain barrels disagree",
+);
+verify(
+  !Object.hasOwn(domain, "ArchiveWidgetDataSchema"),
+  "204 has a data validator",
+);
+let globalCalls = 0;
+globalThis.fetch = async () => {
+  globalCalls++;
+  throw new Error("global Fetch is forbidden");
+};
+const json = (data: unknown, status = 200) =>
+  new Response(JSON.stringify(data), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+const readBinding = { origin };
+let reads = 0;
+const read: (
+  input: ReadWidgetInput,
+  options?: RequestOptions,
+) => Promise<ApiResponse<ReadWidgetData>> = widgets.bindReadWidget(
+  readBinding,
+  async (url, options) => {
+    reads++;
+    verify(
+      url === `${origin}/widgets/blue%20bird?limit=2&zone=west+coast`,
+      "unexpected GET URL",
+    );
+    verify(
+      options?.method === "GET" &&
+        options.body === undefined &&
+        options.credentials === "omit" &&
+        options.redirect === "error" &&
+        options.referrerPolicy === "no-referrer",
+      "unexpected GET transport options",
+    );
+    return json({ name: "read" });
+  },
+);
+await reject(
+  () => read({ path: { id: "blue bird" }, query: { limit: 2.5 } }),
+  "INVALID_INPUT",
+  null,
+);
+verify(reads === 0, "invalid integer dispatched");
+const lookedUp = await read({
+  path: { id: "blue bird" },
+  query: { zone: "west coast", limit: 2 },
+});
+verify(lookedUp.data.name === "read", "bad GET result");
+let writes = 0;
+const create: (
+  input: CreateWidgetInput,
+  options?: RequestOptions,
+) => Promise<ApiResponse<CreateWidgetData>> = widgets.bindCreateWidget(
+  { origin },
+  async (url, options) => {
+    writes++;
+    verify(
+      url === `${origin}/widgets` &&
+        options?.method === "POST" &&
+        options.body === '{"name":"created"}',
+      "wrong JSON POST",
+    );
+    return json({ name: "created" }, 201);
+  },
+);
+const invalidCreate = {
+  body: { name: "created", privateField: "COMBINED_SECRET" },
+};
+await reject(() => create(invalidCreate), "INVALID_INPUT", null);
+verify(writes === 0, "extra input property stripped or dispatched");
+verify(
+  (await create({ body: { name: "created" } })).data.name === "created",
+  "bad POST result",
+);
+let bodyReads = 0;
+class NoBody extends Response {
+  override get body(): Response["body"] {
+    bodyReads++;
+    throw new Error("204 body read");
+  }
+  override json(): Promise<never> {
+    bodyReads++;
+    throw new Error("204 JSON read");
+  }
+}
+let archiveCalls = 0;
+const archive: (
+  input: ArchiveWidgetInput,
+  options?: RequestOptions,
+) => Promise<void> = widgets.bindArchiveWidget(
+  { origin },
+  async (url, options) => {
+    archiveCalls++;
+    verify(
+      url === `${origin}/widgets/archive` && options?.method === "POST",
+      "wrong 204 request",
+    );
+    return new NoBody(null, { status: 204 });
+  },
+);
+await reject(() => archive(invalidCreate), "INVALID_INPUT", null);
+verify(archiveCalls === 0, "invalid 204 input dispatched");
+verify(
+  (await archive({ body: { name: "archived" } })) === undefined &&
+    bodyReads === 0,
+  "unexpected 204 data",
+);
+const pre = new AbortController();
+pre.abort("COMBINED_SECRET");
+await reject(
+  () => read({ path: { id: "x" } }, { signal: pre.signal }),
+  "REQUEST_CANCELLED",
+  null,
+);
+let dispatched!: () => void;
+const started = new Promise<void>((resolve) => {
+  dispatched = resolve;
+});
+const abort = new AbortController();
+let actualSignal: RequestInit["signal"];
+const slow = widgets.bindReadWidget(readBinding, async (_url, options) => {
+  actualSignal = options?.signal;
+  dispatched();
+  return new Promise<Response>(() => {});
+});
+const pending = slow({ path: { id: "x" } }, { signal: abort.signal });
+await started;
+abort.abort("COMBINED_SECRET");
+await reject(() => pending, "REQUEST_CANCELLED", null);
+verify(actualSignal?.aborted, "Fetch did not receive cancellation");
+const invalidData = widgets.bindReadWidget(readBinding, async () =>
+  json({ name: "ok", extra: "COMBINED_SECRET" }),
+);
+await reject(() => invalidData({ path: { id: "x" } }), "INVALID_RESPONSE", 200);
+const denial = widgets.bindReadWidget(readBinding, async () =>
+  json({ secret: "COMBINED_SECRET" }, 403),
+);
+await reject(() => denial({ path: { id: "x" } }), "HTTP_ERROR", 403);
+const disconnect = widgets.bindReadWidget(readBinding, async () => {
+  throw new Error("COMBINED_SECRET");
+});
+await reject(() => disconnect({ path: { id: "x" } }), "NETWORK_ERROR", null);
+verify(globalCalls === 0, "fell back to global Fetch");
+if (false) {
+  // @ts-expect-error Grouped input must not be flattened.
+  void read({ id: "x" });
+  // @ts-expect-error Only the abort signal is exposed as an option.
+  void read({ path: { id: "x" } }, { method: "POST" });
+}
+const overriddenInput = widgets.bindReadWidget(
+  // @ts-expect-error A validated binding does not expose its input checker.
+  { origin, checkInput: () => true },
+  async () => {
+    throw new Error("invalid input dispatched");
+  },
+);
+await reject(
+  () => overriddenInput({ path: { id: "x" }, query: { limit: 2.5 } }),
+  "INVALID_INPUT",
+  null,
+);
+const overriddenData = widgets.bindReadWidget(
+  // @ts-expect-error A validated binding does not expose its data checker.
+  { origin, checkData: () => true },
+  async () => json({ name: "ok", extra: "COMBINED_SECRET" }),
+);
+await reject(
+  () => overriddenData({ path: { id: "x" } }),
+  "INVALID_RESPONSE",
+  200,
+);
+
+// Typecheck actual generated hooks without mounting or invoking them.
+function useCompileOnly(
+  scope: ReturnType<typeof bindQueryScope>,
+  input: ReadWidgetInput,
+) {
+  const result: ApiResponse<ReadWidgetData> | undefined =
+    widgets.useReadWidgetQuery(scope, input).data;
+  const mutation = widgets.useCreateWidgetMutation(scope);
+  return { result, mutation };
+}
+void useCompileOnly;
+const client = new QueryClient();
+const other = new QueryClient();
+const projectNamespace = "sprint3";
+const cacheScope = "offline";
+let queryReads = 0;
+let postWrites = 0;
+let slowStarted!: () => void;
+const queryStarted = new Promise<void>((resolve) => {
+  slowStarted = resolve;
+});
+let querySignal: RequestInit["signal"];
+const scope = bindQueryScope(
+  { client, origin, projectNamespace, cacheScope },
+  async (url, options) => {
+    const target = String(url);
+    if (target.endsWith("/widgets/slow")) {
+      querySignal = options?.signal;
+      slowStarted();
+      return new Promise<Response>(() => {});
+    }
+    if (options?.method === "GET") {
+      queryReads++;
+      verify(
+        target === origin + "/widgets/blue%20bird?limit=2&zone=west+coast",
+        "bad Query GET",
+      );
+      return json({ name: "queried" });
+    }
+    postWrites++;
+    if (target.endsWith("/archive")) return new NoBody(null, { status: 204 });
+    verify(target === origin + "/widgets", "bad Query POST");
+    return options?.body === '{"name":"deny"}'
+      ? json({ marker: "COMBINED_SECRET" }, 403)
+      : json({ name: "mutated" }, 201);
+  },
+);
+try {
+  const input: ReadWidgetInput = {
+    path: { id: "blue bird" },
+    query: { zone: "west coast", limit: 2 },
+  };
+  const key = widgets.readWidgetQueryKey(scope, input);
+  verify(
+    JSON.stringify(key.slice(0, 5)) ===
+      JSON.stringify([
+        "frontspan",
+        projectNamespace,
+        cacheScope,
+        "widgets.read-widget",
+        "finite",
+      ]),
+    "incorrect Query key scope",
+  );
+  verify(
+    JSON.stringify(key) ===
+      JSON.stringify(
+        widgets.readWidgetQueryKey(scope, {
+          query: { limit: 2, zone: "west coast" },
+          path: { id: "blue bird" },
+        }),
+      ),
+    "unordered Query fields changed key",
+  );
+  verify(
+    widgets.readWidgetQueryOptions(scope, input).retry === false,
+    "query retry not disabled",
+  );
+  verify(
+    (await widgets.fetchReadWidgetQuery(scope, input)).data.name ===
+      "queried" && queryReads === 1,
+    "actual QueryClient read failed",
+  );
+  const unrelated = [
+    "frontspan",
+    projectNamespace,
+    cacheScope,
+    "widgets.unrelated",
+  ] as const;
+  const otherScope = [
+    "frontspan",
+    projectNamespace,
+    "other",
+    "widgets.read-widget",
+  ] as const;
+  client.setQueryData(unrelated, "same scope other key");
+  client.setQueryData(otherScope, "different scope");
+  other.setQueryData(key, "different client");
+  const mutation = widgets.createWidgetMutationOptions(scope);
+  verify(mutation.retry === false, "mutation retry not disabled");
+  const build = () => client.getMutationCache().build(client, mutation);
+  await reject(
+    () => build().execute({ body: { name: "deny" } }),
+    "HTTP_ERROR",
+    403,
+  );
+  verify(
+    postWrites === 1 && client.getQueryState(key)?.isInvalidated === false,
+    "failed mutation retried or invalidated a query",
+  );
+  const empty = client
+    .getMutationCache()
+    .build(client, widgets.archiveWidgetMutationOptions(scope));
+  verify(
+    (await empty.execute({ body: { name: "done" } })) === undefined &&
+      bodyReads === 0,
+    "Query 204 read body",
+  );
+  verify(
+    client.getQueryState(key)?.isInvalidated === false,
+    "204 with no targets invalidated a query",
+  );
+  const created = await build().execute({ body: { name: "success" } });
+  verify(
+    created.data.name === "mutated" &&
+      client.getQueryState(key)?.isInvalidated === false,
+    "successful Query mutation without authored targets must not invalidate",
+  );
+  verify(
+    client.getQueryState(unrelated)?.isInvalidated === false &&
+      client.getQueryState(otherScope)?.isInvalidated === false &&
+      other.getQueryState(key)?.isInvalidated === false,
+    "cross-scope invalidation",
+  );
+  const slowInput = { path: { id: "slow" } };
+  const pendingQuery = widgets
+    .fetchReadWidgetQuery(scope, slowInput)
+    .catch((error: unknown) => error);
+  await queryStarted;
+  await client.cancelQueries({
+    queryKey: widgets.readWidgetQueryKey(scope, slowInput),
+  });
+  verify(
+    isCancelledError(await pendingQuery) && querySignal?.aborted,
+    "QueryClient cancellation did not reach Fetch",
+  );
+} finally {
+  retireQueryScope(scope);
+  client.clear();
+  other.clear();
+}
+verify(globalCalls === 0, "runtime contacted global Fetch");

@@ -59,13 +59,26 @@ function stageDependencies(temp) {
   }
 }
 
-export function runQueryConsumer(artifacts) {
+export function runQueryConsumer(
+  artifacts,
+  { source, denyNetwork = false } = {},
+) {
   pinnedManifest(require, "typescript", "6.0.3");
   const compiler = require.resolve("typescript/bin/tsc");
   const temp = mkdtempSync(join(tmpdir(), "frontspan-query-consumer-"));
   try {
     function node(phase, ...args) {
-      const result = spawnSync(process.execPath, args, {
+      const sandbox = denyNetwork && phase === "Compiled ESM consumer";
+      const command = sandbox ? "/usr/bin/sandbox-exec" : process.execPath;
+      const argv = sandbox
+        ? [
+            "-p",
+            "(version 1) (allow default) (deny network*) (deny file-write*)",
+            process.execPath,
+            ...args,
+          ]
+        : args;
+      const result = spawnSync(command, argv, {
         cwd: temp,
         env: { NODE_DISABLE_COMPILE_CACHE: "1" },
         encoding: "utf8",
@@ -131,15 +144,17 @@ export function runQueryConsumer(artifacts) {
     }
     write(
       "consumer.ts",
-      readFileSync(
-        new URL("./runtime.consumer.ts.txt", import.meta.url),
-        "utf8",
-      ),
+      source ??
+        readFileSync(
+          new URL("./runtime.consumer.ts.txt", import.meta.url),
+          "utf8",
+        ),
     );
-    write(
-      "controls.json",
-      readFileSync(new URL("./controls.json", import.meta.url), "utf8"),
-    );
+    if (source === undefined)
+      write(
+        "controls.json",
+        readFileSync(new URL("./controls.json", import.meta.url), "utf8"),
+      );
     node(
       "Strict NodeNext consumer compilation",
       compiler,
