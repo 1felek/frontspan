@@ -131,9 +131,14 @@ it.each([
   });
 });
 
-it.each(["Shared.N.DoesNotExist", 'Shared.N["DoesNotExist"]'])(
-  "rejects unverified nested generated namespace access: %s",
-  (expression) => {
+it.each([
+  ["* as Shared", "Shared.N.DoesNotExist"],
+  ["* as Shared", 'Shared.N["DoesNotExist"]'],
+  ["{ N }", "N.DoesNotExist"],
+  ["{ N }", 'N["DoesNotExist"]'],
+])(
+  "rejects unverified generated namespace access via %s: %s",
+  (binding, expression) => {
     const next = fixture();
     const shared = next.artifacts.find(
       (file) => file.path === path("shared/types"),
@@ -154,7 +159,7 @@ it.each(["Shared.N.DoesNotExist", 'Shared.N["DoesNotExist"]'])(
       next,
       "catalog/types",
       () =>
-        `import * as Shared from "../shared/types.js";\nexport const TreeResult = ${expression};\n`,
+        `import ${binding} from "../shared/types.js";\nexport const TreeResult = ${expression};\n`,
     );
     expect(compare(fixture(), next)).toEqual({
       classification: "invalid",
