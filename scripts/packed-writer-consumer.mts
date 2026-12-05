@@ -1,5 +1,10 @@
 // Copied into a clean consumer by smoke-consumer.mjs, compiled there and run
 // against the packed package (no workspace imports or path aliases).
+import * as sync from "@frontspan/core/sync-transaction";
+import type {
+  SyncApplyReceipt,
+  SyncPlanEvidence,
+} from "@frontspan/core/sync-transaction";
 import * as writer from "@frontspan/core/config-writer";
 import type {
   ConfigApplyReceipt,
@@ -99,3 +104,13 @@ check(
   !rollback.ok && rollback.reason === "manual-recovery",
   "Unconfirmed recovery accepted",
 );
+
+// Resolve the separate NodeNext declarations in the installed tarball without
+// widening the configuration writer API above.
+type SyncPrepare = typeof sync.prepareSyncApply;
+const checkSyncDeclaration = (
+  prepare: SyncPrepare,
+  receipt: SyncApplyReceipt,
+  evidence: SyncPlanEvidence,
+) => [prepare, receipt.version, evidence.planText] as const;
+void checkSyncDeclaration;
