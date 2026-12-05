@@ -371,16 +371,21 @@ function planHelpers(
 }
 
 /** Generate helpers only with the same admission and static mandatory validators as their services. */
-export function generateQueryHelpers(
+export function renderQueryGeneration(
   input: GenerationInput,
   selections: readonly QuerySelection[],
   authority: DirectServiceAuthority,
-): Outcome<readonly Artifact[]> {
+): Outcome<{ plan: ResolvedPlan; artifacts: readonly Artifact[] }> {
   if (!selections.length) {
     const base = planDirectServices(input, [], authority);
     if (!base.ok) return base;
     const types = emitTypeArtifacts(input, base.value.plan);
-    return types.ok ? finalizeArtifacts(base.value.plan, types.value) : types;
+    if (!types.ok) return types;
+    const plan = base.value.plan;
+    const finalized = finalizeArtifacts(plan, types.value);
+    return finalized.ok
+      ? { ...finalized, value: { plan, artifacts: finalized.value } }
+      : finalized;
   }
   const direct = planDirectServices(
     input,
@@ -405,10 +410,22 @@ export function generateQueryHelpers(
   if (!services.ok) return services;
   const types = emitTypeArtifacts(input, plan);
   if (!types.ok) return types;
-  return finalizeArtifacts(plan, [
+  const finalized = finalizeArtifacts(plan, [
     ...types.value,
     ...services.value,
     ...validators.value,
     ...drafts,
   ]);
+  return finalized.ok
+    ? { ...finalized, value: { plan, artifacts: finalized.value } }
+    : finalized;
+}
+
+export function generateQueryHelpers(
+  input: GenerationInput,
+  selections: readonly QuerySelection[],
+  authority: DirectServiceAuthority,
+): Outcome<readonly Artifact[]> {
+  const result = renderQueryGeneration(input, selections, authority);
+  return result.ok ? { ...result, value: result.value.artifacts } : result;
 }
