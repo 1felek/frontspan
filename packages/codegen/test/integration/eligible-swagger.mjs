@@ -101,16 +101,14 @@ function authority(input) {
 export function verifyEligible(input, repeated) {
   const proof = authority(input);
   const artifacts = unwrap(generateQueryHelpers(input, selections, proof));
-  assert.deepEqual(
-    artifacts,
-    unwrap(
-      generateQueryHelpers(
-        repeated,
-        selections.toReversed(),
-        authority(repeated),
-      ),
+  const second = unwrap(
+    generateQueryHelpers(
+      repeated,
+      selections.toReversed(),
+      authority(repeated),
     ),
   );
+  assert.deepEqual(artifacts, second);
   const refused = generateQueryHelpers(input, selections, {
     ...proof,
     admissions: new Map(),
@@ -143,9 +141,6 @@ export function verifyEligible(input, repeated) {
   // Both importer processes supply actual generated artifact bytes to a
   // strict compiled consumer, using only injected Fetch and the pinned graph.
   runQueryConsumer(artifacts, { source, denyNetwork: true });
-  const second = unwrap(
-    generateQueryHelpers(repeated, selections, authority(repeated)),
-  );
   runQueryConsumer(second, { source, denyNetwork: true });
   return artifacts.map(({ path, content, digest }) => ({
     path,

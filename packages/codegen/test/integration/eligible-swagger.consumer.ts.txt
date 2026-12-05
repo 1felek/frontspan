@@ -206,17 +206,27 @@ if (false) {
   // @ts-expect-error Only the abort signal is exposed as an option.
   void read({ path: { id: "x" } }, { method: "POST" });
 }
-const overridden = widgets.bindReadWidget(
-  // @ts-expect-error A validated binding does not allow the caller to replace its checker.
-  { origin, checkInput: () => true, checkData: () => true },
+const overriddenInput = widgets.bindReadWidget(
+  // @ts-expect-error A validated binding does not expose its input checker.
+  { origin, checkInput: () => true },
   async () => {
     throw new Error("invalid input dispatched");
   },
 );
 await reject(
-  () => overridden({ path: { id: "x" }, query: { limit: 2.5 } }),
+  () => overriddenInput({ path: { id: "x" }, query: { limit: 2.5 } }),
   "INVALID_INPUT",
   null,
+);
+const overriddenData = widgets.bindReadWidget(
+  // @ts-expect-error A validated binding does not expose its data checker.
+  { origin, checkData: () => true },
+  async () => json({ name: "ok", extra: "COMBINED_SECRET" }),
+);
+await reject(
+  () => overriddenData({ path: { id: "x" } }),
+  "INVALID_RESPONSE",
+  200,
 );
 
 // Typecheck actual generated hooks without mounting or invoking them.
