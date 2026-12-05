@@ -87,9 +87,9 @@ export function observePublicSurface(artifacts: readonly Artifact[]) {
     },
   );
   if (program.getSyntacticDiagnostics().length) fail();
+  const checker = program.getTypeChecker();
   const modules = new Map<string, Module>();
-  const namedImports: { module: string; name: string; needsValue: boolean }[] =
-    [];
+  const namedImports: { module: string; name: string; space: number }[] = [];
   for (const [path, source] of sources) {
     const file = files.get(path)!;
     if (
@@ -124,6 +124,21 @@ export function observePublicSurface(artifacts: readonly Artifact[]) {
         return fail();
       mod.exports.set(name.text, binding);
     };
+    const namespaces = new Map<
+      ts.Symbol,
+      { module: string; typeOnly: boolean }
+    >();
+    for (const statement of source.statements) {
+      if (!ts.isImportDeclaration(statement)) continue;
+      const clause = statement.importClause;
+      const identifier = clause?.namedBindings;
+      if (!identifier || !ts.isNamespaceImport(identifier)) continue;
+      const module = target(statement.moduleSpecifier, true);
+      if (!module) continue;
+      const symbol = checker.getSymbolAtLocation(identifier.name);
+      if (!symbol || namespaces.has(symbol)) return fail();
+      namespaces.set(symbol, { module, typeOnly: clause.isTypeOnly });
+    }
     const inspect = (node: ts.Node) => {
       if (
         ts.isModuleDeclaration(node) ||
@@ -132,6 +147,28 @@ export function observePublicSurface(artifacts: readonly Artifact[]) {
           node.expression.kind === ts.SyntaxKind.ImportKeyword)
       )
         fail();
+      if (ts.isIdentifier(node) && !ts.isNamespaceImport(node.parent)) {
+        const symbol = checker.getSymbolAtLocation(node);
+        const namespace = symbol && namespaces.get(symbol);
+        if (namespace) {
+          const parent = node.parent;
+          const qualified = ts.isQualifiedName(parent) && parent.left === node;
+          const access =
+            ts.isPropertyAccessExpression(parent) && parent.expression === node;
+          const name = qualified ? parent.right : access ? parent.name : fail();
+          const needsValue = access || ts.isTypeQueryNode(parent.parent);
+          if (
+            (access && namespace.typeOnly) ||
+            ts.isQualifiedName(parent.parent)
+          )
+            return fail();
+          namedImports.push({
+            module: namespace.module,
+            name: name.text,
+            space: needsValue ? valueSpace : typeSpace,
+          });
+        }
+      }
       if (ts.isImportTypeNode(node)) {
         if (node.attributes || !ts.isLiteralTypeNode(node.argument))
           return fail();
@@ -141,7 +178,7 @@ export function observePublicSurface(artifacts: readonly Artifact[]) {
           namedImports.push({
             module,
             name: node.qualifier.text,
-            needsValue: node.isTypeOf,
+            space: node.isTypeOf ? valueSpace : typeSpace,
           });
         }
       }
@@ -159,7 +196,10 @@ export function observePublicSurface(artifacts: readonly Artifact[]) {
               namedImports.push({
                 module,
                 name: (entry.propertyName ?? entry.name).text,
-                needsValue: !entry.isTypeOnly && !clause.isTypeOnly,
+                space:
+                  entry.isTypeOnly || clause.isTypeOnly
+                    ? typeSpace | valueSpace | namespaceSpace
+                    : valueSpace,
               });
         }
       } else if (ts.isExportDeclaration(stmt)) {
@@ -198,6 +238,8 @@ export function observePublicSurface(artifacts: readonly Artifact[]) {
         if (modifiers?.some((m) => m.kind === ts.SyntaxKind.DefaultKeyword))
           fail();
         if (modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword)) {
+          if (modifiers.some((m) => m.kind === ts.SyntaxKind.DeclareKeyword))
+            fail();
           if (
             ts.isTypeAliasDeclaration(stmt) ||
             ts.isInterfaceDeclaration(stmt)
@@ -242,14 +284,8 @@ export function observePublicSurface(artifacts: readonly Artifact[]) {
       name = entry.name;
     }
   };
-  for (const { module, name, needsValue } of namedImports)
-    if (
-      !(
-        resolve(module, name).space &
-        (needsValue ? valueSpace : typeSpace | valueSpace | namespaceSpace)
-      )
-    )
-      fail();
+  for (const { module, name, space } of namedImports)
+    if (!(resolve(module, name).space & space)) fail();
   for (const [module, { exports }] of modules)
     for (const name of exports.keys()) resolve(module, name);
 

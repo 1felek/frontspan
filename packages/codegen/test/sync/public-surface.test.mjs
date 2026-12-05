@@ -111,3 +111,22 @@ it("rejects a missing barrel inventory or mismatched finalized digest", () => {
   badBytes.artifacts[0].digest = hash("different bytes");
   expect(compare(fixture(), badBytes).classification).toBe("invalid");
 });
+
+it.each([
+  ["ambient value", "export declare const TreeResult = 1;\n"],
+  [
+    "missing namespace member",
+    'import type * as Shared from "../shared/types.js";\nexport type TreeResult = Shared.DoesNotExist;\n',
+  ],
+  [
+    "unverified namespace access",
+    'import * as Shared from "../shared/types.js";\nexport const TreeResult = Shared["DoesNotExist"];\n',
+  ],
+])("rejects %s in observed modules", (_reason, text) => {
+  const value = fixture();
+  changeText(value, "catalog/types", () => text);
+  expect(compare(fixture(), value)).toEqual({
+    classification: "invalid",
+    usablePlan: false,
+  });
+});

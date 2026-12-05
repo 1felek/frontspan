@@ -359,11 +359,18 @@ function compareVerified(old: Evidence, next: Evidence) {
           r!.selectedIR.schemas,
         );
         if (!same(left, right)) {
+          const routeChanged =
+            left.execution.mode === "proxy" &&
+            right.execution.mode === "proxy" &&
+            (left.execution.method !== right.execution.method ||
+              left.execution.path !== right.execution.path);
           report(
             "exposed",
             "endpoint-contract",
             id,
-            !same(left.source, right.source) ? "breaking" : "review-required",
+            routeChanged || !same(left.source, right.source)
+              ? "breaking"
+              : "review-required",
           );
           changed = true;
         }

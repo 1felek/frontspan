@@ -79,7 +79,7 @@ function productive(nodes: ReadonlyMap<string, SchemaNode>) {
   return ready.length === nodes.size;
 }
 
-/** Prove inclusion only through identical positive edges and finite string enums. */
+/** Prove inclusion only on unchanged positive edges with enum or requiredness deltas. */
 export function compareDirection(
   oldGraph: SchemaGraph,
   nextGraph: SchemaGraph,
@@ -105,14 +105,32 @@ export function compareDirection(
   let excluded = false;
   for (const [id, oldNode] of changed) {
     const next = after.get(id);
-    if (!next || !oldNode.enum || !next.enum) return "review-required";
-    const { enum: oldEnum, ...oldShape } = semanticSchema(oldNode);
-    const { enum: nextEnum, ...nextShape } = semanticSchema(next);
+    if (!next) return "review-required";
+    const {
+      enum: oldEnum,
+      required: oldRequired,
+      ...oldShape
+    } = semanticSchema(oldNode);
+    const {
+      enum: nextEnum,
+      required: nextRequired,
+      ...nextShape
+    } = semanticSchema(next);
     if (!same(oldShape, nextShape)) return "review-required";
-    const [subset, superset] =
-      direction === "request" ? [oldEnum!, nextEnum!] : [nextEnum!, oldEnum!];
-    const available = new Set(superset);
-    if (subset.some((item) => !available.has(item))) excluded = true;
+    const [input, output] =
+      direction === "request"
+        ? [
+            [oldEnum, oldRequired],
+            [nextEnum, nextRequired],
+          ]
+        : [
+            [nextEnum, nextRequired],
+            [oldEnum, oldRequired],
+          ];
+    const accepted = new Set(output[0]);
+    if (input[0]?.some((item) => !accepted.has(item))) excluded = true;
+    const required = new Set(input[1]);
+    if (output[1]?.some((key) => !required.has(key))) excluded = true;
   }
   return excluded ? "breaking" : "compatible";
 }

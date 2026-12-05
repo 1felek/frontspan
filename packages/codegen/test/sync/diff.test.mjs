@@ -18,6 +18,7 @@ import {
   recursiveCandidate,
   resource,
   state,
+  tree,
 } from "./diff-fixture.mjs";
 
 const ready = ({ snapshot, ...rest }) => {
@@ -316,4 +317,62 @@ it("walks the old and new reverse dependency graphs without crossing sides", () 
       "widgets/types",
     ),
   );
+});
+
+it.each([
+  ["path", { method: "GET", path: "/next" }],
+  ["method", { method: "POST", path: "/old" }],
+])(
+  "classifies a stable proxy endpoint with a changed %s as breaking",
+  (_field, route) => {
+    const old = fixture(),
+      next = fixture();
+    old.snapshot.endpoints["catalog.read"].execution = {
+      mode: "proxy",
+      method: "GET",
+      path: "/old",
+    };
+    next.snapshot.endpoints["catalog.read"].execution = {
+      mode: "proxy",
+      ...route,
+    };
+    expect(compare(old, next)).toMatchObject({
+      classification: "breaking",
+      changes: [
+        expect.objectContaining({
+          kind: "endpoint-contract",
+          severity: "breaking",
+        }),
+      ],
+    });
+    expect(compare(fixture(), next).classification).toBe("review-required");
+  },
+);
+
+it("proves changed recursive requiredness in each direction when finite witnesses exist", () => {
+  const required = fixture(),
+    optional = fixture();
+  optional.snapshot.schemas[tree].required = [];
+  for (const [old, next, breakingKind, otherKind, otherSeverity] of [
+    [required, optional, "response", "request", "compatible"],
+    [optional, required, "request", "response", "review-required"],
+  ]) {
+    const result = compare(old, next);
+    expect(result.classification).toBe("breaking");
+    for (const boundary of ["source", "exposed"])
+      expect(result.changes).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            boundary,
+            kind: breakingKind,
+            severity: "breaking",
+          }),
+          expect.objectContaining({
+            boundary,
+            kind: otherKind,
+            severity: otherSeverity,
+          }),
+        ]),
+      );
+  }
 });
