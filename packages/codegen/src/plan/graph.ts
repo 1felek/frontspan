@@ -14,7 +14,7 @@ export function endpointEdges(endpoint: ExposedContract): string[] {
   return sortedSet(edges);
 }
 
-function schemaEdges(schema: SchemaNode): string[] {
+export function schemaEdges(schema: SchemaNode): string[] {
   const edges = [
     ...Object.values(schema.properties ?? {}),
     ...Object.values(schema.discriminator?.mapping ?? {}),

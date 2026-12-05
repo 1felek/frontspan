@@ -137,9 +137,19 @@ function stageProject(root, variant) {
   let bytes = readFileSync(
     new URL(name, runtime ? runtimeContracts : contracts),
   );
-  if (["reordered", "invalid-document", "empty-success"].includes(variant)) {
+  if (
+    [
+      "reordered",
+      "invalid-document",
+      "empty-success",
+      "eligible-annotated-json",
+    ].includes(variant)
+  ) {
     const document = JSON.parse(bytes.toString("utf8"));
     if (variant === "invalid-document") delete document.info;
+    if (variant === "eligible-annotated-json")
+      document.definitions.Widget.description =
+        "Synthetic annotation must not be pinned or emitted by replay.";
     if (variant === "empty-success")
       delete document.paths["/catalog/items/{itemId}"].get.responses["200"]
         .schema;
@@ -277,11 +287,36 @@ async function bridge(root, authorization, checkGolden, runtime) {
   ]).toEqual([]);
   if (checkGolden)
     expectCatalogSelection({ input: imported.value, ir: selected.value });
+  const includeSnapshot =
+    process.env.FRONTSPAN_S4_SNAPSHOT_BRIDGE === "1" && runtime;
+  const snapshot = includeSnapshot
+    ? {
+        snapshotVersion: 1,
+        irVersion: 1,
+        basePath:
+          imported.value.documents[imported.value.rootDocumentId].json
+            .basePath ?? "/",
+        source: catalog.sources[resourceId],
+        schemas: Object.fromEntries(
+          Object.entries(catalog.schemas).map(([id, original]) => {
+            const schema = { ...original };
+            delete schema.title;
+            delete schema.description;
+            return [id, schema];
+          }),
+        ),
+        blockedOperations: [
+          ...new Set(operationFindings.map(({ operationId }) => operationId)),
+        ].sort(),
+        endpoints: selected.value.endpoints,
+      }
+    : undefined;
   return {
     ok: true,
     value: {
       ir: selected.value,
       generatedRoot: authored.config.paths.generated,
+      ...(snapshot === undefined ? {} : { snapshot }),
     },
   };
 }
@@ -311,6 +346,8 @@ test.skipIf(process.env.FRONTSPAN_S3_CODEGEN_BRIDGE !== "1")(
             "empty-success",
           ]
         : ["unavailable"];
+      if (ready && process.env.FRONTSPAN_S4_SNAPSHOT_BRIDGE === "1")
+        matrix.push("eligible-annotated-json");
       const rows = {};
       for (const variant of matrix) {
         const root = realpathSync.native(

@@ -3,6 +3,7 @@ import type {
   Artifact,
   GenerationInput,
   Outcome,
+  ResolvedPlan,
   TextDraft,
 } from "../internal/contracts.js";
 import { planDirectServices } from "../plan/index.js";
@@ -16,6 +17,11 @@ import { emitSchemaArtifacts } from "./index.js";
 export function generateSchemas(
   input: GenerationInput,
 ): Outcome<readonly Artifact[]> {
+  const result = renderSchemaGeneration(input);
+  return result.ok ? { ...result, value: result.value.artifacts } : result;
+}
+
+export function renderSchemaGeneration(input: GenerationInput) {
   return render(planSchemaGeneration(input), input);
 }
 
@@ -25,6 +31,19 @@ export function generateValidatedDirectServices(
   endpointIds: readonly string[],
   authority: DirectServiceAuthority,
 ): Outcome<readonly Artifact[]> {
+  const result = renderValidatedServiceGeneration(
+    input,
+    endpointIds,
+    authority,
+  );
+  return result.ok ? { ...result, value: result.value.artifacts } : result;
+}
+
+export function renderValidatedServiceGeneration(
+  input: GenerationInput,
+  endpointIds: readonly string[],
+  authority: DirectServiceAuthority,
+) {
   const direct = planDirectServices(input, endpointIds, authority);
   if (!direct.ok) return direct;
   const { plan, typePlan, targets } = direct.value;
@@ -45,16 +64,19 @@ function render(
   planned: ReturnType<typeof planSchemaGeneration>,
   input: GenerationInput,
   services: readonly TextDraft[] = [],
-): Outcome<readonly Artifact[]> {
+): Outcome<{ plan: ResolvedPlan; artifacts: readonly Artifact[] }> {
   if (!planned.ok) return planned;
   const { plan, bindings } = planned.value;
   const validators = emitSchemaArtifacts(input, bindings);
   if (!validators.ok) return validators;
   const types = emitTypeArtifacts(input, plan);
   if (!types.ok) return types;
-  return finalizeArtifacts(plan, [
+  const finalized = finalizeArtifacts(plan, [
     ...types.value,
     ...validators.value,
     ...services,
   ]);
+  return finalized.ok
+    ? { ...finalized, value: { plan, artifacts: finalized.value } }
+    : finalized;
 }
