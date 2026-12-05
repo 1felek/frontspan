@@ -1,4 +1,9 @@
-import type { Outcome, Owner, PlannedArtifact } from "../internal/contracts.js";
+import type {
+  Artifact,
+  Outcome,
+  Owner,
+  PlannedArtifact,
+} from "../internal/contracts.js";
 import { sha256, utf8Length } from "../internal/digest.mjs";
 import {
   Problems,
@@ -127,6 +132,20 @@ function operationRef(
   }
 }
 
+const compareOwner = (a: Owner, b: Owner) =>
+  compare(a[0], b[0]) || compare(a[1], b[1]);
+
+/** Copy only finalized metadata; the lock canonicalizes ownership independently of emit order. */
+export function artifactPin(artifact: Artifact): ArtifactPin {
+  return {
+    kind: artifact.kind,
+    owners: artifact.owners
+      .map<Owner>(([kind, id]) => [kind, id])
+      .sort(compareOwner),
+    digest: artifact.digest,
+  };
+}
+
 function owners(
   value: unknown,
   endpoints: Record<string, unknown>,
@@ -142,12 +161,9 @@ function owners(
     } else if (kind === "domain") {
       if (!slug.test(id)) return false;
     } else if (kind !== "schema" || id.length === 0) return false;
-    if (
-      previous &&
-      (compare(previous[0], kind) || compare(previous[1], id)) >= 0
-    )
-      return false;
-    previous = [kind, id];
+    const current: Owner = [kind, id];
+    if (previous && compareOwner(previous, current) >= 0) return false;
+    previous = current;
   }
   return true;
 }

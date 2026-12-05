@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  artifactPin,
   parseBaselineLock,
   snapshotPath,
   withinGeneratedRoot,
@@ -160,4 +161,35 @@ it("intersects paths with the exact effective root but does not infer ownership"
     withinGeneratedRoot("frontspan/contracts/type.ts", "frontspan/contracts"),
   ).toBe(false);
   expect(withinGeneratedRoot("src/generated", "src/generated")).toBe(false);
+});
+
+it("projects finalized owners in lock order even when encoded schema tuple ordering differs", () => {
+  const item = '["catalog","catalog.json","/definitions/Item"]';
+  const detail = '["catalog","catalog.json","/definitions/ItemDetail"]';
+  // Schema planning orders JSON-encoded owner tuples, which puts the longer ID first here.
+  const longer = ["schema", detail] as const;
+  const shorter = ["schema", item] as const;
+  const owners = [longer, shorter] as const;
+  const pin = artifactPin({
+    path,
+    kind: "schemas",
+    content: "synthetic bytes\n",
+    dependencies: [],
+    digest: d,
+    owners,
+  });
+  expect(pin).toEqual({
+    kind: "schemas",
+    owners: [shorter, longer],
+    digest: d,
+  });
+  expect(pin.owners[0]).not.toBe(shorter);
+  expect(owners).toEqual([longer, shorter]);
+  const lock = bytes
+    .replace('"kind":"types"', '"kind":"schemas"')
+    .replace(
+      '[["endpoint","catalog.read"],["schema","item"]]',
+      JSON.stringify(pin.owners),
+    );
+  expect(parseBaselineLock(lock).ok).toBe(true);
 });
