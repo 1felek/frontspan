@@ -4,14 +4,15 @@ Configuration-first frontend development toolkit for Next.js.
 
 Frontspan aims to help frontend teams integrate existing APIs with Git-tracked configuration and project-owned TypeScript code. The intended workflow is to import a contract, explicitly select operations, generate typed clients and helpers, and review contract changes without replacing backend systems or adopting a hosted control plane.
 
-**Status: pre-release — Sprint 3 (code generation).** Foundation and offline import milestones are complete within their verified boundaries. Packages remain private and unpublished; there is no supported public installation or production-ready MVP yet. See the [active sprint](docs/planning/SPRINT-03.md) for the dated implementation snapshot and live issue links.
+**Status: pre-release — Sprint 3 complete within its verified scope.** Packages remain private and unpublished; there is no supported public installation or production-ready MVP. See the [Sprint 3 exit](docs/testing/SPRINT-03-EXIT.md) for coverage and limits. [Sprint 4](docs/planning/SPRINT-04-PROPOSAL.md) is proposed, not active.
 
 ## Current implementation
 
 - [Core](packages/core/README.md): strict authored and effective configuration, pinned preset evidence, neutral IR contracts, and revision-bound configuration edits and recovery.
 - [CLI](packages/cli/README.md): local help, version, validate, doctor, and preview-first init/create/add foundations. Production installation and a release artifact inventory are not available.
 - [Offline import](packages/openapi/README.md): original Swagger 2.0 JSON/YAML validation, bounded local reference resolution, normalized operation catalog, explicit selection and recursive model closure. The [Sprint 2 exit](docs/testing/SPRINT-02-EXIT.md) records the verified production path.
-- [Code generation](packages/codegen/README.md): private deterministic artifact planner and in-memory finalizer. TypeScript emitters and the generated-consumer gate are active Sprint 3 work, not released functionality.
+- [Code generation](packages/codegen/README.md): private deterministic planning and in-memory generation of selected TypeScript types, typed service binders, static Zod validators and scoped TanStack Query helpers.
+- [Shared Fetch](packages/http/README.md): private, bounded public-direct HTTPS runtime with mandatory validation for admitted operations; no proxy, credentials or arbitrary request overrides.
 
 ## Verified support and limits
 
@@ -19,8 +20,7 @@ The internal importer supports original Swagger 2.0 JSON/YAML on macOS with the 
 
 ## Planned capabilities
 
-- Deterministic selected TypeScript types, typed Fetch services, Zod validation, and TanStack Query helpers (Sprint 3).
-- Contract snapshots, controlled synchronization and breaking-change review (Sprint 4).
+- Contract snapshots, controlled synchronization and breaking-change review ([Sprint 4 proposal](docs/planning/SPRINT-04-PROPOSAL.md)).
 - Local Studio and CLI editing the same Git-tracked configuration, with endpoint testing (Sprint 5).
 - Basic Next.js proxy and existing authentication integration, followed by an authorized pilot (Sprint 6).
 
@@ -39,11 +39,12 @@ pnpm test
 pnpm build
 ```
 
-After building, run `node scripts/smoke-consumer.mjs` on Node 24.22.3 and 26.13.1 for the packed Core and CLI offline npm/pnpm consumer checks. These do not certify registry provenance, a Next.js/React application, or a generated-code matrix. Positive importer integration requires the reviewed macOS profile; see the Sprint 2 exit report for commands and expected skips. Changesets and Playwright remain deferred until release and application fixtures exist.
+After building, run `node scripts/smoke-consumer.mjs` on Node 24.22.3 and 26.13.1 for the packed Core and CLI offline npm/pnpm consumer checks. These do not certify registry provenance, a Next.js/React application, or a generated-code matrix. The separate [Sprint 3 generated-consumer matrix](docs/testing/SPRINT-03-EXIT.md) requires the reviewed macOS profile for positive real-import execution. It does not certify mounted React hooks. Changesets and Playwright remain deferred until release and application fixtures exist.
 
 ## Project documentation
 
-- [Active Sprint 3 and delivery status](docs/planning/SPRINT-03.md)
+- [Sprint 3 delivery](docs/planning/SPRINT-03.md) and [exit verification](docs/testing/SPRINT-03-EXIT.md)
+- [Sprint 4 proposal (pending approval)](docs/planning/SPRINT-04-PROPOSAL.md)
 - [Roadmap](docs/planning/ROADMAP.md)
 - [Product requirements](docs/product/PRD.md)
 - [Scope and acceptance criteria](docs/product/SCOPE.md)

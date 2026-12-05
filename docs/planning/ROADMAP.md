@@ -2,17 +2,17 @@
 
 Logical sprint groups, not calendar commitments. Status reflects verified delivery, not a percentage of total effort. Refine sizing from implementation and pilot evidence.
 
-| Sprint | Outcome                                                                               | Status                                                                            |
-| ------ | ------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| 0      | Reviewed product baseline, technical research, ADRs and actionable foundation backlog | [Complete](SPRINT-00.md)                                                          |
-| 1      | Monorepo, CI, core configuration, CLI and preset foundation                           | [Complete](SPRINT-01.md) within foundation limits                                 |
-| 2      | Offline contract import, reference resolution, IR and operation selection             | [Complete](../testing/SPRINT-02-EXIT.md) for the verified Swagger 2.0/macOS scope |
-| 3      | Generated types/services/Zod/query and Fetch contracts; synthetic integration         | [Active](SPRINT-03.md)                                                            |
-| 4      | Contract snapshots, deterministic sync, breaking-change review and CI                 | Planned; D-07, verified generation                                                |
-| 5      | Local Studio, config editing, contract diff, playground                               | Planned; D-02, stable development APIs                                            |
-| 6      | Basic server proxy, existing auth integration and pilot                               | Planned; D-09, D-11, D-12, MVP gates                                              |
+| Sprint | Outcome                                                                                    | Status                                                                            |
+| ------ | ------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------- |
+| 0      | Reviewed product baseline, technical research, ADRs and actionable foundation backlog      | [Complete](SPRINT-00.md)                                                          |
+| 1      | Monorepo, CI, core configuration, CLI and preset foundation                                | [Complete](SPRINT-01.md) within foundation limits                                 |
+| 2      | Offline contract import, reference resolution, IR and operation selection                  | [Complete](../testing/SPRINT-02-EXIT.md) for the verified Swagger 2.0/macOS scope |
+| 3      | Generated types/services/Zod/query and Fetch contracts; importer and synthetic integration | [Complete](../testing/SPRINT-03-EXIT.md) within the verified subset               |
+| 4      | Contract snapshots, deterministic sync, breaking-change review and CI                      | [Proposed](SPRINT-04-PROPOSAL.md); pending explicit activation approval           |
+| 5      | Local Studio, config editing, contract diff, playground                                    | Planned; D-02, stable development APIs                                            |
+| 6      | Basic server proxy, existing auth integration and pilot                                    | Planned; D-09, D-11, D-12, MVP gates                                              |
 
-Sprint 3 starts with a deterministic planner, actual TypeScript emission and an offline consumer before service and helper integration. See [#55](https://github.com/1felek/frontspan/issues/55) for the active issue plan. The reduced initial import scope does not remove the version-aware IR. OpenAPI 3.x is deferred and requires its own approved compatibility work.
+Sprint 3 delivered the planner, TypeScript emission and offline consumers, followed by service and helper integration. See the [approved scope #55](https://github.com/1felek/frontspan/issues/55) and [Sprint 3 delivery plan](SPRINT-03.md). The reduced initial import scope does not remove the version-aware IR. OpenAPI 3.x is deferred and requires its own approved compatibility work.
 
 [Linux #57](https://github.com/1felek/frontspan/issues/57) and [Windows #58](https://github.com/1felek/frontspan/issues/58) validator isolation are prerequisites for general MVP availability, not for starting codegen. Package publishing, application compatibility and pilot evidence remain separate gates.
 

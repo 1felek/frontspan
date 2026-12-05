@@ -1,6 +1,6 @@
 # Sprint 3 — Deterministic code generation
 
-Status: Active. [#55](https://github.com/1felek/frontspan/issues/55) holds the approved scope, private handoff and live assignments. This implementation snapshot is anchored to main `5926543b9c293495783d846eba1fd2ecf5622f91` (2026-12-04). Issue comments and verified merged PRs remain authoritative for subsequent progress.
+Status: Complete within the verified subset at main `3aeef17eec0e97cb0b45a63c7d24ede334f4abc3`. [#55](https://github.com/1felek/frontspan/issues/55) holds the approved scope and handoff; the [exit report](../testing/SPRINT-03-EXIT.md) records the exact evidence. The [prior implementation snapshot](https://github.com/1felek/frontspan/blob/cee22742ea0f5e270540732c96896a3905287175/docs/planning/SPRINT-03.md) is preserved at PR #71.
 
 ## Entry evidence
 
@@ -10,26 +10,22 @@ Status: Active. [#55](https://github.com/1felek/frontspan/issues/55) holds the a
 
 ## Work packages
 
-| Issue                                                | Owner   | Slice                                          | Snapshot status                                                                                 |
-| ---------------------------------------------------- | ------- | ---------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| [#60](https://github.com/1felek/frontspan/issues/60) | A       | Planner and artifact finalizer                 | Merged and closed                                                                               |
-| [#61](https://github.com/1felek/frontspan/issues/61) | B       | Types and barrels                              | Implementation reported; scoped PR pending                                                      |
-| [#62](https://github.com/1felek/frontspan/issues/62) | C       | Independent fixtures and consumer expectations | Recursive negative assertion corrected and verified in a disposable snapshot; scoped PR pending |
-| [#63](https://github.com/1felek/frontspan/issues/63) | A       | Early actual generated consumer                | Pre-merge replay passed 6/6 on both Node pins; merged deliveries and final acceptance pending   |
-| [#64](https://github.com/1felek/frontspan/issues/64) | A       | Minimal native Fetch runtime                   | Contract approved; implementation pending                                                       |
-| [#65](https://github.com/1felek/frontspan/issues/65) | B       | Typed service emitter                          | Requires approved runtime/types and real integration                                            |
-| [#66](https://github.com/1felek/frontspan/issues/66) | C       | Zod schemas                                    | Exact dependency approved; sequencing/metadata coordination pending                             |
-| [#67](https://github.com/1felek/frontspan/issues/67) | C       | TanStack Query helpers                         | Exact graph approved; service/validation integration gates remain                               |
-| [#68](https://github.com/1felek/frontspan/issues/68) | A, B, C | Real importer-to-consumer exit                 | Pending verified slices                                                                         |
+| Issue                                                | Owner   | Slice                                          | Delivery                                           |
+| ---------------------------------------------------- | ------- | ---------------------------------------------- | -------------------------------------------------- |
+| [#60](https://github.com/1felek/frontspan/issues/60) | A       | Planner and artifact finalizer                 | [#69](https://github.com/1felek/frontspan/pull/69) |
+| [#61](https://github.com/1felek/frontspan/issues/61) | B       | Types and barrels                              | [#73](https://github.com/1felek/frontspan/pull/73) |
+| [#62](https://github.com/1felek/frontspan/issues/62) | C       | Independent fixtures and consumer expectations | [#72](https://github.com/1felek/frontspan/pull/72) |
+| [#63](https://github.com/1felek/frontspan/issues/63) | A       | Early actual generated consumer                | [#74](https://github.com/1felek/frontspan/pull/74) |
+| [#64](https://github.com/1felek/frontspan/issues/64) | A       | Minimal native Fetch runtime                   | [#75](https://github.com/1felek/frontspan/pull/75) |
+| [#65](https://github.com/1felek/frontspan/issues/65) | B       | Typed service emitter                          | [#76](https://github.com/1felek/frontspan/pull/76) |
+| [#66](https://github.com/1felek/frontspan/issues/66) | C       | Zod schemas                                    | [#77](https://github.com/1felek/frontspan/pull/77) |
+| [#67](https://github.com/1felek/frontspan/issues/67) | C       | TanStack Query helpers                         | [#79](https://github.com/1felek/frontspan/pull/79) |
+| [#68](https://github.com/1felek/frontspan/issues/68) | A, B, C | Real importer-to-consumer exit                 | [#78](https://github.com/1felek/frontspan/pull/78) |
 
-## Early milestone and boundaries
-
-Generate from independently authored selected IR, compare allocated paths and exports, compile actual emitted TypeScript using the pinned compiler, and run an offline consumer. Test deterministic output under supported semantic reorder, recursion, absence versus null, omitted unselected models, and terminal diagnostics without partial artifacts. The recorded #63 disposable replay with networking denied passed six cases on each of macOS Node 24.22.3 and 26.13.1, including both minimal and recursive consumers and four terminal no-stage cases. The emitter and fixtures must still merge and the gate must be rerun from those deliveries; this is not native #63 CI or service, validation or React hook runtime evidence. This milestone does not require Fetch, Zod or TanStack Query.
-
-The #64 contract is approved for the documented credential-free public-direct HTTPS, identity-mapping subset with mandatory validation and fixed limits. It is not an implemented or published runtime. The #66 Zod `4.6.7` and #67 React Query `5.108.4` exact reviewed graphs are approved for the documented test/generated-consumer boundary; they are not yet adopted on the snapshot main. Agent A coordinates metadata and lockfile edit windows. No general React/Next.js or mounted-hook compatibility claim follows from a typecheck or QueryClient test.
+All deliveries are merged and the corresponding issues are closed. The six-case #63 offline TypeScript milestone, the real importer matrix, and the synthetic runtime matrix are distinct evidence. The private public-direct Fetch slice and approved Zod/Query graphs do not certify a browser, Next.js or mounted React hooks.
 
 ## Exit and non-goals
 
-Use the real supported importer and effective generation settings, plan and emit twice, compare final bytes/digests, compile and execute a representative consumer, and report the exact positive/negative and skipped matrix. Runtime and helper slices must meet their own acceptance criteria; any deferral needs an explicit maintainer decision, not a silent pass.
+The [exit report](../testing/SPRINT-03-EXIT.md) records the original Swagger JSON/YAML matrix and a separate admitted public-direct contract, both through real macOS import, repeated generation and execution. The [Sprint 4 proposal](SPRINT-04-PROPOSAL.md) remains unapproved and inactive.
 
 No new dialect research, remote import, sync/apply engine, Studio, proxy/auth, publishing or deployment in this sprint. Linux [#57](https://github.com/1felek/frontspan/issues/57) and Windows [#58](https://github.com/1felek/frontspan/issues/58) remain general MVP availability prerequisites, not blockers for synthetic codegen. Follow the [delegated development policy](AUTONOMOUS-DEVELOPMENT.md) and issue-specific approval gates.
