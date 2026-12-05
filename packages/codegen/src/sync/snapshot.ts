@@ -100,7 +100,54 @@ function transport(
   );
 }
 
-function selectable(operation: SourceOperation) {
+// Swagger non-body parameters use the normalizer's legacy schema projection:
+// explicit scalar or array type, with items and literal constraints; no compositions.
+function wireShape(
+  node: SchemaNode | undefined,
+  allowArray: boolean,
+  schemas: ResourceSnapshot["schemas"],
+): boolean {
+  if (
+    !node?.types?.length ||
+    node.ref ||
+    node.allOf ||
+    node.anyOf ||
+    node.oneOf ||
+    node.booleanSchema !== undefined
+  )
+    return false;
+  const types = node.types.filter((type) => type !== "null");
+  if (
+    node.types.includes("null") &&
+    (node.enum === undefined || node.enum.includes(null))
+  )
+    return false;
+  const type = types[0];
+  if (type === "array") {
+    return (
+      allowArray &&
+      ((node.enum !== undefined &&
+        node.enum.every(
+          (value) =>
+            Array.isArray(value) &&
+            value.every((item) => item !== null && typeof item !== "object"),
+        )) ||
+        (node.items !== undefined &&
+          wireShape(own(schemas, node.items), false, schemas)))
+    );
+  }
+  return (
+    type === "string" ||
+    type === "number" ||
+    type === "integer" ||
+    type === "boolean"
+  );
+}
+
+function selectable(
+  operation: SourceOperation,
+  schemas: ResourceSnapshot["schemas"],
+) {
   const media = [
     ...(operation.request?.media ?? []),
     ...operation.responses.flatMap((r) => r.media),
@@ -112,10 +159,12 @@ function selectable(operation: SourceOperation) {
         entry.schema !== undefined &&
         mediaIdentity(entry.contentType)?.base !== "text/event-stream",
     ) &&
-    operation.parameters.every((p) =>
-      p.in === "query"
-        ? p.style === "form"
-        : p.style === "simple" && !p.explode,
+    operation.parameters.every(
+      (p) =>
+        (p.in === "query"
+          ? p.style === "form"
+          : p.style === "simple" && !p.explode) &&
+        wireShape(own(schemas, p.schema), p.in === "query", schemas),
     )
   );
 }
@@ -210,7 +259,7 @@ function graph(snapshot: ResourceSnapshot) {
       blocked.has(operation.id) ||
       id !== endpoint.id ||
       endpoint.source.resourceId !== resource ||
-      !selectable(operation) ||
+      !selectable(operation, schemas) ||
       !operationMatches(endpoint, operation)
     )
       return;

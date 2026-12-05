@@ -67,9 +67,10 @@ const pointer = (value: unknown) =>
   value === "" ||
   (text(value) && value.startsWith("/") && !/~(?![01])/u.test(value));
 const token = match(/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/u);
-const basePath = match(
-  /^\/(?:[A-Za-z0-9_~-][A-Za-z0-9._~-]*(?:\/[A-Za-z0-9_~-][A-Za-z0-9._~-]*)*\/?)?$/u,
-);
+const basePath = (value: unknown) =>
+  str(value) &&
+  /^\/(?:[A-Za-z0-9._~-]+(?:\/[A-Za-z0-9._~-]+)*\/?)?$/u.test(value) &&
+  !value.split("/").some((part) => part === "." || part === "..");
 
 // Mirror the identity rules of the normalized Swagger media view. Parse only
 // wire labels, never schema text, and keep the original spelling for evidence.

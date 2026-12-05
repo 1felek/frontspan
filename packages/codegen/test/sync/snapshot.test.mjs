@@ -243,3 +243,62 @@ it.each([
   value.schemas[item].types = types;
   fail(bytes(value), "SNAPSHOT_INVALID");
 });
+
+it.each([
+  { location: "query", types: ["null", "string"] },
+  { location: "path", types: ["array"] },
+])(
+  "rejects unsupported parameter wire shapes even when not marked blocked: %j",
+  ({ location, types }) => {
+    const value = fixture();
+    const pointer = "/paths/~1items/get/parameters/0";
+    const id = JSON.stringify([resource, "root", pointer]);
+    const origin = {
+      resourceId: resource,
+      documentId: "root",
+      pointer,
+      sourceVersion: "2.0",
+    };
+    value.schemas[id] = {
+      id,
+      origin,
+      types,
+      ...(location === "path" ? { items: item } : {}),
+    };
+    const path = location === "path" ? "/items/{key}" : "/items";
+    const operationId = JSON.stringify([resource, "GET", path]);
+    const parameters = [
+      {
+        name: "key",
+        in: location,
+        required: location === "path",
+        schema: id,
+        style: location === "path" ? "simple" : "form",
+        explode: false,
+        allowReserved: false,
+        origin,
+      },
+    ];
+    const operation = value.source.operations[op];
+    delete value.source.operations[op];
+    value.source.operations[operationId] = {
+      ...operation,
+      id: operationId,
+      path,
+      parameters,
+    };
+    value.endpoints[endpoint].source.operationId = operationId;
+    value.endpoints[endpoint].parameters = parameters;
+    fail(bytes(value), "SNAPSHOT_INVALID");
+    delete value.endpoints[endpoint];
+    pass(verifySnapshot(resource, bytes(value)));
+  },
+);
+
+it("allows ordinary dot-prefixed base segments, but not traversal", () => {
+  const value = fixture();
+  value.basePath = "/.well-known";
+  pass(verifySnapshot(resource, bytes(value)));
+  value.basePath = "/.well-known/../";
+  fail(bytes(value), "SNAPSHOT_INVALID");
+});
