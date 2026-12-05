@@ -11,6 +11,10 @@ import { Problems } from "../internal/validation.js";
 import { canonicalJson } from "../plan/canonical.js";
 import { planGeneration } from "../plan/index.js";
 import { renderQueryGeneration, type QuerySelection } from "../query/index.js";
+import {
+  renderSchemaGeneration,
+  renderValidatedServiceGeneration,
+} from "../schemas/generate.js";
 import type { DirectServiceAuthority } from "../services/admission.js";
 import { renderServiceGeneration } from "../services/generate.js";
 import { emitTypeArtifacts } from "../types/index.js";
@@ -24,9 +28,9 @@ import { byteDigest, snapshotUtf8 } from "./snapshot-bytes.mjs";
 import { verifySnapshot, type VerifiedSnapshot } from "./snapshot.js";
 
 type GenerationProfile =
-  | Readonly<{ mode: "types" }>
+  | Readonly<{ mode: "types" | "schemas" }>
   | Readonly<{
-      mode: "services";
+      mode: "services" | "validated-services";
       endpointIds: readonly string[];
       authority: DirectServiceAuthority;
     }>
@@ -122,6 +126,14 @@ function render(
       profile.endpointIds,
       profile.authority,
     );
+  if (profile.mode === "validated-services")
+    return renderValidatedServiceGeneration(
+      input,
+      profile.endpointIds,
+      profile.authority,
+    );
+  if (profile.mode === "schemas") return renderSchemaGeneration(input);
+  if (profile.mode !== "types") return failed("SYNC_GENERATION_INVALID");
   const planned = planGeneration(input);
   if (!planned.ok) return planned;
   const plan = planned.value;
@@ -149,12 +161,14 @@ export function regeneratePinned(
   }
   if (!parsed.ok) return parsed;
   const { lock, digest: lockDigest } = parsed.value;
+  const authority =
+    "authority" in settings.profile ? settings.profile.authority : undefined;
   if (!equal(lock.toolchain, settings.toolchain))
     return failed("SYNC_TOOLCHAIN_MISMATCH");
   if (
     settings.policyDigest !== lock.policyDigest ||
-    (settings.profile.mode !== "types" &&
-      settings.profile.authority.policyDigest !== settings.policyDigest)
+    (authority !== undefined &&
+      authority.policyDigest !== settings.policyDigest)
   )
     return failed("SYNC_POLICY_MISMATCH");
   if (!sha.test(settings.configDigest))
@@ -187,11 +201,7 @@ export function regeneratePinned(
       schemas.set(id, schema);
     for (const [id, endpoint] of Object.entries(selectedIR.endpoints)) {
       if (endpoints.has(id)) return failed("SYNC_EXPOSED_MISMATCH");
-      if (
-        settings.profile.mode !== "types" &&
-        settings.profile.authority.admissions.has(id) &&
-        snapshot.basePath !== "/"
-      )
+      if (authority?.admissions.has(id) && snapshot.basePath !== "/")
         return failed("SYNC_GENERATION_INVALID");
       endpoints.set(id, endpoint);
       endpointPins.set(id, pins[id]);

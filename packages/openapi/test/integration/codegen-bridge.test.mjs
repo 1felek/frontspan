@@ -137,9 +137,19 @@ function stageProject(root, variant) {
   let bytes = readFileSync(
     new URL(name, runtime ? runtimeContracts : contracts),
   );
-  if (["reordered", "invalid-document", "empty-success"].includes(variant)) {
+  if (
+    [
+      "reordered",
+      "invalid-document",
+      "empty-success",
+      "eligible-annotated-json",
+    ].includes(variant)
+  ) {
     const document = JSON.parse(bytes.toString("utf8"));
     if (variant === "invalid-document") delete document.info;
+    if (variant === "eligible-annotated-json")
+      document.definitions.Widget.description =
+        "Synthetic annotation must not be pinned or emitted by replay.";
     if (variant === "empty-success")
       delete document.paths["/catalog/items/{itemId}"].get.responses["200"]
         .schema;
@@ -336,6 +346,8 @@ test.skipIf(process.env.FRONTSPAN_S3_CODEGEN_BRIDGE !== "1")(
             "empty-success",
           ]
         : ["unavailable"];
+      if (ready && process.env.FRONTSPAN_S4_SNAPSHOT_BRIDGE === "1")
+        matrix.push("eligible-annotated-json");
       const rows = {};
       for (const variant of matrix) {
         const root = realpathSync.native(

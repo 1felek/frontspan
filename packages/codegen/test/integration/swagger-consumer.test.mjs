@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -12,9 +13,17 @@ import { finalizeArtifacts } from "../../src/artifacts/index.js";
 import { planGeneration } from "../../src/plan/index.js";
 import { generateDirectServices } from "../../src/services/generate.js";
 import { directOperationDigest } from "../../src/services/admission.js";
+import {
+  regeneratePinned,
+  verifyArtifactBytes,
+} from "../../src/sync/regenerate.js";
 import { verifySnapshot } from "../../src/sync/snapshot.js";
 import { emitTypeArtifacts } from "../../src/types/index.js";
-import { bytes as snapshotBytes } from "../sync/snapshot-fixture.mjs";
+import {
+  bytes as snapshotBytes,
+  canonical,
+  digest,
+} from "../sync/snapshot-fixture.mjs";
 import { runConsumer } from "./run-consumer.mjs";
 import { verifyEligible } from "./eligible-swagger.mjs";
 
@@ -282,6 +291,82 @@ test(
       );
       expect(verified.selectedIR.sources).toEqual(input.ir.sources);
     }
+    const annotated = pass(first["eligible-annotated-json"]);
+    const anno =
+      "Synthetic annotation must not be pinned or emitted by replay.";
+    expect(
+      generate(annotated).value.some(({ content }) => content.includes(anno)),
+    ).toBe(true);
+    const snapshot = snapshotBytes(annotated.snapshot);
+    expect(snapshot.toString()).not.toContain(anno);
+    const { selectedIR, resourcePin, endpointPins } = pass(
+      verifySnapshot("catalog-order", snapshot),
+    );
+    const sanitized = generate({
+      ir: selectedIR,
+      generatedRoot: annotated.generatedRoot,
+    });
+    expect(sanitized.value.some(({ content }) => content.includes(anno))).toBe(
+      false,
+    );
+    const toolchain = {
+      emitter: "0.0.0",
+      formatter: "3.10.1",
+      frontspan: "0.0.0",
+      parser: "1.18.1",
+    };
+    const settings = {
+      configDigest: digest("synthetic reviewed config"),
+      generatedRoot: annotated.generatedRoot,
+      policyDigest: digest("synthetic public policy"),
+      toolchain,
+      profile: { mode: "types" },
+    };
+    const lock = {
+      lockVersion: 1,
+      irVersion: 1,
+      configSchemaVersion: 1,
+      toolchain,
+      policyDigest: settings.policyDigest,
+      resources: { "catalog-order": resourcePin },
+      endpoints: endpointPins,
+      generationInputDigest: digest(
+        canonical({
+          version: 1,
+          configDigest: settings.configDigest,
+          generatedRoot: settings.generatedRoot,
+          policyDigest: settings.policyDigest,
+          toolchain,
+          planInputDigest: sanitized.plan.inputDigest,
+        }),
+      ),
+      artifacts: Object.fromEntries(
+        sanitized.value.map(({ path, kind, owners, content }) => [
+          path,
+          {
+            kind,
+            owners: owners.toSorted(([ak, av], [bk, bv]) =>
+              ak < bk || (ak === bk && av < bv) ? -1 : 1,
+            ),
+            digest: digest(content),
+          },
+        ]),
+      ),
+    };
+    const held = new Map([["catalog-order", snapshot]]);
+    const fresh = pass(regeneratePinned(snapshotBytes(lock), held, settings));
+    expect(fresh.artifacts).toEqual(sanitized.value);
+    pass(
+      verifyArtifactBytes(
+        fresh.lock,
+        new Map(
+          sanitized.value.map(({ path, content }) => [
+            path,
+            Buffer.from(content),
+          ]),
+        ),
+      ),
+    );
     expect(eligibleJson.ir.sources["catalog-order"].documentDigest).not.toBe(
       eligibleYaml.ir.sources["catalog-order"].documentDigest,
     );

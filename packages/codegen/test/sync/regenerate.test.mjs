@@ -1,6 +1,14 @@
 import { Buffer } from "node:buffer";
 import { expect, it, vi } from "vitest";
 import { finalizeArtifacts } from "../../src/artifacts/index.js";
+import {
+  addSchemaArtifacts,
+  planSchemaGeneration,
+} from "../../src/plan/schemas.js";
+import {
+  generateSchemas,
+  generateValidatedDirectServices,
+} from "../../src/schemas/generate.js";
 import { planDirectServices, planGeneration } from "../../src/plan/index.js";
 import {
   generateQueryHelpers,
@@ -51,6 +59,9 @@ function baseline(mode = "types", value = fixture()) {
     artifacts = pass(
       finalizeArtifacts(base, pass(emitTypeArtifacts(input, base))),
     );
+  } else if (mode === "schemas") {
+    plan = pass(planSchemaGeneration(input)).plan;
+    artifacts = pass(generateSchemas(input));
   } else {
     const authority = {
       policyDigest: settings.policyDigest,
@@ -83,6 +94,14 @@ function baseline(mode = "types", value = fixture()) {
       settings.profile = { mode, endpointIds, authority };
       plan = pass(planDirectServices(input, endpointIds, authority)).plan;
       artifacts = pass(generateDirectServices(input, endpointIds, authority));
+    } else if (mode === "validated-services") {
+      const endpointIds = [endpoint];
+      settings.profile = { mode, endpointIds, authority };
+      const direct = pass(planDirectServices(input, endpointIds, authority));
+      plan = pass(addSchemaArtifacts(input, direct.plan)).plan;
+      artifacts = pass(
+        generateValidatedDirectServices(input, endpointIds, authority),
+      );
     } else {
       const selections = [{ endpointId: endpoint, keySafeParameters: [] }];
       settings.profile = { mode, selections, authority };
@@ -136,7 +155,7 @@ function fails(result, code) {
   expect(result).not.toHaveProperty("value");
 }
 
-it.each(["types", "services", "query"])(
+it.each(["types", "schemas", "services", "validated-services", "query"])(
   "reproduces exact finalized %s artifacts offline",
   (mode) => {
     const { lock, settings, snapshots, artifacts } = baseline(mode);
