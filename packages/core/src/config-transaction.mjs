@@ -408,17 +408,20 @@ async function stage(c, j) {
   );
   return true;
 }
-async function replace(c, id, e, from, to) {
-  const path = scratch(id);
-  const bytes = Buffer.from(e[to]);
-  await create(c, path, bytes, e.mode, e.gid);
+async function stageImage(c, path, bytes, permissions, gid) {
+  await create(c, path, bytes, permissions, gid);
   const staged = await read(c, path, maxFile);
   check(
     staged.bytes.equals(bytes) &&
-      mode(staged.s) === e.mode &&
-      Number(staged.s.gid) === e.gid,
+      mode(staged.s) === permissions &&
+      Number(staged.s.gid) === gid,
     "TX_CONFLICT",
   );
+  return staged.s;
+}
+async function replace(c, id, e, from, to) {
+  const path = scratch(id);
+  await stageImage(c, path, Buffer.from(e[to]), e.mode, e.gid);
   check((await state(c, e)) === from, "TX_CONFLICT");
   await rename(location(c, path), location(c, e.file));
   await syncDir(c, dirname(e.file));
@@ -591,3 +594,59 @@ export function recoverTransaction(projectRoot, receipt, expectedStateDigest) {
     }
   });
 }
+
+// Internal foundation shared by the two distinct journal protocols. Do not
+// re-export these from a package entry point; callers supply checked paths.
+async function appendLock(c, observed, bytes) {
+  const h = await open(
+    location(c, lock),
+    fs.O_WRONLY | fs.O_APPEND | fs.O_NOFOLLOW | fs.O_NONBLOCK,
+  );
+  try {
+    const current = await inspect(c, lock);
+    const opened = await h.stat({ bigint: true });
+    for (const s of [current, opened]) {
+      regular(s);
+      check(
+        same(observed, s) &&
+          observed.ctimeNs === s.ctimeNs &&
+          observed.size === s.size,
+        "TX_MANUAL",
+      );
+    }
+    await h.writeFile(bytes);
+    await h.sync();
+  } finally {
+    await h.close();
+  }
+}
+
+export {
+  active,
+  appendLock,
+  check,
+  context,
+  create,
+  digest,
+  guard,
+  hash,
+  host,
+  inactive,
+  inspect,
+  location,
+  lock,
+  maxFile,
+  maxJournal,
+  maxTotal,
+  mode,
+  read,
+  redact,
+  same,
+  session,
+  stageImage,
+  storage,
+  store,
+  syncDir,
+  TransactionError,
+  uuid,
+};

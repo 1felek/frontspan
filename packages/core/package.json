@@ -27,6 +27,14 @@
         "import": "./dist/writer-api.js"
       }
     },
+    "./sync-transaction": {
+      "node": {
+        "import": {
+          "types": "./dist/sync-transaction-api.d.ts",
+          "default": "./dist/sync-transaction-api.js"
+        }
+      }
+    },
     "./strict-json": {
       "node": {
         "import": {

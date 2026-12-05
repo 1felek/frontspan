@@ -202,7 +202,9 @@ function smokeWriter(dir) {
       'import * as core from "@frontspan/core";',
       "// @ts-expect-error -- The writer has no browser/default export condition.",
       'import * as writer from "@frontspan/core/config-writer";',
-      "void [core, writer];",
+      "// @ts-expect-error -- Sync transactions have no browser/default export condition.",
+      'import * as sync from "@frontspan/core/sync-transaction";',
+      "void [core, writer, sync];",
     ].join("\n"),
   );
   run(
@@ -303,7 +305,12 @@ try {
   const files = pack.files.map(({ path }) => path);
   assert(files.includes("dist/index.js"), "packed JS entry point is missing");
   assert(files.includes("dist/index.d.ts"), "packed declarations are missing");
-  for (const file of ["dist/writer-api.js", "dist/writer-api.d.ts"]) {
+  for (const file of [
+    "dist/writer-api.js",
+    "dist/writer-api.d.ts",
+    "dist/sync-transaction-api.js",
+    "dist/sync-transaction-api.d.ts",
+  ]) {
     assert(files.includes(file), `missing packed writer file: ${file}`);
   }
   assert(!files.some((file) => file.startsWith("src/")), "source was packed");
@@ -347,10 +354,14 @@ try {
   const consumer = `
     import assert from "node:assert/strict";
     import * as core from "@frontspan/core";
+    import * as sync from "@frontspan/core/sync-transaction";
+    import { createRequire } from "node:module";
     import { loadConfig, loadEffectiveConfig } from "@frontspan/core/config";
     import schema from "@frontspan/core/schemas/root.schema.json" with { type: "json" };
     assert.deepEqual(Object.keys(core), []);
-    for (const file of ["config-writer.js", "config-transaction.mjs", "config-io.mjs"]) {
+    assert.deepEqual(Object.keys(sync), ["applySyncPlan", "applySyncRecovery", "prepareSyncApply", "previewSyncRecovery"]);
+    assert.throws(() => createRequire(import.meta.url)("@frontspan/core/sync-transaction"), {code:"ERR_PACKAGE_PATH_NOT_EXPORTED"});
+    for (const file of ["config-writer.js", "config-transaction.mjs", "config-io.mjs", "sync-transaction-api.js", "sync-journal.mjs"]) {
       await assert.rejects(import("@frontspan/core/dist/" + file), { code: "ERR_PACKAGE_PATH_NOT_EXPORTED" });
     }
     assert.equal(schema.properties.schemaVersion.const, 1);
