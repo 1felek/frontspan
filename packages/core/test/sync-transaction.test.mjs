@@ -337,16 +337,138 @@ test("refuses portable aliases and changed target-parent identity", async () => 
     });
 });
 
-test("recovers after a separate process is killed at the verified pre-baseline cut", async () =>
-  fixture(async ({ root, at, before, entries }) => {
-    const moduleUrl = new URL("../src/sync-journal.mjs", import.meta.url).href;
-    const source = `import {prepareSyncTransaction,applySyncTransaction} from ${JSON.stringify(moduleUrl)};
-    process.once("message", async ({root,entries}) => {
-      const receipt = await prepareSyncTransaction(root, entries, () => true, undefined, () => {
+test.each([false, true])(
+  "recovers from SIGKILL before commit, baseline already replaced: %s",
+  async (pastBaseline) =>
+    fixture(async ({ root, at, before, after, entries }) => {
+      const moduleUrl = new URL("../src/sync-journal.mjs", import.meta.url)
+        .href;
+      const source = `import {prepareSyncTransaction,applySyncTransaction} from ${JSON.stringify(moduleUrl)};
+    process.once("message", async ({root,entries,pastBaseline}) => {
+      const cut = () => {
         process.on("message", () => {});
         process.send(receipt);
         return new Promise(() => {});
+      };
+      const receipt = await prepareSyncTransaction(root, entries, () => true, pastBaseline ? cut : undefined, pastBaseline ? undefined : cut);
+      await applySyncTransaction(root,receipt);
+    });`;
+      const child = spawn(
+        process.execPath,
+        ["--input-type=module", "--eval", source],
+        { stdio: ["ignore", "ignore", "inherit", "ipc"] },
+      );
+      const exit = once(child, "exit");
+      const message = once(child, "message", {
+        signal: globalThis.AbortSignal.timeout(4000),
       });
+      let receipt;
+      try {
+        child.send({ root, entries, pastBaseline });
+        [receipt] = await message;
+        await expect(
+          previewSyncTransactionRecovery(root, receipt),
+        ).rejects.toMatchObject({ code: "TX_BUSY" });
+        expect(await read(at(baseline))).toBe(pastBaseline ? after : before);
+        expect(await read(at(paths[0]))).toBe(nextText);
+      } finally {
+        child.kill("SIGKILL");
+        expect((await exit)[1]).toBe("SIGKILL");
+      }
+      const preview = await previewSyncTransactionRecovery(root, receipt);
+      expect(preview.action).toBe("rollback");
+      await expect(
+        recoverSyncTransaction(root, receipt, preview.stateDigest),
+      ).resolves.toEqual({ action: "rollback" });
+      expect(await read(at(paths[1]))).toBe(oldText);
+      expect(await read(at(baseline))).toBe(before);
+    }),
+);
+
+test("allows a historical endpoint in the old lock but checks the next selection against current config", async () =>
+  fixture(async ({ root, put, at, evidence, payload, before }) => {
+    const resource = "widgets";
+    const snapshot = "synthetic snapshot bytes\n";
+    const snapshotDigest = digest(snapshot);
+    const pin = {
+      sourceVersion: "2.0",
+      rawDigest: digest("raw"),
+      sourceDigest: digest("source"),
+      snapshotDigest,
+    };
+    await put(
+      "frontspan/resources/widgets.json",
+      JSON.stringify({
+        schemaVersion: 1,
+        id: resource,
+        kind: "http",
+        contract: { kind: "file", path: "contracts/widgets.json" },
+        upstream: { baseUrl: { kind: "env", name: "WIDGETS_URL" } },
+      }),
+    );
+    await put(
+      `frontspan/contracts/.snapshots/${resource}/${snapshotDigest.slice(7)}.json`,
+      snapshot,
+    );
+    const old = JSON.parse(before);
+    const next = JSON.parse(evidence.nextLockText);
+    old.resources[resource] = pin;
+    next.resources[resource] = pin;
+    old.endpoints["widgets.removed"] = {
+      sourceOperationId: '["widgets","GET","/removed"]',
+      exposedDigest: digest("historical"),
+    };
+    const oldLock = canonical(old) + "\n";
+    await put(baseline, oldLock);
+    const current = await inspectRevision(root, options);
+    expect(current.ok).toBe(true);
+    const plan = {
+      ...payload,
+      baseConfigRevision: current.revision,
+      candidateSnapshots: [{ resourceId: resource, snapshotDigest }],
+    };
+    const attempt = (lock) => {
+      const nextLockText = canonical(lock) + "\n";
+      const planText = canonical({
+        ...plan,
+        lock: { oldDigest: digest(oldLock), nextDigest: digest(nextLockText) },
+      });
+      return prepareSyncApply(root, options, digest(planText), () => ({
+        ...evidence,
+        nextLockText,
+        planText,
+      }));
+    };
+    await expect(
+      attempt({ ...next, endpoints: old.endpoints }),
+    ).resolves.toMatchObject({ ok: false });
+    const prepared = await attempt(next);
+    expect(prepared.ok).toBe(true);
+    await expect(applySyncPlan(root, prepared.receipt)).resolves.toMatchObject({
+      ok: true,
+      status: "applied",
+    });
+    expect(JSON.parse(await read(at(baseline))).endpoints).toEqual({});
+  }));
+
+test("published commit survives SIGKILL during cleanup and recovers without undoing", async () =>
+  fixture(async ({ root, at, after, entries }) => {
+    const moduleUrl = new URL("../src/sync-journal.mjs", import.meta.url).href;
+    const source = `import fs from "node:fs/promises";
+    import {syncBuiltinESMExports} from "node:module";
+    const unlink = fs.unlink;
+    fs.unlink = async (path) => {
+      if (path.endsWith(".undo")) {
+        process.send("terminal-cleanup");
+        await new Promise(() => {});
+      }
+      return unlink(path);
+    };
+    syncBuiltinESMExports();
+    const {prepareSyncTransaction,applySyncTransaction} = await import(${JSON.stringify(moduleUrl)});
+    process.on("message", async ({root,entries}) => {
+      const receipt = await prepareSyncTransaction(root, entries, () => true);
+      process.send(receipt);
       await applySyncTransaction(root,receipt);
     });`;
     const child = spawn(
@@ -355,27 +477,97 @@ test("recovers after a separate process is killed at the verified pre-baseline c
       { stdio: ["ignore", "ignore", "inherit", "ipc"] },
     );
     const exit = once(child, "exit");
-    const message = once(child, "message", {
-      signal: globalThis.AbortSignal.timeout(4000),
+    const messages = [];
+    const reached = Promise.withResolvers();
+    child.on("message", (value) => {
+      messages.push(value);
+      if (value === "terminal-cleanup") reached.resolve();
     });
-    let receipt;
     try {
       child.send({ root, entries });
-      [receipt] = await message;
-      await expect(
-        previewSyncTransactionRecovery(root, receipt),
-      ).rejects.toMatchObject({ code: "TX_BUSY" });
-      expect(await read(at(baseline))).toBe(before);
+      await new Promise((resolve, reject) => {
+        const signal = globalThis.AbortSignal.timeout(4000);
+        signal.addEventListener("abort", () => reject(signal.reason), {
+          once: true,
+        });
+        reached.promise.then(resolve, reject);
+      });
+      expect(await read(at(baseline))).toBe(after);
       expect(await read(at(paths[0]))).toBe(nextText);
+      expect(
+        JSON.parse(
+          (await read(at(".cache/frontspan-transactions/project.lock")))
+            .split("\n")
+            .at(-1)
+            .slice(65),
+        ),
+      ).toEqual(["commit", 0]);
     } finally {
       child.kill("SIGKILL");
       expect((await exit)[1]).toBe("SIGKILL");
     }
-    const preview = await previewSyncTransactionRecovery(root, receipt);
-    expect(preview.action).toBe("rollback");
+    const preview = await previewSyncTransactionRecovery(root, messages[0]);
+    expect(preview.action).toBe("cleanup");
     await expect(
-      recoverSyncTransaction(root, receipt, preview.stateDigest),
-    ).resolves.toEqual({ action: "rollback" });
-    expect(await read(at(paths[1]))).toBe(oldText);
+      recoverSyncTransaction(root, messages[0], preview.stateDigest),
+    ).resolves.toEqual({ action: "cleanup" });
+    expect(await read(at(baseline))).toBe(after);
+    expect(await read(at(paths[2]))).toBe(nextText);
+    await expect(lstat(at(paths[1]))).rejects.toMatchObject({ code: "ENOENT" });
+  }));
+
+test("rejects prospective snapshot bytes that fit alone but exceed the complete Core read budget", async () =>
+  fixture(async ({ root, at, put, evidence, payload, before }) => {
+    const size = 256 * 1024;
+    const lock = JSON.parse(evidence.nextLockText);
+    const pins = [];
+    for (let n = 0; n < 32; n++) {
+      const resourceId = `fixture-${String(n).padStart(2, "0")}`;
+      const snapshot = String(n).padEnd(size, "x");
+      const snapshotDigest = digest(snapshot);
+      await put(
+        `frontspan/resources/${resourceId}.json`,
+        JSON.stringify({
+          schemaVersion: 1,
+          id: resourceId,
+          kind: "http",
+          contract: { kind: "file", path: `contracts/${resourceId}.json` },
+          upstream: { baseUrl: { kind: "env", name: "SYNTHETIC_URL" } },
+        }),
+      );
+      await put(
+        `frontspan/contracts/.snapshots/${resourceId}/${snapshotDigest.slice(7)}.json`,
+        snapshot,
+      );
+      lock.resources[resourceId] = {
+        sourceVersion: "2.0",
+        rawDigest: digest("raw"),
+        sourceDigest: digest("source"),
+        snapshotDigest,
+      };
+      pins.push({ resourceId, snapshotDigest });
+    }
+    const revision = await inspectRevision(root, options);
+    expect(revision.ok).toBe(true);
+    const attempt = (candidateSnapshots) => {
+      const nextLockText = canonical(lock) + "\n";
+      const planText = canonical({
+        ...payload,
+        baseConfigRevision: revision.revision,
+        candidateSnapshots,
+        lock: { oldDigest: digest(before), nextDigest: digest(nextLockText) },
+      });
+      return prepareSyncApply(root, options, digest(planText), () => ({
+        ...evidence,
+        nextLockText,
+        planText,
+      }));
+    };
+    await expect(attempt(pins)).resolves.toMatchObject({ ok: false });
     expect(await read(at(baseline))).toBe(before);
+    await expect(lstat(at(".cache"))).rejects.toMatchObject({ code: "ENOENT" });
+    delete lock.resources[pins.at(-1).resourceId];
+    await expect(attempt(pins.slice(0, -1))).resolves.toMatchObject({
+      ok: true,
+    });
   }));

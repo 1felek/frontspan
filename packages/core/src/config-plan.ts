@@ -352,6 +352,7 @@ async function capture(
         [...hashes.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
       ])
     : undefined;
+  const authoredBytes = bytes;
   await snapshotState(project, config, read);
   const docs = Object.freeze(
     documents(config).map((d) =>
@@ -383,6 +384,7 @@ async function capture(
     config,
     docs,
     syncAuthoredRevision,
+    authoredBytes,
     revision: revisionFor(new Map()),
     revisionFor,
     files,
@@ -406,7 +408,8 @@ export async function captureSyncConfig(
   return {
     config: state.config,
     revision: state.revision,
-    authoredRevision: state.syncAuthoredRevision,
+    authoredRevision: state.syncAuthoredRevision!,
+    authoredBytes: state.authoredBytes,
     project,
   };
 }

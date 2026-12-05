@@ -24,6 +24,8 @@ const store = "frontspan/contracts/.snapshots";
 const sha = /^sha256:[a-f0-9]{64}$/u;
 const slug = /^[a-z][a-z0-9-]{0,62}$/u;
 const semver = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/u;
+const method = /^(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)$/u;
+const endpointId = /^[a-z][a-z0-9-]{0,62}\.[a-z][a-z0-9-]{0,62}$/u;
 const severity = ["metadata-only", "compatible", "review-required", "breaking"];
 const hash = (text: string) => sha256Digest(encodeUtf8(text));
 const fold = (value: string) =>
@@ -117,7 +119,11 @@ function projectPath(value: unknown): string {
   );
   return path;
 }
-function lock(textBytes: string, { config }: Capture) {
+function lock(
+  textBytes: string,
+  { config }: Capture,
+  currentSelection: boolean,
+) {
   const data = row(
     exact(textBytes, true, MAX_FILE_BYTES),
     "lockVersion",
@@ -159,19 +165,33 @@ function lock(textBytes: string, { config }: Capture) {
     for (const key of ["rawDigest", "sourceDigest", "snapshotDigest"])
       text(pin[key], sha);
   }
-  requireEvidence(Object.keys(endpoints).length === config.endpoints.length);
-  for (const { value } of config.endpoints) {
-    const pin = row(endpoints[value.id], "sourceOperationId", "exposedDigest");
+  for (const [id, value] of Object.entries(endpoints)) {
+    requireEvidence(endpointId.test(id));
+    const pin = row(value, "sourceOperationId", "exposedDigest");
+    const operation = text(pin.sourceOperationId);
+    const parts = list(parseStrictJson(operation));
     requireEvidence(
-      Object.hasOwn(resources, value.resourceId) &&
+      parts.length === 3 &&
+        Object.hasOwn(resources, text(parts[0], slug)) &&
+        method.test(text(parts[1])) &&
+        /^\/(?!\/)[^?#\\\p{Cc}]*$/u.test(text(parts[2])) &&
+        JSON.stringify(parts) === operation,
+    );
+    text(pin.exposedDigest, sha);
+  }
+  if (currentSelection) {
+    requireEvidence(Object.keys(endpoints).length === config.endpoints.length);
+    for (const { value } of config.endpoints) {
+      const pin = map(endpoints[value.id]);
+      requireEvidence(
         pin.sourceOperationId ===
           JSON.stringify([
             value.resourceId,
             value.source.method,
             value.source.path,
           ]),
-    );
-    text(pin.exposedDigest, sha);
+      );
+    }
   }
   for (const value of Object.values(artifacts)) {
     const pin = row(value, "kind", "owners", "digest");
@@ -209,11 +229,16 @@ function lock(textBytes: string, { config }: Capture) {
   return { data, artifacts, resources };
 }
 
-async function verifiedSnapshots(current: Capture, resources: Row) {
+async function verifiedSnapshots(
+  current: Capture,
+  resources: Row,
+  lockBytes: number,
+) {
   const pins: Row[] = [];
   const reader = await openProject(current.project.root);
   requireEvidence(reader.identity === current.project.identity);
-  let total = 0;
+  let total = current.authoredBytes + lockBytes;
+  requireEvidence(total <= MAX_TOTAL_BYTES);
   for (const resourceId of Object.keys(resources).sort()) {
     const snapshotDigest = text(map(resources[resourceId]).snapshotDigest, sha);
     const file = `${store}/${resourceId}/${snapshotDigest.slice(7)}.json`;
@@ -261,6 +286,12 @@ function snapshotEvidence(value: SyncPlanEvidence) {
     "planText",
     "nextLockText",
     "nextArtifacts",
+  );
+  requireEvidence(
+    typeof planText === "string" &&
+      planText.length <= 2 * MAX_FILE_BYTES &&
+      typeof nextLockText === "string" &&
+      nextLockText.length <= MAX_FILE_BYTES,
   );
   const output = new Map<string, string>();
   let total = 0;
@@ -334,12 +365,13 @@ async function admit(
   const reader = await openProject(current.project.root);
   requireEvidence(reader.identity === current.project.identity);
   const oldBytes = await reader.readBytes(baseline, true);
+  const next = lock(evidence.nextLockText, current, true);
+  const nextBytes = encodeUtf8(evidence.nextLockText);
   requireEvidence(
     sha256Digest(oldBytes) === text(pair.oldDigest, sha) &&
-      hash(evidence.nextLockText) === text(pair.nextDigest, sha),
+      sha256Digest(nextBytes) === text(pair.nextDigest, sha),
   );
-  const old = lock(decodeUtf8(oldBytes), current),
-    next = lock(evidence.nextLockText, current);
+  const old = lock(decodeUtf8(oldBytes), current, false);
   const generation = row(
     plan.generation,
     "configDigest",
@@ -361,7 +393,7 @@ async function admit(
   requireEvidence(
     sameData(
       plan.candidateSnapshots,
-      await verifiedSnapshots(current, next.resources),
+      await verifiedSnapshots(current, next.resources, nextBytes.length),
     ),
   );
   const pathsUnion = [
@@ -414,6 +446,7 @@ async function admit(
     next: next.resources,
     nextDigest: pair.nextDigest,
     snapshotPins: plan.candidateSnapshots,
+    nextLockSize: nextBytes.length,
   };
 }
 
@@ -454,7 +487,11 @@ export async function prepareSyncApply(
     const prepared = await admit(current, approvedPlanDigest, evidence, opts);
     const verify = async (before: boolean) => {
       const live = await captureSyncConfig(projectRoot, opts);
-      const pins = await verifiedSnapshots(live, prepared.next);
+      const pins = await verifiedSnapshots(
+        live,
+        prepared.next,
+        prepared.nextLockSize,
+      );
       const reader = await openProject(live.project.root);
       requireEvidence(reader.identity === live.project.identity);
       return (
