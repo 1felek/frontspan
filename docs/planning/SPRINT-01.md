@@ -1,6 +1,6 @@
 # Sprint 1 — Foundation engineering
 
-Status: Complete within the foundation scope. Foundation implementation merged (#20–26, including parallel issues #37 and #38). The [#27 integration gate](https://github.com/1felek/frontspan/issues/27) passed on `7296e9f0225da8d5829c9cc1632489d004107b50` and was closed. The [Sprint 2 exit](../testing/SPRINT-02-EXIT.md) and [active Sprint 3](SPRINT-03.md) record later delivery. The evidence below is preserved as the Sprint 1 snapshot, not a statement of current total test counts or importer capabilities.
+Status: Complete within the foundation scope. Foundation implementation merged (#20–26, including parallel issues #37 and #38). The [#27 integration gate](https://github.com/1felek/frontspan/issues/27) passed on `7296e9f0225da8d5829c9cc1632489d004107b50` and was closed. The [Sprint 2 exit](../testing/SPRINT-02-EXIT.md) and [Sprint 3](SPRINT-03.md) record later delivery. The evidence below is preserved as the Sprint 1 snapshot, not a statement of current total test counts or importer capabilities.
 
 | Task                                                         | Issue | Dependencies                                       |
 | ------------------------------------------------------------ | ----- | -------------------------------------------------- |

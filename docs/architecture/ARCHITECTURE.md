@@ -1,8 +1,8 @@
 # Architecture baseline
 
-Status: target architecture, not a claim of complete implementation. Accepted ADRs govern module contracts. Current delivery status is tracked in the [active sprint](../planning/SPRINT-03.md) and [roadmap](../planning/ROADMAP.md).
+Status: target architecture, not a claim of complete implementation. Accepted ADRs govern module contracts. Current delivery status is tracked in the [Sprint 3 exit](../testing/SPRINT-03-EXIT.md) and [roadmap](../planning/ROADMAP.md).
 
-The private `core` and `cli` packages have delivered their foundation scope. The private `openapi` package has a verified offline Swagger 2.0/macOS import-to-selected-IR path, documented in the [Sprint 2 exit](../testing/SPRINT-02-EXIT.md). The private `codegen` planner/finalizer is merged; actual emitters and shared runtime integration are Sprint 3 work. Other package boundaries in the target map are not delivered modules. No public package or deployment is claimed.
+The private `core` and `cli` packages have delivered their foundation scope. The private `openapi` package has a verified offline Swagger 2.0/macOS import-to-selected-IR path, documented in the [Sprint 2 exit](../testing/SPRINT-02-EXIT.md). The private `codegen` package plans and emits in memory, and the private `http` package provides the bounded public-direct Fetch runtime. The exit report records the generated type, service, Zod and Query subset. Other package boundaries in the target map are not delivered modules. No public package or deployment is claimed.
 
 ## Two planes, one project
 

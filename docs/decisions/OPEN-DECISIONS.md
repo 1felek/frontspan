@@ -32,9 +32,9 @@ D-04: [ADR-016](ADR-016-openapi-codegen.md) is narrowed for the initial importer
 
 D-03 and D-05: [ADR-017](ADR-017-config-ir-v1.md) defines configuration and normalized IR v1. The foundation loader, evidence-based presets and configuration revision/recovery foundation are implemented; the supported offline selection pipeline is verified. Broader migration, compatibility, mapping, transport and policy enforcement remain implementation gates.
 
-D-06 and D-07: [ADR-018](ADR-018-codegen-sync-v1.md) defines generation and sync. The private planner/finalizer (#60) is merged; type emission and consumer verification are active. Lock/snapshot schemas, generated-file ownership on disk, sync approval and recovery remain separate later work.
+D-06 and D-07: [ADR-018](ADR-018-codegen-sync-v1.md) defines generation and sync. The private planner, emitters and consumer integration are verified within the [Sprint 3 boundary](../testing/SPRINT-03-EXIT.md). Lock/snapshot schemas, generated-file ownership on disk, sync approval and recovery are in the [unapproved Sprint 4 proposal](../planning/SPRINT-04-PROPOSAL.md).
 
-D-08/D-09/D-11: [ADR-019](ADR-019-http-query-security-v1.md) defines runtime design. The limited #64 Fetch contract and the #66/#67 exact test/consumer dependency proposals have separate recorded approvals; implementation and sensitive-head reviews remain pending. Connection-bound destination enforcement, auth adapter, CI trust root and broader security tests remain open.
+D-08/D-09/D-11: [ADR-019](ADR-019-http-query-security-v1.md) defines runtime design. The limited #64 Fetch runtime and #66/#67 validator and Query generation are delivered under their separate approvals and verified test/consumer boundaries. Connection-bound destination enforcement, auth adapter, CI trust root and broader security tests remain open.
 
 D-02: [ADR-020](ADR-020-cli-studio-v1.md) defines CLI and Studio. The private CLI foundation is delivered; production installation, Studio, packaging, local security and concurrency verification remain open.
 

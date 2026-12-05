@@ -1,6 +1,6 @@
 # Product requirements — Frontspan
 
-Status: product baseline and release targets; implementation is in [Sprint 3](../planning/SPRINT-03.md). Target: enterprise frontend teams, with future validation in an authorized real Next.js project. Public, general-purpose toolkit; private organizational adapters/presets are separate. No industry-specific assumptions. No authorized application pilot or public release is claimed.
+Status: product baseline and release targets; see the [Sprint 3 exit](../testing/SPRINT-03-EXIT.md) for the verified implementation subset. Target: enterprise frontend teams, with future validation in an authorized real Next.js project. Public, general-purpose toolkit; private organizational adapters/presets are separate. No industry-specific assumptions. No authorized application pilot or public release is claimed.
 
 FR-02's initial importer support is limited by the [approved Sprint 2 addendum](../decisions/ADR-017-sprint-02-import-addendum.md) to original Swagger 2.0 JSON/YAML. The verified path is macOS-only and explicit operation selection; broader dialect, selection and host coverage are not implied. The requirements below are targets rather than a completed feature list.
 
