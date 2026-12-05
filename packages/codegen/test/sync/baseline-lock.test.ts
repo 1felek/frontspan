@@ -22,7 +22,8 @@ describe("private baseline lock", () => {
     expect(result).toMatchObject({
       ok: true,
       value: {
-        digest: expect.stringMatching(/^sha256:[a-f0-9]{64}$/u),
+        digest:
+          "sha256:a115a7dd7b6070cd4ac26f9c21302d72d582d1276dbbe03a191da8849a498d09",
         lock: {
           resources: { catalog: { snapshotDigest: d } },
           artifacts: {
@@ -39,6 +40,25 @@ describe("private baseline lock", () => {
       diagnostics: [],
     });
   });
+
+  it("round-trips long canonical operation IDs within the file budget", () => {
+    expect(
+      parseBaselineLock(
+        bytes.replace("/items/{id}", `/items/${"x".repeat(4000)}`),
+      ).ok,
+    ).toBe(true);
+  });
+
+  it.each(["constructor", "prototype", "con", "com1"])(
+    "refuses Core-incompatible resource %s",
+    (id) => {
+      const candidate = bytes
+        .replace('"resources":{"catalog":', `"resources":{"${id}":`)
+        .replace('\\"catalog\\",', `\\"${id}\\",`);
+      expect(parseBaselineLock(candidate).ok).toBe(false);
+      expect(snapshotPath(id, d)).toBeUndefined();
+    },
+  );
 
   it.each(["lockVersion", "irVersion", "configSchemaVersion"])(
     "refuses unknown %s",
@@ -79,6 +99,11 @@ describe("private baseline lock", () => {
       '["endpoint","catalog.read"]',
       '["endpoint","catalog.other"]',
     ],
+    [
+      "owner reorder",
+      '["endpoint","catalog.read"],["schema","item"]',
+      '["schema","item"],["endpoint","catalog.read"]',
+    ],
     ["duplicate owner", '["schema","item"]', '["endpoint","catalog.read"]'],
     ["unknown kind", '"kind":"types"', '"kind":"other"'],
     ["path traversal", path, "../catalog/types.ts"],
@@ -86,7 +111,7 @@ describe("private baseline lock", () => {
     [
       "case alias",
       `"${path}":{`,
-      `"${"src/Generated/catalog/types.ts"}":{"digest":"${d}","kind":"types","owners":[["schema","item"]]},"${path}":{`,
+      `"src/Generated/catalog/types.ts":{"digest":"${d}","kind":"types","owners":[["schema","item"]]},"${path}":{`,
     ],
     [
       "file/directory alias",

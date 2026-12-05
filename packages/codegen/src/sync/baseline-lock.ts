@@ -2,6 +2,8 @@ import type { Outcome, Owner, PlannedArtifact } from "../internal/contracts.js";
 import { sha256, utf8Length } from "../internal/digest.mjs";
 import {
   Problems,
+  compare,
+  portablePath,
   safeGeneratedPath,
   validateArtifactGraph,
 } from "../internal/validation.js";
@@ -13,6 +15,12 @@ const snapshotRoot = "frontspan/contracts/.snapshots";
 const maxLockBytes = 256 * 1024;
 const sha = /^sha256:[a-f0-9]{64}$/u;
 const slug = /^[a-z][a-z0-9-]{0,62}$/u;
+// Core's strict JSON reader rejects these object keys before revision capture.
+const resourceSlug = (id: string) =>
+  slug.test(id) &&
+  portablePath(id) &&
+  id !== "constructor" &&
+  id !== "prototype";
 const endpointId = /^[a-z][a-z0-9-]{0,62}\.[a-z][a-z0-9-]{0,62}$/u;
 const pinnedVersion =
   /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/u;
@@ -99,7 +107,7 @@ function operationRef(
   value: unknown,
   resources: Record<string, unknown>,
 ): boolean {
-  if (typeof value !== "string" || value.length > 2048) return false;
+  if (typeof value !== "string") return false;
   try {
     const parts: unknown = JSON.parse(value);
     if (!Array.isArray(parts) || parts.length !== 3) return false;
@@ -124,7 +132,7 @@ function owners(
   endpoints: Record<string, unknown>,
 ): value is Owner[] {
   if (!Array.isArray(value) || value.length === 0) return false;
-  const seen = new Set<string>();
+  let previous: Owner | undefined;
   for (const owner of value as unknown[]) {
     if (!Array.isArray(owner) || owner.length !== 2) return false;
     const [kind, id]: unknown[] = owner;
@@ -134,9 +142,12 @@ function owners(
     } else if (kind === "domain") {
       if (!slug.test(id)) return false;
     } else if (kind !== "schema" || id.length === 0) return false;
-    const key = JSON.stringify([kind, id]);
-    if (seen.has(key)) return false;
-    seen.add(key);
+    if (
+      previous &&
+      (compare(previous[0], kind) || compare(previous[1], id)) >= 0
+    )
+      return false;
+    previous = [kind, id];
   }
   return true;
 }
@@ -178,7 +189,7 @@ function valid(value: unknown): value is BaselineLock {
     return false;
   for (const [id, resource] of Object.entries(resources)) {
     if (
-      !slug.test(id) ||
+      !resourceSlug(id) ||
       !fields(
         resource,
         "sourceVersion",
@@ -278,7 +289,7 @@ export function snapshotPath(
   resourceId: string,
   digest: string,
 ): string | undefined {
-  if (!slug.test(resourceId) || !sha.test(digest)) return;
+  if (!resourceSlug(resourceId) || !sha.test(digest)) return;
   return `${snapshotRoot}/${resourceId}/${digest.slice(7)}.json`;
 }
 
