@@ -1,24 +1,28 @@
 import { lstat, open } from "node:fs/promises";
 import { Buffer } from "node:buffer";
 import { URL } from "node:url";
+import { TextDecoder } from "node:util";
 
 const assetPath =
   /^assets\/[A-Za-z0-9_-]+-[A-Za-z0-9_-]{8,64}\.(?:js|css|svg|png|woff2)(?![\s\S])/;
 const types = {
   js: "text/javascript; charset=utf-8",
   css: "text/css; charset=utf-8",
-  svg: "image/svg+xml",
+  svg: "image/svg+xml; charset=utf-8",
   png: "image/png",
   woff2: "font/woff2",
 };
 
-function rejectSourceMap(bytes) {
-  // A data-URL source map can disclose sources without making another HTTP request.
-  if (
-    /(?:\/\/[#@]|\/\*[#@])[\t\n\r ]*sourceMappingURL[\t\n\r ]*=/.test(
-      bytes.toString("utf8"),
-    )
-  ) {
+function validateTextAsset(bytes) {
+  // Match what the client receives; embedded maps can expose sources without another request.
+  let text;
+  try {
+    text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    if (text.includes("\0")) throw new Error();
+  } catch {
+    throw new Error("Invalid Studio text asset encoding");
+  }
+  if (/(?:\/\/|\/\*)\s*[#@]\s*sourceMappingURL\s*=/.test(text)) {
     throw new Error("Source maps are not permitted in Studio assets");
   }
 }
@@ -72,7 +76,7 @@ export async function loadAssets(
   )
     throw new Error("Invalid Studio asset directory");
   const index = await read(new URL("index.html", directory), 64 * 1024);
-  rejectSourceMap(index);
+  validateTextAsset(index);
   const assets = new Map([
     ["/", { bytes: index, type: "text/html; charset=utf-8" }],
   ]);
@@ -86,7 +90,7 @@ export async function loadAssets(
     remaining -= bytes.byteLength;
     const extension = path.split(".").at(-1);
     if (extension === "js" || extension === "css" || extension === "svg")
-      rejectSourceMap(bytes);
+      validateTextAsset(bytes);
     assets.set(`/${path}`, { bytes, type: types[extension] });
   }
   return assets;

@@ -499,6 +499,7 @@ test("packaged manifest assets only, strict headers and symlink rejection", asyn
   for (const directive of [
     "//# sourceMappingURL=data:application/json;base64,c3ludGhldGlj",
     `//# sourceMappingURL=${entry}.map`,
+    "// @\u00a0sourceMappingURL\u2003=data:application/json;base64,c3ludGhldGlj",
   ]) {
     await writeFile(
       join(staticRoot, entry),
@@ -509,6 +510,19 @@ test("packaged manifest assets only, strict headers and symlink rejection", asyn
       /Source maps are not permitted/,
     );
   }
+  await writeFile(
+    join(staticRoot, entry),
+    Buffer.from("/* alternate encoding */", "utf16le"),
+  );
+  await assert.rejects(
+    loadAssets(directory),
+    /Invalid Studio text asset encoding/,
+  );
+  await writeFile(join(staticRoot, entry), Buffer.from([0xff]));
+  await assert.rejects(
+    loadAssets(directory),
+    /Invalid Studio text asset encoding/,
+  );
   const stylesheet = "assets/app-12345678.css";
   await writeFile(
     join(staticRoot, "manifest.json"),
