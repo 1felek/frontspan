@@ -290,7 +290,11 @@ async function snapshotState(
   }
 }
 
-async function capture(project: Project, options: EffectiveConfigOptions) {
+async function capture(
+  project: Project,
+  options: EffectiveConfigOptions,
+  forSync = false,
+) {
   const files = new Map<string, string>();
   const hashes = new Map<string, string>();
   const listings = new Map<string, string[]>();
@@ -341,6 +345,14 @@ async function capture(project: Project, options: EffectiveConfigOptions) {
     presets,
     options.profile ?? options.environmentProfile,
   );
+  const syncAuthoredRevision = forSync
+    ? framed([
+        "frontspan.sync-authored-revision.v1",
+        options,
+        [...hashes.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+      ])
+    : undefined;
+  const authoredBytes = bytes;
   await snapshotState(project, config, read);
   const docs = Object.freeze(
     documents(config).map((d) =>
@@ -371,12 +383,34 @@ async function capture(project: Project, options: EffectiveConfigOptions) {
   return {
     config,
     docs,
+    syncAuthoredRevision,
+    authoredBytes,
     revision: revisionFor(new Map()),
     revisionFor,
     files,
     bytes,
     overlay,
     presets,
+  };
+}
+
+// Sync's private adapter reuses the config writer's checked capture and option copy.
+export function syncConfigOptions(options: EffectiveConfigOptions) {
+  return context(options);
+}
+
+export async function captureSyncConfig(
+  projectRoot: string,
+  options: EffectiveConfigOptions,
+) {
+  const project = await openProject(projectRoot);
+  const state = await capture(project, options, true);
+  return {
+    config: state.config,
+    revision: state.revision,
+    authoredRevision: state.syncAuthoredRevision!,
+    authoredBytes: state.authoredBytes,
+    project,
   };
 }
 
