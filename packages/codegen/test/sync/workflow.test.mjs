@@ -1,0 +1,372 @@
+import {
+  lstat,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
+import { expect, it, vi } from "vitest";
+import {
+  applyOfflineSync,
+  checkOfflineSync,
+  prepareOfflineApply,
+  runOfflineSync,
+} from "../../src/sync/workflow.js";
+import { snapshot } from "./ownership-fixture.mjs";
+import { digest } from "./snapshot-fixture.mjs";
+import { withWorkflowFixture } from "./workflow-fixture.mjs";
+
+const mutex = ".cache/frontspan-transactions/project.lock";
+const edited = "// independent editor edit\n";
+const diffFixturePath = (f) =>
+  f.baseline.artifacts.find(({ path }) => path.endsWith("widgets/types.ts"))
+    .path;
+const oldLockPath = "frontspan/frontspan.lock.json";
+
+it.each(["compatible", "breaking", "review-required", "invalid"])(
+  "checks without a candidate and defaults to a read-only %s preview",
+  (kind) =>
+    withWorkflowFixture(kind, async (f) => {
+      const before = await snapshot(f.root);
+      const candidate = vi.fn(f.captureCandidate);
+      expect(
+        await checkOfflineSync({ ...f, captureCandidate: candidate }),
+      ).toEqual({
+        ok: true,
+        status: "clean",
+        lockDigest: digest(f.baseline.lockBytes),
+      });
+      expect(candidate).not.toHaveBeenCalled();
+      const first = await runOfflineSync({ ...f, captureCandidate: candidate });
+      const second = await runOfflineSync(f);
+      expect(second).toEqual(first);
+      if (kind === "invalid") {
+        expect(first).toEqual({ ok: false, reason: "invalid-transition" });
+        expect(first).not.toHaveProperty("planDigest");
+      } else {
+        expect(first).toMatchObject({
+          ok: true,
+          status: "preview",
+          classification: f.expected.classification,
+          planDigest: /^sha256:[a-f0-9]{64}$/u,
+        });
+        expect(first.changes).toEqual(
+          expect.arrayContaining(
+            f.expected.requiredChanges.map((record) =>
+              expect.objectContaining(record),
+            ),
+          ),
+        );
+        for (const file of f.expected.impactedUnchangedPaths ?? [])
+          expect(first.impact.artifacts).toContain(file);
+        for (const file of f.expected.unimpactedPaths ?? [])
+          expect(first.impact.artifacts).not.toContain(file);
+        if (f.expected.impactedPaths)
+          expect(first.impact.artifacts).toEqual(f.expected.impactedPaths);
+        expect(first).not.toHaveProperty("plan");
+      }
+      expect(await snapshot(f.root)).toEqual(before);
+      await expect(lstat(f.at(".cache"))).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+    }),
+);
+
+it.each(["compatible", "breaking", "review-required"])(
+  "requires distinct authority and applies exact %s bytes",
+  (kind) =>
+    withWorkflowFixture(kind, async (f) => {
+      const { planDigest } = await runOfflineSync(f);
+      const compatible = kind === "compatible";
+      const intent = compatible ? "compatible" : "reviewed";
+      const before = await snapshot(f.root);
+      expect(await prepareOfflineApply(f, intent, planDigest)).toEqual({
+        ok: false,
+        reason: "authorization-unavailable",
+      });
+      for (const [badIntent, evidence] of [
+        [
+          compatible ? "reviewed" : "compatible",
+          {
+            compatibleOptIn: true,
+            priorPlanApproved: true,
+            gitReviewVerified: true,
+          },
+        ],
+        [
+          intent,
+          compatible
+            ? { compatibleOptIn: false }
+            : { priorPlanApproved: true, gitReviewVerified: false },
+        ],
+        [
+          intent,
+          compatible
+            ? { priorPlanApproved: true, gitReviewVerified: true }
+            : { compatibleOptIn: true, gitReviewVerified: true },
+        ],
+      ])
+        expect(
+          await prepareOfflineApply(f, badIntent, planDigest, () => evidence),
+        ).toEqual({ ok: false, reason: "not-authorized" });
+      expect(
+        await prepareOfflineApply(f, intent, digest("another plan"), () => ({
+          compatibleOptIn: true,
+          priorPlanApproved: true,
+          gitReviewVerified: true,
+        })),
+      ).toEqual({ ok: false, reason: "stale" });
+      const canonicalRoot = await realpath(f.root);
+      let locked = false;
+      const authority = vi.fn(async (request) => {
+        expect(request).toEqual({
+          projectRoot: canonicalRoot,
+          planDigest,
+          intent,
+          classification: kind,
+        });
+        try {
+          locked = (await lstat(f.at(mutex))).isFile() || locked;
+        } catch (error) {
+          expect(error.code).toBe("ENOENT");
+        }
+        return compatible
+          ? { compatibleOptIn: true }
+          : { priorPlanApproved: true, gitReviewVerified: true };
+      });
+      const identities = await Promise.all(
+        f.baseline.artifacts.map(async ({ path }) => [
+          path,
+          await lstat(f.at(path), { bigint: true }),
+        ]),
+      );
+      const prepared = await prepareOfflineApply(
+        f,
+        intent,
+        planDigest,
+        authority,
+      );
+      expect(prepared).toMatchObject({
+        ok: true,
+        receipt: { version: 2, kind: "sync" },
+      });
+      expect(await snapshot(f.root)).toEqual(before);
+      expect(locked).toBe(false);
+      await expect(applyOfflineSync(f.root, prepared.receipt)).resolves.toEqual(
+        { ok: true, status: "applied" },
+      );
+      expect(locked).toBe(true);
+      expect(
+        authority.mock.calls.every(([r]) => r.planDigest === planDigest),
+      ).toBe(true);
+      expect(await readFile(f.at(oldLockPath))).toEqual(f.next.lockBytes);
+      for (const { path, content } of f.next.artifacts)
+        expect(await readFile(f.at(path), "utf8")).toBe(content);
+      const replaced = [];
+      for (const [path, s] of identities)
+        if ((await lstat(f.at(path), { bigint: true })).ino !== s.ino)
+          replaced.push(path);
+      expect(replaced.sort()).toEqual(f.expected.changedPaths);
+      expect(
+        await checkOfflineSync({ ...f, captureBaseline: f.captureCandidate }),
+      ).toEqual({
+        ok: true,
+        status: "clean",
+        lockDigest: digest(f.next.lockBytes),
+      });
+      await expect(lstat(f.at(mutex))).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+    }),
+);
+
+it("refuses invalid inputs and unsafe observations without publishing an executable digest", async () => {
+  await withWorkflowFixture("invalid", async (f) => {
+    const before = await snapshot(f.root);
+    const verify = vi.fn(() => ({
+      priorPlanApproved: true,
+      gitReviewVerified: true,
+    }));
+    expect(
+      await prepareOfflineApply(f, "reviewed", digest("non-authority"), verify),
+    ).toEqual({ ok: false, reason: "invalid-transition" });
+    expect(verify).not.toHaveBeenCalled();
+    expect(await snapshot(f.root)).toEqual(before);
+  });
+  await withWorkflowFixture("compatible", async (f) => {
+    const file = f.at(diffFixturePath(f));
+    await rename(file, file + ".unowned");
+    await symlink(file + ".unowned", file);
+    const before = await snapshot(f.root);
+    expect(await checkOfflineSync(f)).toEqual({
+      ok: false,
+      reason: "ownership-conflict",
+    });
+    expect(await runOfflineSync(f)).toEqual({
+      ok: false,
+      reason: "ownership-conflict",
+    });
+    expect(await snapshot(f.root)).toEqual(before);
+    await rm(file);
+    expect(await checkOfflineSync(f)).toEqual({
+      ok: false,
+      reason: "ownership-conflict",
+    });
+  });
+});
+
+it.each(["candidate", "revision", "policy", "ownership"])(
+  "does not replace the approved digest on under-lock %s drift",
+  (axis) =>
+    withWorkflowFixture("breaking", async (f) => {
+      const { planDigest } = await runOfflineSync(f);
+      const config = f.at("frontspan.config.json");
+      const file = f.at(diffFixturePath(f));
+      const seen = [];
+      let revoked = false;
+      let changed = false;
+      const verify = async (request) => {
+        seen.push(request.planDigest);
+        if (!changed) {
+          try {
+            await lstat(f.at(mutex));
+          } catch (error) {
+            expect(error.code).toBe("ENOENT");
+            return { priorPlanApproved: true, gitReviewVerified: true };
+          }
+          changed = true;
+          if (axis === "policy") revoked = true;
+          if (axis === "candidate")
+            await writeFile(f.at(f.next.lockPath), f.baseline.lockBytes);
+          if (axis === "revision")
+            await writeFile(config, (await readFile(config, "utf8")) + "\n");
+          if (axis === "ownership") await writeFile(file, edited);
+        }
+        return { priorPlanApproved: !revoked, gitReviewVerified: true };
+      };
+      const prepared = await prepareOfflineApply(
+        f,
+        "reviewed",
+        planDigest,
+        verify,
+      );
+      expect(prepared.ok).toBe(true);
+      expect(await applyOfflineSync(f.root, prepared.receipt)).toMatchObject({
+        ok: false,
+        code: axis === "ownership" ? "TX_CONFLICT" : "TX_REVALIDATE",
+      });
+      expect(changed).toBe(true);
+      expect(seen.every((x) => x === planDigest)).toBe(true);
+      expect(await readFile(f.at(oldLockPath))).toEqual(f.baseline.lockBytes);
+      if (axis === "ownership")
+        expect(await readFile(file, "utf8")).toBe(edited);
+      if (axis === "candidate")
+        expect(await readFile(f.at(f.next.lockPath))).toEqual(
+          f.baseline.lockBytes,
+        );
+      if (axis === "revision")
+        expect(await readFile(config, "utf8")).toMatch(/\n\n$/u);
+      await expect(lstat(f.at(mutex))).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+    }),
+);
+
+it("does not accept an identical plan as authority in another project or a lower-level receipt", async () => {
+  await withWorkflowFixture("compatible", async (a) =>
+    withWorkflowFixture("compatible", async (b) => {
+      const original = await runOfflineSync(a);
+      const copy = await runOfflineSync(b);
+      expect(copy.planDigest).toBe(original.planDigest);
+      const allowedRoot = await realpath(a.root);
+      const before = await snapshot(b.root);
+      const outcome = await prepareOfflineApply(
+        b,
+        "compatible",
+        original.planDigest,
+        ({ projectRoot, planDigest }) => ({
+          compatibleOptIn:
+            projectRoot === allowedRoot && planDigest === original.planDigest,
+        }),
+      );
+      expect(outcome).toEqual({ ok: false, reason: "not-authorized" });
+      const { prepareReviewedSync } =
+        await import("../../src/sync/live-transaction.js");
+      const lowLevel = await prepareReviewedSync(
+        b.root,
+        b.options,
+        copy.planDigest,
+        async () => ({
+          baseline: await b.captureBaseline(),
+          next: await b.captureCandidate(),
+        }),
+      );
+      expect(lowLevel.ok).toBe(true);
+      expect(await applyOfflineSync(b.root, lowLevel.receipt)).toEqual({
+        ok: false,
+        reason: "not-authorized",
+      });
+      expect(await snapshot(b.root)).toEqual(before);
+    }),
+  );
+});
+
+it("does not adopt a missing baseline or substitute unprovisioned snapshot bytes", () =>
+  withWorkflowFixture("compatible", async (f) => {
+    await rm(f.at(f.next.snapshotPath));
+    expect(
+      await runOfflineSync({ ...f, captureCandidate: () => f.next }),
+    ).toEqual({ ok: false, reason: "invalid-transition" });
+    await rm(f.at(oldLockPath));
+    expect(
+      await checkOfflineSync({ ...f, captureBaseline: () => f.baseline }),
+    ).toEqual({ ok: false, reason: "invalid-baseline" });
+    await expect(lstat(f.at(".cache"))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  }));
+
+it("rejects new previews from replay inputs pinned to an older effective config or policy", () =>
+  withWorkflowFixture("compatible", async (f) => {
+    const file = f.at("frontspan.config.json");
+    const good = await runOfflineSync(f);
+    expect(good.ok).toBe(true);
+    const authored = JSON.parse(await readFile(file, "utf8"));
+    await writeFile(
+      file,
+      JSON.stringify({ ...authored, defaults: { timeoutMs: 6400 } }),
+    );
+    const before = await snapshot(f.root);
+    expect(await checkOfflineSync(f)).toEqual({
+      ok: false,
+      reason: "invalid-baseline",
+    });
+    expect(await runOfflineSync(f)).toEqual({
+      ok: false,
+      reason: "invalid-transition",
+    });
+    expect(
+      await prepareOfflineApply(f, "compatible", good.planDigest, () => ({
+        compatibleOptIn: true,
+      })),
+    ).toEqual({ ok: false, reason: "invalid-transition" });
+    expect(await snapshot(f.root)).toEqual(before);
+  }));
+
+it("rejects blank project roots instead of selecting the working directory", () =>
+  withWorkflowFixture("compatible", async (f) => {
+    const { openSyncObservation } =
+      await import("../../src/sync/local-observation.mjs");
+    await expect(openSyncObservation("")).rejects.toThrow(
+      "explicit project root",
+    );
+    await expect(openSyncObservation("  ")).rejects.toThrow(
+      "explicit project root",
+    );
+    expect(await checkOfflineSync({ ...f, root: "" })).toEqual({
+      ok: false,
+      reason: "invalid-baseline",
+    });
+  }));
