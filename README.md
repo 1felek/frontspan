@@ -4,7 +4,7 @@ Configuration-first frontend development toolkit for Next.js.
 
 Frontspan aims to help frontend teams integrate existing APIs with Git-tracked configuration and project-owned TypeScript code. The intended workflow is to import a contract, explicitly select operations, generate typed clients and helpers, and review contract changes without replacing backend systems or adopting a hosted control plane.
 
-**Status: pre-release — Sprint 3 complete within its verified scope.** Packages remain private and unpublished; there is no supported public installation or production-ready MVP. See the [Sprint 3 exit](docs/testing/SPRINT-03-EXIT.md) for coverage and limits. [Sprint 4](docs/planning/SPRINT-04-PROPOSAL.md) is proposed, not active.
+**Status: pre-release — Sprint 4 integration is under review.** Packages remain private and unpublished; there is no supported public installation or production-ready MVP. See the [Sprint 4 exit report](docs/testing/SPRINT-04-EXIT.md) for verified landings and the remaining gate. [Sprint 5 Local Studio](docs/planning/SPRINT-05-PROPOSAL.md) is proposed, not active.
 
 ## Current implementation
 
@@ -12,6 +12,7 @@ Frontspan aims to help frontend teams integrate existing APIs with Git-tracked c
 - [CLI](packages/cli/README.md): local help, version, validate, doctor, and preview-first init/create/add foundations. Production installation and a release artifact inventory are not available.
 - [Offline import](packages/openapi/README.md): original Swagger 2.0 JSON/YAML validation, bounded local reference resolution, normalized operation catalog, explicit selection and recursive model closure. The [Sprint 2 exit](docs/testing/SPRINT-02-EXIT.md) records the verified production path.
 - [Code generation](packages/codegen/README.md): private deterministic planning and in-memory generation of selected TypeScript types, typed service binders, static Zod validators and scoped TanStack Query helpers.
+- [Offline Sync](packages/codegen/src/sync/README.md): private exact snapshot replay, redacted diff, ownership preflight and Core-owned recoverable apply. No production approval source or public Sync command is installed.
 - [Shared Fetch](packages/http/README.md): private, bounded public-direct HTTPS runtime with mandatory validation for admitted operations; no proxy, credentials or arbitrary request overrides.
 
 ## Verified support and limits
@@ -20,8 +21,7 @@ The internal importer supports original Swagger 2.0 JSON/YAML on macOS with the 
 
 ## Planned capabilities
 
-- Contract snapshots, controlled synchronization and breaking-change review ([Sprint 4 proposal](docs/planning/SPRINT-04-PROPOSAL.md)).
-- Local Studio and CLI editing the same Git-tracked configuration, with endpoint testing (Sprint 5).
+- Read-only Local Studio with shared config inspection and offline Sync preview/check; bounded config editing is separately scoped ([Sprint 5 proposal](docs/planning/SPRINT-05-PROPOSAL.md)).
 - Basic Next.js proxy and existing authentication integration, followed by an authorized pilot (Sprint 6).
 
 Composite BFF execution, managed authentication, permissions, forms, tables, observability and managed collections remain later-stage capabilities. See the [roadmap](docs/planning/ROADMAP.md) and [release scope](docs/product/SCOPE.md). Planning is not a compatibility or release claim.
@@ -44,7 +44,8 @@ After building, run `node scripts/smoke-consumer.mjs` on Node 24.22.3 and 26.13.
 ## Project documentation
 
 - [Sprint 3 delivery](docs/planning/SPRINT-03.md) and [exit verification](docs/testing/SPRINT-03-EXIT.md)
-- [Sprint 4 proposal (pending approval)](docs/planning/SPRINT-04-PROPOSAL.md)
+- [Sprint 4 approved scope](docs/planning/SPRINT-04-PROPOSAL.md) and [exit verification](docs/testing/SPRINT-04-EXIT.md)
+- [Sprint 5 Local Studio proposal (pending approval)](docs/planning/SPRINT-05-PROPOSAL.md)
 - [Roadmap](docs/planning/ROADMAP.md)
 - [Product requirements](docs/product/PRD.md)
 - [Scope and acceptance criteria](docs/product/SCOPE.md)

@@ -1,6 +1,6 @@
 # Sprint 4 proposal — pinned contracts and reviewable sync
 
-**Status: proposed, not approved or active.** The [Sprint 3 exit](../testing/SPRINT-03-EXIT.md) verifies the entry criterion: deterministic generated artifacts and a real importer-to-compiled-consumer path within the documented Swagger/macOS scope. This proposal sequences implementation of [ADR-018](../decisions/ADR-018-codegen-sync-v1.md), [Sync v1](../specifications/SYNC-V1.md) and [Codegen v1](../specifications/CODEGEN-V1.md); it does not revise those decisions.
+**Status: approved scope; implementation tracked in [#82](https://github.com/1felek/frontspan/issues/82).** See the [Sprint 4 exit report](../testing/SPRINT-04-EXIT.md) for verified landings and the remaining gate. The [Sprint 3 exit](../testing/SPRINT-03-EXIT.md) verifies the entry criterion: deterministic generated artifacts and a real importer-to-compiled-consumer path within the documented Swagger/macOS scope. This proposal sequences implementation of [ADR-018](../decisions/ADR-018-codegen-sync-v1.md), [Sync v1](../specifications/SYNC-V1.md) and [Codegen v1](../specifications/CODEGEN-V1.md); it does not revise those decisions.
 
 ## Objective
 
@@ -21,4 +21,4 @@ After approval, open separate issues with these gates, assign one owner per slic
 
 No remote fetching or drift scheduling, new dialects, Linux/Windows importer support, new dependencies, arbitrary hooks/templates, public API or release, Studio, proxy/auth, or production data. Do not infer generated ownership from file markers or adopt existing files automatically. Do not treat the lock or an approval digest as a trust root or modify branch/review policy. The general availability blockers [#57](https://github.com/1felek/frontspan/issues/57) and [#58](https://github.com/1felek/frontspan/issues/58) stay distinct from this offline synthetic proposal.
 
-**Decision requested:** approve this scope and sequence (or specify changes) and explicitly authorize Sprint 4 kickoff. Until then, implementation issues remain unclaimed, and no Sprint 4 implementation starts.
+**Kickoff decision:** the maintainer explicitly approved scope and kickoff in [#82](https://github.com/1felek/frontspan/issues/82). This did not approve sensitive implementation heads or activate Sprint 5.
