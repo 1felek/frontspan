@@ -327,3 +327,46 @@ it("does not adopt a missing baseline or substitute unprovisioned snapshot bytes
       code: "ENOENT",
     });
   }));
+
+it("rejects new previews from replay inputs pinned to an older effective config or policy", () =>
+  withWorkflowFixture("compatible", async (f) => {
+    const file = f.at("frontspan.config.json");
+    const good = await runOfflineSync(f);
+    expect(good.ok).toBe(true);
+    const authored = JSON.parse(await readFile(file, "utf8"));
+    await writeFile(
+      file,
+      JSON.stringify({ ...authored, defaults: { timeoutMs: 6400 } }),
+    );
+    const before = await snapshot(f.root);
+    expect(await checkOfflineSync(f)).toEqual({
+      ok: false,
+      reason: "invalid-baseline",
+    });
+    expect(await runOfflineSync(f)).toEqual({
+      ok: false,
+      reason: "invalid-transition",
+    });
+    expect(
+      await prepareOfflineApply(f, "compatible", good.planDigest, () => ({
+        compatibleOptIn: true,
+      })),
+    ).toEqual({ ok: false, reason: "invalid-transition" });
+    expect(await snapshot(f.root)).toEqual(before);
+  }));
+
+it("rejects blank project roots instead of selecting the working directory", () =>
+  withWorkflowFixture("compatible", async (f) => {
+    const { openSyncObservation } =
+      await import("../../src/sync/local-observation.mjs");
+    await expect(openSyncObservation("")).rejects.toThrow(
+      "explicit project root",
+    );
+    await expect(openSyncObservation("  ")).rejects.toThrow(
+      "explicit project root",
+    );
+    expect(await checkOfflineSync({ ...f, root: "" })).toEqual({
+      ok: false,
+      reason: "invalid-baseline",
+    });
+  }));

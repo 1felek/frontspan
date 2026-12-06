@@ -1,5 +1,7 @@
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { loadConfig, loadEffectiveConfig } from "@frontspan/core/config";
+import { offlineReplayPins } from "../../src/sync/workflow.js";
 import { finalizeArtifacts } from "../../src/artifacts/index.js";
 import { planGeneration } from "../../src/plan/index.js";
 import { artifactPin, baselineLockPath } from "../../src/sync/baseline-lock.js";
@@ -62,10 +64,8 @@ export const workflowExpectations = {
   invalid: { classification: "invalid", usablePlan: false, changedPaths: null },
 };
 
-const settings = Object.freeze({
+const baseSettings = Object.freeze({
   generatedRoot: "src/generated",
-  configDigest: hash("authorized synthetic effective configuration"),
-  policyDigest: hash("authorized synthetic policy"),
   toolchain: Object.freeze({
     frontspan: "0.0.0",
     parser: "1.18.1",
@@ -75,7 +75,7 @@ const settings = Object.freeze({
   profile: Object.freeze({ mode: "types" }),
 });
 
-function side(lockPath, lock, snapshotBytes, artifacts) {
+function side(lockPath, lock, snapshotBytes, artifacts, settings) {
   const digest = lock.resources[resource].snapshotDigest;
   return {
     lockPath,
@@ -87,7 +87,7 @@ function side(lockPath, lock, snapshotBytes, artifacts) {
   };
 }
 
-function provision(lockPath, snapshot) {
+function provision(lockPath, snapshot, settings) {
   const snapshotBytes = bytes(snapshot);
   const { resourcePin, selectedIR, endpointPins } = pass(
     verifySnapshot(resource, snapshotBytes),
@@ -120,10 +120,10 @@ function provision(lockPath, snapshot) {
       artifacts.map((artifact) => [artifact.path, artifactPin(artifact)]),
     ),
   };
-  return side(lockPath, lock, snapshotBytes, artifacts);
+  return side(lockPath, lock, snapshotBytes, artifacts, settings);
 }
 
-function candidate(kind, baseline) {
+function candidate(kind, baseline, settings) {
   const lockPath = "candidate-lock.json";
   const { snapshot } = kind === "breaking" ? recursiveCandidate() : fixture();
   snapshot.source.documentDigest = hash(`synthetic candidate source: ${kind}`);
@@ -131,7 +131,7 @@ function candidate(kind, baseline) {
     const added = operation("GET", "/archive", undefined, audit);
     snapshot.source.operations[added.id] = added;
   }
-  if (kind !== "invalid") return provision(lockPath, snapshot);
+  if (kind !== "invalid") return provision(lockPath, snapshot, settings);
 
   // Pin the exact invalid bytes so rejection must not rely on a missing file
   // or whole-file digest mismatch. A dangling schema has no valid next output.
@@ -148,80 +148,86 @@ function candidate(kind, baseline) {
       canonical({ irVersion, source, basePath, schemas, blockedOperations }),
     ),
   };
-  return side(lockPath, lock, snapshotBytes, null);
+  return side(lockPath, lock, snapshotBytes, null, settings);
 }
 
 export async function withWorkflowFixture(kind, run) {
   if (!Object.hasOwn(workflowExpectations, kind))
     throw new Error(`Unknown workflow fixture: ${kind}`);
   const { snapshot } = fixture();
-  const baseline = provision(baselineLockPath, snapshot);
-  const next = candidate(kind, baseline);
 
-  return withProject(
-    { baselineText: baseline.lockBytes, old: baseline.artifacts },
-    async ({ root }) => {
-      const at = (relative) => join(root, relative);
-      const putJson = (file, value) => create(root, file, bytes(value));
-      await putJson("frontspan.config.json", {
+  return withProject({ baselineText: "{}\n", old: [] }, async ({ root }) => {
+    const at = (relative) => join(root, relative);
+    const putJson = (file, value) => create(root, file, bytes(value));
+    await putJson("frontspan.config.json", {
+      schemaVersion: 1,
+      project: { name: "sync-workflow-fixture" },
+      modules: { codegen: true },
+    });
+    await putJson(`frontspan/resources/${resource}.json`, {
+      schemaVersion: 1,
+      id: resource,
+      kind: "http",
+      contract: { kind: "file", path: "contracts/source.json" },
+      upstream: { baseUrl: { kind: "env", name: "SYNTHETIC_URL" } },
+      direct: {
+        allowed: true,
+        publicBaseUrl: { kind: "literal", value: "https://example.invalid" },
+      },
+    });
+    for (const endpoint of Object.values(snapshot.endpoints)) {
+      const { id, domain, name, source, execution, responseKind, query } =
+        endpoint;
+      const { method, path } = snapshot.source.operations[source.operationId];
+      // Core indexes effective endpoint policy by the authored id (policyRef
+      // in the snapshot); policyRef itself is not an authored config field.
+      await putJson(`frontspan/endpoints/${domain}/${id.split(".")[1]}.json`, {
         schemaVersion: 1,
-        project: { name: "sync-workflow-fixture" },
-        modules: { codegen: true },
+        id,
+        domain,
+        name,
+        resourceId: source.resourceId,
+        source: { method, path },
+        execution,
+        response: { kind: responseKind },
+        query,
       });
-      await putJson(`frontspan/resources/${resource}.json`, {
-        schemaVersion: 1,
-        id: resource,
-        kind: "http",
-        contract: { kind: "file", path: "contracts/source.json" },
-        upstream: { baseUrl: { kind: "env", name: "SYNTHETIC_URL" } },
-        direct: {
-          allowed: true,
-          publicBaseUrl: { kind: "literal", value: "https://example.invalid" },
-        },
-      });
-      for (const endpoint of Object.values(snapshot.endpoints)) {
-        const { id, domain, name, source, execution, responseKind, query } =
-          endpoint;
-        const { method, path } = snapshot.source.operations[source.operationId];
-        // Core indexes effective endpoint policy by the authored id (policyRef
-        // in the snapshot); policyRef itself is not an authored config field.
-        await putJson(
-          `frontspan/endpoints/${domain}/${id.split(".")[1]}.json`,
-          {
-            schemaVersion: 1,
-            id,
-            domain,
-            name,
-            resourceId: source.resourceId,
-            source: { method, path },
-            execution,
-            response: { kind: responseKind },
-            query,
-          },
-        );
-      }
-      for (const entry of [baseline, next])
-        await create(root, entry.snapshotPath, entry.snapshots.get(resource));
-      await create(root, next.lockPath, next.lockBytes);
+    }
+    const options = { evidence: [] };
+    const authored = await loadConfig(root);
+    const effective = await loadEffectiveConfig(root, options);
+    if (!authored.ok || !effective.ok)
+      throw new Error("Invalid synthetic config");
+    const settings = {
+      ...baseSettings,
+      ...offlineReplayPins(authored.config, effective.config, options),
+    };
+    const baseline = provision(baselineLockPath, snapshot, settings);
+    const next = candidate(kind, baseline, settings);
+    await writeFile(at(baselineLockPath), baseline.lockBytes);
+    for (const { path, content } of baseline.artifacts)
+      await create(root, path, content);
+    for (const entry of [baseline, next])
+      await create(root, entry.snapshotPath, entry.snapshots.get(resource));
+    await create(root, next.lockPath, next.lockBytes);
 
-      // Recapture from the two fixed, provisioned roles, never from a lookup
-      // key supplied by replacement lock bytes. After apply, pass the former
-      // candidate as baseline evidence when checking the promoted lock.
-      const capture = (lockPath, snapshotPath) => async () => ({
-        lockBytes: await readFile(at(lockPath)),
-        snapshots: new Map([[resource, await readFile(at(snapshotPath))]]),
-        settings,
-      });
-      return run({
-        root,
-        options: { evidence: [] },
-        captureBaseline: capture(baseline.lockPath, baseline.snapshotPath),
-        captureCandidate: capture(next.lockPath, next.snapshotPath),
-        at,
-        baseline,
-        next,
-        expected: workflowExpectations[kind],
-      });
-    },
-  );
+    // Recapture from the two fixed, provisioned roles, never from a lookup
+    // key supplied by replacement lock bytes. After apply, pass the former
+    // candidate as baseline evidence when checking the promoted lock.
+    const capture = (lockPath, snapshotPath) => async () => ({
+      lockBytes: await readFile(at(lockPath)),
+      snapshots: new Map([[resource, await readFile(at(snapshotPath))]]),
+      settings,
+    });
+    return run({
+      root,
+      options,
+      captureBaseline: capture(baseline.lockPath, baseline.snapshotPath),
+      captureCandidate: capture(next.lockPath, next.snapshotPath),
+      at,
+      baseline,
+      next,
+      expected: workflowExpectations[kind],
+    });
+  });
 }

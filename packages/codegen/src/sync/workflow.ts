@@ -1,8 +1,12 @@
 import {
   loadConfig,
+  loadEffectiveConfig,
   type EffectiveConfigOptions,
+  type EffectiveConfigResult,
+  type LoadedConfig,
 } from "@frontspan/core/config";
 import { inspectRevision } from "@frontspan/core/config-writer";
+import { sha256 } from "../internal/digest.mjs";
 import { canonicalJson } from "../plan/canonical.js";
 import { baselineLockPath, snapshotPath } from "./baseline-lock.js";
 import {
@@ -67,12 +71,72 @@ const failed = (reason: Failure) => ({ ok: false as const, reason });
 const digest = /^sha256:[a-f0-9]{64}$/u;
 const same = (a: unknown, b: unknown) => canonicalJson(a) === canonicalJson(b);
 
+type Effective = Extract<EffectiveConfigResult, { ok: true }>["config"];
+
+/** Private provisioning projection; inputs must already have passed Core validation. */
+export function offlineReplayPins(
+  config: LoadedConfig,
+  effective: Effective,
+  options: EffectiveConfigOptions,
+) {
+  const presets = (config.root.value.presets ?? []).map(
+    ({ package: name, version }) => {
+      const pin = options.evidence.find(
+        (row) => row.package === name && row.version === version,
+      );
+      if (!pin) throw new Error("Missing verified preset");
+      return { package: name, version, digest: pin.expectedDigest };
+    },
+  );
+  const { profile, policy, endpoints, resources } = effective;
+  const policyDigest = sha256(
+    canonicalJson({
+      kind: "frontspan.sync-policy.v1",
+      profile,
+      policy,
+      endpoints: endpoints.map(
+        ({ id, resourceId, executionMode, policies }) => ({
+          id,
+          resourceId,
+          executionMode,
+          policies,
+        }),
+      ),
+    }),
+  );
+  const configDigest = sha256(
+    canonicalJson({
+      kind: "frontspan.sync-effective-config.v1",
+      schemaVersion: config.root.value.schemaVersion,
+      paths: config.paths,
+      modules: config.root.value.modules ?? {},
+      presets,
+      resources: config.resources.map(({ value }) => value),
+      endpoints: config.endpoints.map(({ value }) => value),
+      destinations: resources.map(({ id, upstreamBaseUrl, publicBaseUrl }) => ({
+        id,
+        upstreamBaseUrl,
+        publicBaseUrl,
+      })),
+      policyDigest,
+    }),
+  );
+  return { configDigest, policyDigest };
+}
+
 async function current(input: Inputs) {
   const reader = await openSyncObservation(input.root);
   const revision = await inspectRevision(reader.root, input.options);
+  if (!revision.ok) return;
   const authored = await loadConfig(reader.root);
-  if (!revision.ok || !authored.ok) return;
-  return { reader, revision: revision.revision, config: authored.config };
+  const effective = await loadEffectiveConfig(reader.root, input.options);
+  if (!authored.ok || !effective.ok) return;
+  return {
+    reader,
+    revision: revision.revision,
+    config: authored.config,
+    pins: offlineReplayPins(authored.config, effective.config, input.options),
+  };
 }
 type Current = NonNullable<Awaited<ReturnType<typeof current>>>;
 
@@ -81,8 +145,13 @@ async function bindsRole(
   project: Current,
   role: "baseline" | "candidate",
 ) {
-  const { config, reader } = project;
-  if (config.paths.generated !== side.settings.generatedRoot) return;
+  const { config, reader, pins } = project;
+  if (
+    config.paths.generated !== side.settings.generatedRoot ||
+    pins.configDigest !== side.settings.configDigest ||
+    pins.policyDigest !== side.settings.policyDigest
+  )
+    return;
   const replay = regeneratePinned(
     side.lockBytes,
     side.snapshots,

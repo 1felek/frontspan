@@ -18,6 +18,8 @@ const stat = (file) => lstat(file, { bigint: true });
  * @param {string} projectRoot
  */
 export async function openSyncObservation(projectRoot) {
+  if (typeof projectRoot !== "string" || !projectRoot.trim())
+    throw new Error("An explicit project root is required");
   const requested = resolve(projectRoot);
   const before = await stat(requested);
   if (!before.isDirectory() || typeof process.geteuid !== "function")
