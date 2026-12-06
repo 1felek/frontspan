@@ -21,11 +21,11 @@ Accepted means previously agreed in product discovery; proposed means a recommen
 | [ADR-015](ADR-015-toolchain-compatibility.md) | Runtime targets, ESM, engineering stack, CI and release policy                             | Accepted; verification pending                                                     |
 | [ADR-016](ADR-016-openapi-codegen.md)         | OpenAPI import, parser adapter, IR, hybrid generation and safe ownership                   | Accepted; verification and detailed contracts pending                              |
 | [ADR-017](ADR-017-config-ir-v1.md)            | Configuration v1, merge and policy semantics, normalized source/exposed IR                 | Accepted; see the [Sprint 2 import addendum](ADR-017-sprint-02-import-addendum.md) |
-| [ADR-018](ADR-018-codegen-sync-v1.md)         | Deterministic generation, ownership, lockfile, contract sync, approvals and recovery       | Accepted; private generation verified in scope, sync verification pending          |
+| [ADR-018](ADR-018-codegen-sync-v1.md)         | Deterministic generation, ownership, lockfile, contract sync, approvals and recovery       | Accepted; private generation and offline Sync verified in scope                    |
 | [ADR-019](ADR-019-http-query-security-v1.md)  | HTTP, query, secure proxy and governance                                                   | Accepted; limited direct runtime verified, broader security verification pending   |
 | [ADR-020](ADR-020-cli-studio-v1.md)           | CLI and local Studio                                                                       | Accepted; CLI foundation delivered, Studio/security/packaging verification pending |
 
-The register records design decisions, not release readiness. See [open decision follow-up](OPEN-DECISIONS.md), [Sprint 2 exit evidence](../testing/SPRINT-02-EXIT.md), and the [Sprint 3 exit](../testing/SPRINT-03-EXIT.md) for the implemented subset and remaining gates. The approved Sprint 2 addendum supersedes the initial broader dialect scope; it does not certify OpenAPI 3.x.
+The register records design decisions, not release readiness. See [open decision follow-up](OPEN-DECISIONS.md), [Sprint 2 exit evidence](../testing/SPRINT-02-EXIT.md), the [Sprint 3 exit](../testing/SPRINT-03-EXIT.md), and the [Sprint 4 exit](../testing/SPRINT-04-EXIT.md) for the implemented subset and remaining gates. The approved Sprint 2 addendum supersedes the initial broader dialect scope; it does not certify OpenAPI 3.x.
 
 ## ADR-001 to ADR-009 — rationale and implications
 
@@ -33,7 +33,7 @@ The register records design decisions, not release readiness. See [open decision
 - **002:** Shared runtime can be upgraded as a package, while generated types/services/hooks remain inspectable and owned by the consuming project. Sync must preserve handwritten code.
 - **003:** Git review and rollback are the configuration workflow, not a substitute for runtime audit. No secrets in tracked files.
 - **004:** Own the IR and generation behavior; study existing tools rather than bind product design to them. Use proven parsing libraries where suitable and honor licenses.
-- **005:** Generate only selected operations and required models into fixed domain folders. Compatible changes may be applied automatically; breaking changes require explicit approval. Classification and approval design accepted in ADR-018; implementation and verification pending.
+- **005:** Generate only selected operations and required models into fixed domain folders. Compatible or metadata-only apply requires explicit invocation and trusted opt-in; breaking or review-required apply needs prior exact-plan approval and Git governance. ADR-018 classification and apply are verified within the private synthetic offline scope. Production approval authority and protected-base enforcement remain pending.
 - **006:** Use native Fetch, standard error/response contracts, generated query/mutation helpers and Zod; cache invalidation is explicitly declared, not guessed. Required security validation cannot be disabled.
 - **007:** Direct execution is conditional on upstream enforcement; proxy and composite execution must preserve caller identity and avoid increasing upstream privileges. UI wrappers are presentation only.
 - **008:** Shared presets are pinned by projects; local overrides are bounded by hard policy. Enforcement mechanism is pending.

@@ -1,6 +1,6 @@
 # Sprint 4 proposal — pinned contracts and reviewable sync
 
-**Status: approved scope; implementation tracked in [#82](https://github.com/1felek/frontspan/issues/82).** See the [Sprint 4 exit report](../testing/SPRINT-04-EXIT.md) for verified landings and the remaining gate. The [Sprint 3 exit](../testing/SPRINT-03-EXIT.md) verifies the entry criterion: deterministic generated artifacts and a real importer-to-compiled-consumer path within the documented Swagger/macOS scope. This proposal sequences implementation of [ADR-018](../decisions/ADR-018-codegen-sync-v1.md), [Sync v1](../specifications/SYNC-V1.md) and [Codegen v1](../specifications/CODEGEN-V1.md); it does not revise those decisions.
+**Status: delivered within the approved scope; [#82](https://github.com/1felek/frontspan/issues/82) is closed.** See the [Sprint 4 exit report](../testing/SPRINT-04-EXIT.md) for verified landings and limits. The [Sprint 3 exit](../testing/SPRINT-03-EXIT.md) verifies the entry criterion: deterministic generated artifacts and a real importer-to-compiled-consumer path within the documented Swagger/macOS scope. This proposal sequences implementation of [ADR-018](../decisions/ADR-018-codegen-sync-v1.md), [Sync v1](../specifications/SYNC-V1.md) and [Codegen v1](../specifications/CODEGEN-V1.md); it does not revise those decisions.
 
 ## Objective
 
