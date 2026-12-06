@@ -4,7 +4,7 @@ Configuration-first frontend development toolkit for Next.js.
 
 Frontspan aims to help frontend teams integrate existing APIs with Git-tracked configuration and project-owned TypeScript code. The intended workflow is to import a contract, explicitly select operations, generate typed clients and helpers, and review contract changes without replacing backend systems or adopting a hosted control plane.
 
-**Status: pre-release — Sprint 4 integration is under review.** Packages remain private and unpublished; there is no supported public installation or production-ready MVP. See the [Sprint 4 exit report](docs/testing/SPRINT-04-EXIT.md) for verified landings and the remaining gate. [Sprint 5 Local Studio](docs/planning/SPRINT-05-PROPOSAL.md) is proposed, not active.
+**Status: pre-release — Sprint 4 complete within its verified scope.** Packages remain private and unpublished; there is no supported public installation or production-ready MVP. See the [Sprint 4 exit report](docs/testing/SPRINT-04-EXIT.md) for acceptance evidence and limits. [Sprint 5 Local Studio](docs/planning/SPRINT-05-PROPOSAL.md) is proposed, not active.
 
 ## Current implementation
 
