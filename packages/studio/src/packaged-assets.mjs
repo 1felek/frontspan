@@ -12,6 +12,17 @@ const types = {
   woff2: "font/woff2",
 };
 
+function rejectSourceMap(bytes) {
+  // A data-URL source map can disclose sources without making another HTTP request.
+  if (
+    /(?:\/\/[#@]|\/\*[#@])[\t\n\r ]*sourceMappingURL[\t\n\r ]*=/.test(
+      bytes.toString("utf8"),
+    )
+  ) {
+    throw new Error("Source maps are not permitted in Studio assets");
+  }
+}
+
 async function read(url, limit) {
   if (!(await lstat(url)).isFile())
     throw new Error("Invalid Studio asset file");
@@ -61,6 +72,7 @@ export async function loadAssets(
   )
     throw new Error("Invalid Studio asset directory");
   const index = await read(new URL("index.html", directory), 64 * 1024);
+  rejectSourceMap(index);
   const assets = new Map([
     ["/", { bytes: index, type: "text/html; charset=utf-8" }],
   ]);
@@ -72,10 +84,10 @@ export async function loadAssets(
       Math.min(2 * 1024 * 1024, remaining),
     );
     remaining -= bytes.byteLength;
-    assets.set(`/${path}`, {
-      bytes,
-      type: types[path.split(".").at(-1).toLowerCase()],
-    });
+    const extension = path.split(".").at(-1);
+    if (extension === "js" || extension === "css" || extension === "svg")
+      rejectSourceMap(bytes);
+    assets.set(`/${path}`, { bytes, type: types[extension] });
   }
   return assets;
 }

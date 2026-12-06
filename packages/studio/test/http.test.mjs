@@ -441,13 +441,22 @@ test("service faults, invalid output, extra fields and encoded overflow are safe
 test("packaged manifest assets only, strict headers and symlink rejection", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "frontspan-assets-"));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const directory = pathToFileURL(`${root}/`);
-  await mkdir(join(root, "assets"));
+  const staticRoot = join(root, "static");
+  const directory = pathToFileURL(`${staticRoot}/`);
+  await mkdir(join(staticRoot, "assets"), { recursive: true });
+  await writeFile(
+    join(root, "project-config.json"),
+    "synthetic project marker",
+  );
   const entry = "assets/app-12345678.js";
-  await writeFile(join(root, "index.html"), "<!doctype html>");
-  await writeFile(join(root, "manifest.json"), JSON.stringify([entry]));
-  await writeFile(join(root, entry), "/* inert packaged fixture */");
-  await writeFile(join(root, "assets/secret-87654321.js"), "not in manifest");
+  await writeFile(join(staticRoot, "index.html"), "<!doctype html>");
+  await writeFile(join(staticRoot, "manifest.json"), JSON.stringify([entry]));
+  await writeFile(join(staticRoot, entry), "/* inert packaged fixture */");
+  await writeFile(
+    join(staticRoot, "assets/secret-87654321.js"),
+    "not in manifest",
+  );
+  await writeFile(join(staticRoot, `${entry}.map`), "synthetic source marker");
   const f = await fixture(t, {}, await loadAssets(directory));
   const index = await exchange(f.origin, "/", "GET", {});
   assert.equal(index.status, 200);
@@ -469,7 +478,12 @@ test("packaged manifest assets only, strict headers and symlink rejection", asyn
   for (const path of [
     "/assets/secret-87654321.js",
     "/manifest.json",
+    `/${entry}.map`,
     "/assets/%2e%2e/index.html",
+    "/project-config.json",
+    "/../project-config.json",
+    "/%2e%2e/project-config.json",
+    "/assets/%2fproject-config.json",
   ]) {
     envelope(await exchange(f.origin, path, "GET", {}), 404, {
       error: "not-found",
@@ -477,14 +491,43 @@ test("packaged manifest assets only, strict headers and symlink rejection", asyn
   }
   assert.deepEqual(f.calls, []);
   await writeFile(
-    join(root, "manifest.json"),
+    join(staticRoot, "manifest.json"),
+    JSON.stringify([`${entry}.map`]),
+  );
+  await assert.rejects(loadAssets(directory), /Invalid Studio asset manifest/);
+  await writeFile(join(staticRoot, "manifest.json"), JSON.stringify([entry]));
+  for (const directive of [
+    "//# sourceMappingURL=data:application/json;base64,c3ludGhldGlj",
+    `//# sourceMappingURL=${entry}.map`,
+  ]) {
+    await writeFile(
+      join(staticRoot, entry),
+      `/* inert packaged fixture */\n${directive}`,
+    );
+    await assert.rejects(
+      loadAssets(directory),
+      /Source maps are not permitted/,
+    );
+  }
+  const stylesheet = "assets/app-12345678.css";
+  await writeFile(
+    join(staticRoot, "manifest.json"),
+    JSON.stringify([stylesheet]),
+  );
+  await writeFile(
+    join(staticRoot, stylesheet),
+    "/*# sourceMappingURL=data:application/json;base64,c3ludGhldGlj */",
+  );
+  await assert.rejects(loadAssets(directory), /Source maps are not permitted/);
+  await writeFile(
+    join(staticRoot, "manifest.json"),
     JSON.stringify(["assets/../index.html"]),
   );
   await assert.rejects(loadAssets(directory));
   try {
     await symlink(
-      "../index.html",
-      join(root, "assets/link-87654321.js"),
+      "../../project-config.json",
+      join(staticRoot, "assets/link-87654321.js"),
       "file",
     );
   } catch (error) {
@@ -493,7 +536,7 @@ test("packaged manifest assets only, strict headers and symlink rejection", asyn
     return;
   }
   await writeFile(
-    join(root, "manifest.json"),
+    join(staticRoot, "manifest.json"),
     JSON.stringify(["assets/link-87654321.js"]),
   );
   await assert.rejects(loadAssets(directory));
