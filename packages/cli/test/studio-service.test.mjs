@@ -28,9 +28,14 @@ test("reports missing evidence and never requests a candidate for Check", async 
   expect(candidate).not.toHaveBeenCalled();
 });
 
-test.skipIf(typeof process.geteuid !== "function").each(["check", "preview"])(
-  "captures %s evidence before providers reuse their buffers and settings",
-  async (method) => {
+test.skipIf(typeof process.geteuid !== "function").each([
+  ["check", "sync"],
+  ["preview", "sync"],
+  ["check", "promise"],
+  ["preview", "promise"],
+])(
+  "captures %s evidence from a %s provider before its next microtask",
+  async (method, delivery) => {
     const root = await realpath(
       await mkdtemp(join(tmpdir(), "frontspan-studio-evidence-")),
     );
@@ -45,6 +50,8 @@ test.skipIf(typeof process.geteuid !== "function").each(["check", "preview"])(
       const map = new Map();
       const settings = globalThis.structuredClone(fixture.settings);
       function capture(side) {
+        settings.toolchain.parser = fixture.settings.toolchain.parser;
+        settings.profile.mode = fixture.settings.profile.mode;
         const lockBytes = locks.subarray(
           0,
           locks.write(side.lock ?? fixture.files[side.lockPath]),
@@ -58,18 +65,31 @@ test.skipIf(typeof process.geteuid !== "function").each(["check", "preview"])(
         );
         return { lockBytes, snapshots: map, settings };
       }
-      const baseline = vi.fn(async () => capture(fixture.baseline));
-      const candidate = vi.fn(async () => capture(fixture.candidate));
+      function reuse() {
+        locks.fill(0);
+        snapshots.fill(0);
+        map.clear();
+        settings.toolchain.parser = "0.0.0";
+        settings.profile.mode = "schemas";
+      }
+      function provide(side) {
+        if (delivery === "promise") {
+          return new Promise((resolve) => {
+            globalThis.queueMicrotask(() => {
+              resolve(capture(side));
+              globalThis.queueMicrotask(reuse);
+            });
+          });
+        }
+        const supplied = capture(side);
+        globalThis.queueMicrotask(reuse);
+        return supplied;
+      }
+      const baseline = vi.fn(() => provide(fixture.baseline));
+      const candidate = vi.fn(() => provide(fixture.candidate));
       const service = createStudioReadService(
         { projectRoot: root },
-        async () => {
-          locks.fill(0);
-          snapshots.fill(0);
-          map.clear();
-          settings.toolchain.parser = "0.0.0";
-          settings.profile.mode = "schemas";
-          return { evidence: [] };
-        },
+        async () => ({ evidence: [] }),
         { baseline, candidate },
       );
       expect(await service[method](read())).toEqual({
@@ -105,6 +125,64 @@ test.skipIf(typeof process.geteuid !== "function").each(["check", "preview"])(
           diagnostics: [{ code: "EVIDENCE_UNAVAILABLE", severity: "error" }],
         });
       }
+    } finally {
+      await rm(root, { force: true, recursive: true });
+    }
+  },
+);
+
+test.each(["lock", "snapshot", "snapshot set"])(
+  "rejects an oversized %s without trusting a shadowed byte length",
+  async (kind) => {
+    const root = await realpath(
+      await mkdtemp(join(tmpdir(), "frontspan-studio-evidence-limit-")),
+    );
+    try {
+      await writeFile(
+        join(root, "frontspan.config.json"),
+        JSON.stringify({ schemaVersion: 1, project: { name: "synthetic" } }),
+      );
+      const fileLimit = 256 * 1024;
+      const oversized = Buffer.alloc(
+        fileLimit + (kind === "snapshot set" ? 0 : 1),
+      );
+      const shadow = vi.fn(() => 0);
+      Object.defineProperty(oversized, "byteLength", { get: shadow });
+      const snapshots = new Map();
+      if (kind === "snapshot") snapshots.set("catalog", oversized);
+      if (kind === "snapshot set") {
+        for (let i = 0; i < 33; i++) snapshots.set(`resource-${i}`, oversized);
+      }
+      const mapSize = vi.fn(() => 0);
+      const iterate = vi.fn(() => snapshots.entries());
+      Object.defineProperties(snapshots, {
+        size: { get: mapSize },
+        [Symbol.iterator]: { value: iterate },
+      });
+      const inspectSettings = vi.fn(() => Object.prototype);
+      const service = createStudioReadService(
+        { projectRoot: root },
+        async () => ({ evidence: [] }),
+        {
+          baseline: () => ({
+            lockBytes: kind === "lock" ? oversized : Buffer.from("{}"),
+            snapshots,
+            settings: new Proxy(fixture.settings, {
+              getPrototypeOf: inspectSettings,
+            }),
+          }),
+          candidate: vi.fn(),
+        },
+      );
+      expect(await service.check(read())).toEqual({
+        ok: false,
+        reason: "invalid-baseline",
+        diagnostics: [{ code: "BASELINE_INVALID", severity: "error" }],
+      });
+      expect(shadow).not.toHaveBeenCalled();
+      expect(mapSize).not.toHaveBeenCalled();
+      expect(iterate).not.toHaveBeenCalled();
+      expect(inspectSettings).not.toHaveBeenCalled();
     } finally {
       await rm(root, { force: true, recursive: true });
     }

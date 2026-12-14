@@ -8,10 +8,14 @@ import type {
 } from "@frontspan/studio/server";
 import type { LoadPresetEvidence, ValidationRequest } from "./validation.js";
 
+type SuppliedSide = ReplaySide | undefined;
+type EvidenceProvider = () => SuppliedSide | Promise<SuppliedSide>;
+type DetachedCapture = (() => ReplaySide) | undefined;
+
 // Only an embedding test harness supplies these captures. The CLI never does.
 export type StudioEvidence = Readonly<{
-  baseline: () => Promise<ReplaySide | undefined>;
-  candidate: () => Promise<ReplaySide | undefined>;
+  baseline: EvidenceProvider;
+  candidate: EvidenceProvider;
 }>;
 
 const codes = {
@@ -38,6 +42,18 @@ function fail<F extends Fault>(
 const maxFileBytes = 256 * 1024;
 const maxSnapshotBytes = 8 * 1024 * 1024;
 const maxResources = 1024;
+const typedArrayPrototype: object = Object.getPrototypeOf(Uint8Array.prototype);
+const typedArrayTag = Object.getOwnPropertyDescriptor(
+  typedArrayPrototype,
+  Symbol.toStringTag,
+)!.get as (this: unknown) => string | undefined;
+const typedArrayByteLength = Object.getOwnPropertyDescriptor(
+  typedArrayPrototype,
+  "byteLength",
+)!.get as (this: Uint8Array) => number;
+const mapSize = Object.getOwnPropertyDescriptor(Map.prototype, "size")!.get as (
+  this: ReadonlyMap<unknown, unknown>,
+) => number;
 
 function invalidCapture(): never {
   throw new Error("Invalid offline Sync evidence");
@@ -65,7 +81,9 @@ function detachSettings(settings: ReplaySide["settings"]) {
     }
     if (value instanceof Map) {
       const map = new Map<string, unknown>();
-      for (const [key, item] of value as Map<unknown, unknown>) {
+      for (const [key, item] of Map.prototype.entries.call(
+        value,
+      ) as MapIterator<[unknown, unknown]>) {
         if (typeof key !== "string") return invalidCapture();
         copy(key, depth + 1);
         map.set(key, copy(item, depth + 1));
@@ -93,27 +111,17 @@ function detachSide({
   snapshots,
   settings,
 }: ReplaySide): ReplaySide {
-  if (
-    !(lockBytes instanceof Uint8Array) ||
-    lockBytes.byteLength > maxFileBytes ||
-    snapshots.size > maxResources
-  )
-    return invalidCapture();
-  const lock = new Uint8Array(lockBytes);
+  if (mapSize.call(snapshots) > maxResources) return invalidCapture();
+  const lock = copyBytes(lockBytes, maxFileBytes);
   const captured = new Map<string, Uint8Array>();
-  let total = 0;
-  for (const [id, bytes] of snapshots) {
-    if (
-      typeof id !== "string" ||
-      id.length > 63 ||
-      !(bytes instanceof Uint8Array) ||
-      bytes.byteLength > maxFileBytes ||
-      (total += bytes.byteLength) > maxSnapshotBytes ||
-      captured.size >= maxResources ||
-      captured.has(id)
-    )
-      return invalidCapture();
-    captured.set(id, new Uint8Array(bytes));
+  let remaining = maxSnapshotBytes;
+  for (const [id, bytes] of Map.prototype.entries.call(
+    snapshots,
+  ) as MapIterator<[string, Uint8Array]>) {
+    if (typeof id !== "string" || id.length > 63) return invalidCapture();
+    const snapshot = copyBytes(bytes, Math.min(maxFileBytes, remaining));
+    remaining -= snapshot.byteLength;
+    captured.set(id, snapshot);
   }
   return {
     lockBytes: lock,
@@ -122,23 +130,44 @@ function detachSide({
   };
 }
 
-async function provision(
-  capture: StudioEvidence["baseline"] | undefined,
-): Promise<(() => ReplaySide) | undefined> {
-  let supplied;
-  try {
-    supplied = await capture?.();
-  } catch {
-    return undefined;
-  }
+function copyBytes(source: Uint8Array, limit: number): Uint8Array {
+  if (typedArrayTag.call(source) !== "Uint8Array") return invalidCapture();
+  const length = typedArrayByteLength.call(source);
+  if (length > limit) return invalidCapture();
+  // Allocate only the checked length, even if a shared view grows during copy.
+  const bytes = new Uint8Array(length);
+  bytes.set(source);
+  return bytes;
+}
+
+function detachCapture(supplied: SuppliedSide): DetachedCapture {
   if (!supplied) return undefined;
   try {
-    // Take ownership before awaiting the next role, config, or Codegen import.
     const detached = detachSide(supplied);
     return () => detached;
   } catch {
     // Let Codegen retain role-specific invalid-evidence outcomes and precedence.
     return invalidCapture;
+  }
+}
+
+function provision(
+  capture: EvidenceProvider | undefined,
+): DetachedCapture | Promise<DetachedCapture> {
+  try {
+    // Capture a direct return in the same turn; for a promise, capture in its
+    // first fulfillment handler before another role or config can be loaded.
+    const supplied = capture?.();
+    if (
+      supplied &&
+      typeof supplied === "object" &&
+      "then" in supplied &&
+      typeof supplied.then === "function"
+    )
+      return supplied.then(detachCapture, () => undefined);
+    return detachCapture(supplied as SuppliedSide);
+  } catch {
+    return undefined;
   }
 }
 
