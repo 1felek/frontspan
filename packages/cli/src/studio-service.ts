@@ -34,11 +34,111 @@ function fail<F extends Fault>(
   };
 }
 
-async function provision(capture: StudioEvidence["baseline"] | undefined) {
+// Match the existing Sync per-file and snapshot-set budgets at the copy boundary.
+const maxFileBytes = 256 * 1024;
+const maxSnapshotBytes = 8 * 1024 * 1024;
+const maxResources = 1024;
+
+function invalidCapture(): never {
+  throw new Error("Invalid offline Sync evidence");
+}
+
+function detachSettings(settings: ReplaySide["settings"]) {
+  // Settings are plain data, including nested admission maps for some profiles.
+  // Bound the copy itself instead of cloning an unchecked object graph.
+  let budget = 8 * 1024 * 1024;
+  function copy(value: unknown, depth: number): unknown {
+    budget -= 16 + (typeof value === "string" ? value.length * 2 : 0);
+    if (budget < 0 || depth > 8) return invalidCapture();
+    if (
+      value === null ||
+      value === undefined ||
+      typeof value === "string" ||
+      typeof value === "boolean" ||
+      typeof value === "number"
+    )
+      return value;
+    if (Array.isArray(value)) {
+      const array: unknown[] = [];
+      for (const item of value) array.push(copy(item, depth + 1));
+      return array;
+    }
+    if (value instanceof Map) {
+      const map = new Map<string, unknown>();
+      for (const [key, item] of value as Map<unknown, unknown>) {
+        if (typeof key !== "string") return invalidCapture();
+        copy(key, depth + 1);
+        map.set(key, copy(item, depth + 1));
+      }
+      return map;
+    }
+    if (typeof value !== "object") return invalidCapture();
+    const prototype: unknown = Object.getPrototypeOf(value);
+    if (prototype !== Object.prototype && prototype !== null)
+      return invalidCapture();
+    const fields: [string, unknown][] = [];
+    for (const key in value) {
+      const field = Object.getOwnPropertyDescriptor(value, key);
+      if (!field || !("value" in field)) return invalidCapture();
+      copy(key, depth + 1);
+      fields.push([key, copy(field.value, depth + 1)]);
+    }
+    return Object.fromEntries(fields);
+  }
+  return copy(settings, 0) as ReplaySide["settings"];
+}
+
+function detachSide({
+  lockBytes,
+  snapshots,
+  settings,
+}: ReplaySide): ReplaySide {
+  if (
+    !(lockBytes instanceof Uint8Array) ||
+    lockBytes.byteLength > maxFileBytes ||
+    snapshots.size > maxResources
+  )
+    return invalidCapture();
+  const lock = new Uint8Array(lockBytes);
+  const captured = new Map<string, Uint8Array>();
+  let total = 0;
+  for (const [id, bytes] of snapshots) {
+    if (
+      typeof id !== "string" ||
+      id.length > 63 ||
+      !(bytes instanceof Uint8Array) ||
+      bytes.byteLength > maxFileBytes ||
+      (total += bytes.byteLength) > maxSnapshotBytes ||
+      captured.size >= maxResources ||
+      captured.has(id)
+    )
+      return invalidCapture();
+    captured.set(id, new Uint8Array(bytes));
+  }
+  return {
+    lockBytes: lock,
+    snapshots: captured,
+    settings: detachSettings(settings),
+  };
+}
+
+async function provision(
+  capture: StudioEvidence["baseline"] | undefined,
+): Promise<(() => ReplaySide) | undefined> {
+  let supplied;
   try {
-    return await capture?.();
+    supplied = await capture?.();
   } catch {
     return undefined;
+  }
+  if (!supplied) return undefined;
+  try {
+    // Take ownership before awaiting the next role, config, or Codegen import.
+    const detached = detachSide(supplied);
+    return () => detached;
+  } catch {
+    // Let Codegen retain role-specific invalid-evidence outcomes and precedence.
+    return invalidCapture;
   }
 }
 
@@ -118,7 +218,7 @@ export function createStudioReadService(
       const check = await checkOfflineSync({
         root: projectRoot,
         options: result.options,
-        captureBaseline: () => baseline,
+        captureBaseline: baseline,
       });
       return check.ok
         ? { ok: true, data: { status: "clean" } }
@@ -144,8 +244,8 @@ export function createStudioReadService(
       const preview = await previewOfflineSync({
         root: projectRoot,
         options: result.options,
-        captureBaseline: () => baseline,
-        captureCandidate: () => candidate,
+        captureBaseline: baseline,
+        captureCandidate: candidate,
       });
       if (!preview.ok) return fail(preview.reason);
       if (!/^sha256:[a-f0-9]{64}$/u.test(preview.planDigest))
