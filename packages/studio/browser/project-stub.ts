@@ -1,4 +1,4 @@
-import type { Preview, Project, StudioRpcV1, V1 } from "../rpc.js";
+import type { Preview, Project, StudioRpcV1, V1 } from "../src/rpc.js";
 import type { BrowserFetch } from "./project-client.ts";
 
 export const demoCode = "0123456789abcdef0123456789abcdef";

@@ -3,12 +3,12 @@ import test from "node:test";
 import {
   createProjectClient,
   takeLaunchCode,
-} from "../src/browser/project-client.ts";
+} from "../browser/project-client.ts";
 import {
   createProjectStub,
   demoCode,
   demoProject,
-} from "../src/browser/project-stub.ts";
+} from "../browser/project-stub.ts";
 
 const envelope = (result, status, schemaVersion = 1) =>
   globalThis.Response.json({ schemaVersion, result }, { status });

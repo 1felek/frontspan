@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createProjectClient } from "../src/browser/project-client.ts";
+import { createProjectClient } from "../browser/project-client.ts";
 import {
   createProjectStub,
   demoCode,
   demoPreview,
-} from "../src/browser/project-stub.ts";
+} from "../browser/project-stub.ts";
 
 const envelope = (result, status) =>
   globalThis.Response.json({ schemaVersion: 1, result }, { status });

@@ -6,7 +6,7 @@ import type {
   Diagnostic,
   Preview,
   Project,
-} from "../rpc.js";
+} from "../src/rpc.js";
 import {
   classificationLabels,
   createProjectClient,

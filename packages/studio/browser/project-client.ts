@@ -8,7 +8,7 @@ import type {
   Project,
   StudioRpcV1,
   TransportError,
-} from "../rpc.js";
+} from "../src/rpc.js";
 
 export type BrowserFetch = (
   path: string,
