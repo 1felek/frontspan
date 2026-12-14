@@ -1,13 +1,10 @@
 import {
   applyReviewedSync,
   applyReviewedSyncRecovery,
-  prepareReviewedSync,
+  prepareRoleBoundSync,
   previewReviewedSyncRecovery,
 } from "./live-transaction.js";
 import {
-  capturePair,
-  consistent,
-  current,
   previewOfflineSync,
   previewWithProject,
   type PreviewOfflineSyncInput,
@@ -94,22 +91,14 @@ export async function prepareOfflineApply(
     if (!(await permitted(verifyAuthority, request)))
       return failed("not-authorized");
     await preview.reader.sameProject();
-    const result = await prepareReviewedSync(
+    const result = await prepareRoleBoundSync(
       request.projectRoot,
-      input.options,
+      input,
       originalDigest,
       async () => {
-        // Core invokes this again under the one writer lock. The original
-        // approved digest never changes, even if a fresh preview would succeed.
         if (!(await permitted(verifyAuthority, request)))
           throw new Error("Cannot revalidate prior Sync intent");
         await preview.reader.sameProject();
-        const project = await current({ ...input, root: request.projectRoot });
-        if (!project) throw new Error("Cannot revalidate project");
-        const sides = await capturePair(input, project);
-        if (!sides || !(await consistent(project, input)))
-          throw new Error("Cannot revalidate prior Sync intent");
-        return sides;
       },
     );
     if (result.ok) preparedHere.add(result.receipt);

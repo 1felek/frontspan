@@ -31,11 +31,16 @@ vi.mock("../../src/sync/regenerate.js", () => ({ regeneratePinned: vi.fn() }));
 // real reviewed replay path with pinned snapshot bytes and trusted settings.
 async function preflight(input, port) {
   regeneratePinned.mockReset();
-  regeneratePinned.mockReturnValueOnce({
-    ok: true,
-    value: input.baseline.replay,
-  });
-  regeneratePinned.mockReturnValueOnce({ ok: true, value: input.next.replay });
+  for (const { replay, text } of [input.baseline, input.next]) {
+    regeneratePinned.mockReturnValueOnce({
+      ok: true,
+      value: {
+        ...replay,
+        lockText: text,
+        context: { generatedRoot: input.generatedRoot },
+      },
+    });
+  }
   const side = ({ text }) => ({
     lockBytes: Buffer.from(text),
     snapshots: new Map(),

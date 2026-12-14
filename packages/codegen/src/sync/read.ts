@@ -11,10 +11,10 @@ import { canonicalJson } from "../plan/canonical.js";
 import { baselineLockPath, snapshotPath } from "./baseline-lock.js";
 import type { Change, Severity } from "./diff.js";
 import { openSyncObservation } from "./local-observation.mjs";
-import { preflightOwnedTransition } from "./ownership-preflight.js";
+import { preflightReplayedOwnershipTransition } from "./ownership-preflight.js";
 import { regeneratePinned, type ReplaySettings } from "./regenerate.js";
 import { byteDigest } from "./snapshot-bytes.mjs";
-import { previewSyncTransition } from "./transition.js";
+import { previewReplayedTransition } from "./transition.js";
 
 export type { ReplaySettings } from "./regenerate.js";
 
@@ -147,17 +147,21 @@ async function bindsRole(
   role: "baseline" | "candidate",
 ) {
   const { config, reader, pins } = project;
+  const { generatedRoot, configDigest, policyDigest, toolchain, profile } =
+    side.settings;
   if (
-    config.paths.generated !== side.settings.generatedRoot ||
-    pins.configDigest !== side.settings.configDigest ||
-    pins.policyDigest !== side.settings.policyDigest
+    config.paths.generated !== generatedRoot ||
+    pins.configDigest !== configDigest ||
+    pins.policyDigest !== policyDigest
   )
     return;
-  const replay = regeneratePinned(
-    side.lockBytes,
-    side.snapshots,
-    side.settings,
-  );
+  const replay = regeneratePinned(side.lockBytes, side.snapshots, {
+    generatedRoot,
+    configDigest,
+    policyDigest,
+    toolchain,
+    profile,
+  });
   if (!replay.ok) return;
   const { lock, lockDigest, selectedIR } = replay.value;
   // The initial workflow fixes authored selection and runtime policy on both
@@ -266,12 +270,10 @@ export async function capturePair(
       Object.keys(old.lock.resources).sort(),
       Object.keys(candidate.lock.resources).sort(),
     ) ||
-    baseline.settings.configDigest !== next.settings.configDigest ||
-    baseline.settings.policyDigest !== next.settings.policyDigest ||
-    !same(baseline.settings.toolchain, next.settings.toolchain)
+    !same(old.context.toolchain, candidate.context.toolchain)
   )
     return;
-  return { baseline, next };
+  return { baseline: old, next: candidate };
 }
 
 /** Default operation: read-only preview with actual ownership preflight, no staging. */
@@ -286,13 +288,13 @@ export async function previewWithProject(
     if (!project) return failed("invalid-baseline");
     const sides = await capturePair(input, project);
     if (!sides) return failed("invalid-transition");
-    const preview = previewSyncTransition({
-      baseConfigRevision: project.revision,
-      old: sides.baseline,
-      next: sides.next,
-    });
+    const preview = previewReplayedTransition(
+      project.revision,
+      sides.baseline,
+      sides.next,
+    );
     if (!("plan" in preview)) return failed("invalid-transition");
-    const ownership = await preflightOwnedTransition(sides, {
+    const ownership = await preflightReplayedOwnershipTransition(sides, {
       observe: project.reader.observe,
       record() {},
     });

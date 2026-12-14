@@ -14,8 +14,12 @@ import {
   withinGeneratedRoot,
   type ArtifactPin,
 } from "./baseline-lock.js";
-import { regeneratePinned, type ReplaySettings } from "./regenerate.js";
-import { byteDigest, snapshotUtf8 } from "./snapshot-bytes.mjs";
+import {
+  regeneratePinned,
+  type Replay,
+  type ReplaySettings,
+} from "./regenerate.js";
+import { byteDigest } from "./snapshot-bytes.mjs";
 
 type ReplayInput = Readonly<{
   lockBytes: Uint8Array;
@@ -118,14 +122,32 @@ export function verifyOwnershipTransition(
     next.settings,
   );
   if (!nextReplay.ok) return fail("SYNC_TRANSITION_EVIDENCE");
-  const before = parseBaselineLock(snapshotUtf8(baseline.lockBytes));
-  const nextText = snapshotUtf8(next.lockBytes);
+  return verifyReplayedOwnershipTransition({
+    baseline: oldReplay.value,
+    next: nextReplay.value,
+  });
+}
+
+type ReplayedPair = Readonly<{ baseline: Replay; next: Replay }>;
+
+export function verifyReplayedOwnershipTransition({
+  baseline,
+  next,
+}: ReplayedPair): Outcome<{
+  transition: SyncTransition;
+  nextBytes: NextBytes;
+}> {
+  const generatedRoot = baseline.context.generatedRoot;
+  if (generatedRoot !== next.context.generatedRoot)
+    return fail("SYNC_TRANSITION_PATH");
+  const before = parseBaselineLock(baseline.lockText);
+  const nextText = next.lockText;
   const after = parseBaselineLock(nextText);
   if (
     !before.ok ||
     !after.ok ||
-    before.value.digest !== oldReplay.value.lockDigest ||
-    after.value.digest !== nextReplay.value.lockDigest
+    before.value.digest !== baseline.lockDigest ||
+    after.value.digest !== next.lockDigest
   ) {
     return fail("SYNC_TRANSITION_EVIDENCE");
   }
@@ -135,7 +157,7 @@ export function verifyOwnershipTransition(
   if (!safeUnion(paths, generatedRoot)) return fail("SYNC_TRANSITION_PATH");
 
   const images = new Map<string, string>();
-  for (const artifact of nextReplay.value.artifacts) {
+  for (const artifact of next.artifacts) {
     const { path, content } = artifact;
     if (
       !Object.hasOwn(nextPins, path) ||
@@ -189,7 +211,20 @@ export async function preflightOwnedTransition(
   input: PreflightInput,
   port: SyncTransactionPort,
 ): Promise<Outcome<SyncTransition>> {
-  const constructed = verifyOwnershipTransition(input);
+  return observeOwnedTransition(verifyOwnershipTransition(input), port);
+}
+
+export function preflightReplayedOwnershipTransition(
+  input: ReplayedPair,
+  port: SyncTransactionPort,
+): Promise<Outcome<SyncTransition>> {
+  return observeOwnedTransition(verifyReplayedOwnershipTransition(input), port);
+}
+
+async function observeOwnedTransition(
+  constructed: ReturnType<typeof verifyReplayedOwnershipTransition>,
+  port: SyncTransactionPort,
+): Promise<Outcome<SyncTransition>> {
   if (!constructed.ok) return constructed;
   const { transition, nextBytes } = constructed.value;
   try {
