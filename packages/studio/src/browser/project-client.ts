@@ -1,6 +1,10 @@
 import type {
+  Check,
+  CheckFault,
+  Classification,
   ConfigFault,
   Diagnostic,
+  Preview,
   Project,
   StudioRpcV1,
   TransportError,
@@ -12,10 +16,20 @@ export type BrowserFetch = (
 ) => Promise<Response>;
 type PairReply = StudioRpcV1["POST /api/v1/pair"][1]["result"];
 type ProjectReply = StudioRpcV1["GET /api/v1/project"][1]["result"];
-type Unavailable = Readonly<{ error: "unavailable" }>;
+type CheckReply = StudioRpcV1["POST /api/v1/check"][1]["result"];
+type PreviewReply = StudioRpcV1["POST /api/v1/sync/preview"][1]["result"];
+type RequestFailure = Readonly<{ error: "unavailable" | "cancelled" }>;
 
 const pairPath = "/api/v1/pair";
 const projectPath = "/api/v1/project";
+const checkPath = "/api/v1/check";
+const previewPath = "/api/v1/sync/preview";
+export const classificationLabels = {
+  "metadata-only": "Metadata only",
+  compatible: "Compatible",
+  "review-required": "Review required",
+  breaking: "Breaking",
+} satisfies Record<Classification, string>;
 const codePattern = /^[0-9a-f]{32}$/;
 const tokenPattern = /^[0-9a-f]{64}$/;
 const slug = /^[a-z][a-z0-9-]{0,62}$/;
@@ -49,6 +63,22 @@ const faultStatus = {
   "evidence-unavailable": 403,
   "result-too-large": 422,
 } satisfies Record<ConfigFault, number>;
+
+const checkFaultStatus = {
+  "evidence-unavailable": 403,
+  "invalid-baseline": 422,
+  "ownership-conflict": 409,
+  stale: 409,
+} satisfies Record<CheckFault, number>;
+
+const previewFaultStatus = {
+  ...checkFaultStatus,
+  "invalid-transition": 422,
+  "result-too-large": 422,
+} satisfies Record<
+  Exclude<PreviewReply, { error: string } | { ok: true }>["reason"],
+  number
+>;
 
 function exact<K extends string>(
   value: unknown,
@@ -132,23 +162,73 @@ function pairReply(value: unknown, status: number): value is PairReply {
   );
 }
 
-function projectReply(value: unknown, status: number): value is ProjectReply {
+function serviceReply(
+  value: unknown,
+  status: number,
+  isData: (value: unknown) => boolean,
+  faults: Readonly<Record<string, number>>,
+): boolean {
   if (transportError(value, status)) return true;
   return status === 200
-    ? exact(value, "ok", "data") && value.ok === true && project(value.data)
+    ? exact(value, "ok", "data") && value.ok === true && isData(value.data)
     : exact(value, "ok", "reason", "diagnostics") &&
         value.ok === false &&
-        known(faultStatus, value.reason) &&
-        faultStatus[value.reason] === status &&
+        known(faults, value.reason) &&
+        faults[value.reason] === status &&
         diagnostics(value.diagnostics);
+}
+
+function projectReply(value: unknown, status: number): value is ProjectReply {
+  return serviceReply(value, status, project, faultStatus);
+}
+
+function check(value: unknown): value is Check {
+  return exact(value, "status") && value.status === "clean";
+}
+
+function count(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+function preview(value: unknown): value is Preview {
+  return (
+    exact(value, "classification", "planDigest", "impact", "changes") &&
+    known(classificationLabels, value.classification) &&
+    matches(value.planDigest, /^sha256:[0-9a-f]{64}$/) &&
+    exact(value.impact, "endpointIds", "artifactCount") &&
+    Array.isArray(value.impact.endpointIds) &&
+    value.impact.endpointIds.every((id: unknown) => matches(id, endpoint)) &&
+    count(value.impact.artifactCount) &&
+    exact(
+      value.changes,
+      "metadata-only",
+      "compatible",
+      "review-required",
+      "breaking",
+    ) &&
+    Object.values(value.changes).every(count)
+  );
+}
+
+function checkReply(value: unknown, status: number): value is CheckReply {
+  return serviceReply(value, status, check, checkFaultStatus);
+}
+
+function previewReply(value: unknown, status: number): value is PreviewReply {
+  return serviceReply(value, status, preview, previewFaultStatus);
 }
 
 async function request<T>(
   fetch: BrowserFetch,
-  path: typeof pairPath | typeof projectPath,
+  path:
+    | typeof pairPath
+    | typeof projectPath
+    | typeof checkPath
+    | typeof previewPath,
   init: RequestInit,
   isReply: (value: unknown, status: number) => value is T,
-): Promise<T | Unavailable> {
+): Promise<T | RequestFailure> {
+  if (init.signal?.aborted) return { error: "cancelled" };
   try {
     const response = await fetch(path, {
       ...init,
@@ -158,7 +238,9 @@ async function request<T>(
       cache: "no-store",
       referrerPolicy: "no-referrer",
     });
+    if (init.signal?.aborted) return { error: "cancelled" };
     const envelope: unknown = await response.json();
+    if (init.signal?.aborted) return { error: "cancelled" };
     if (
       exact(envelope, "schemaVersion", "result") &&
       envelope.schemaVersion === 1 &&
@@ -168,15 +250,45 @@ async function request<T>(
   } catch {
     // Do not retain or display browser/server exception details.
   }
-  return { error: "unavailable" };
+  return { error: init.signal?.aborted ? "cancelled" : "unavailable" };
 }
 
 export function createProjectClient(fetch: BrowserFetch) {
   let token: string | undefined;
+
+  async function read<
+    T extends TransportError | ProjectReply | CheckReply | PreviewReply,
+  >(
+    path: typeof projectPath | typeof checkPath | typeof previewPath,
+    isReply: (value: unknown, status: number) => value is T,
+    signal?: AbortSignal,
+  ): Promise<T | TransportError | RequestFailure> {
+    if (!token) return { error: "unauthorized" };
+    const headers: Record<string, string> = {
+      "X-Frontspan-RPC": "1",
+      Authorization: `Bearer ${token}`,
+    };
+    const init: RequestInit = { headers };
+    if (signal) init.signal = signal;
+    if (path === projectPath) {
+      init.method = "GET";
+    } else {
+      init.method = "POST";
+      headers["Content-Type"] = "application/json";
+      init.body = JSON.stringify(
+        {} satisfies StudioRpcV1[
+          "POST /api/v1/check" | "POST /api/v1/sync/preview"][0],
+      );
+    }
+    const result = await request(fetch, path, init, isReply);
+    if ("error" in result && result.error === "unauthorized") token = undefined;
+    return result;
+  }
+
   return {
     async pair(
       code: string,
-    ): Promise<{ paired: true } | TransportError | Unavailable> {
+    ): Promise<{ paired: true } | TransportError | RequestFailure> {
       if (!matches(code, codePattern)) return { error: "invalid-request" };
       const result = await request(
         fetch,
@@ -197,21 +309,9 @@ export function createProjectClient(fetch: BrowserFetch) {
       token = result.token;
       return { paired: true };
     },
-    async refresh(): Promise<ProjectReply | Unavailable> {
-      if (!token) return { error: "unauthorized" };
-      const result = await request(
-        fetch,
-        projectPath,
-        {
-          method: "GET",
-          headers: { "X-Frontspan-RPC": "1", Authorization: `Bearer ${token}` },
-        },
-        projectReply,
-      );
-      if ("error" in result && result.error === "unauthorized")
-        token = undefined;
-      return result;
-    },
+    refresh: () => read(projectPath, projectReply),
+    check: (signal?: AbortSignal) => read(checkPath, checkReply, signal),
+    preview: (signal?: AbortSignal) => read(previewPath, previewReply, signal),
   };
 }
 
