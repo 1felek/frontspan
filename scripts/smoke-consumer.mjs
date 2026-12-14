@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import console from "node:console";
 import {
   copyFileSync,
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -612,9 +613,17 @@ try {
   const commander = packLocal(
     realpathSync(join(cli, "node_modules/commander")),
   );
-  const typescript = packLocal(
+  // pnpm can hard-link identical files in its store. npm pack would encode
+  // those as tar hard links, which npm install drops. Pack independent copies.
+  const compilerSource = join(temp, "typescript-source");
+  cpSync(
     realpathSync(join(codegen, "node_modules/typescript")),
+    compilerSource,
+    {
+      recursive: true,
+    },
   );
+  const typescript = packLocal(compilerSource);
   assert.equal(commander.name, "commander");
   assert.equal(typescript.name, "typescript");
   assert.deepEqual(cliPack.manifest.dependencies, {
