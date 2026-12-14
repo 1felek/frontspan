@@ -40,6 +40,38 @@ it("checks only baseline evidence and previews the exact #86 digest without writ
     });
   }));
 
+it("previews the captured bytes even if providers reuse their buffers, maps and settings", () =>
+  withWorkflowFixture("breaking", async (f) => {
+    const before = await snapshot(f.root);
+    const expected = await previewOfflineSync(f);
+    expect(expected).toMatchObject({ ok: true, classification: "breaking" });
+
+    const mutable = (side) => ({
+      ...side,
+      settings: { ...side.settings, toolchain: { ...side.settings.toolchain } },
+    });
+    const baseline = mutable(await f.captureBaseline());
+    const candidate = mutable(await f.captureCandidate());
+    const overwrite = (side) => {
+      side.lockBytes.fill(0);
+      for (const bytes of side.snapshots.values()) bytes.fill(0);
+      side.snapshots.clear();
+      side.settings.toolchain.formatter = "reused";
+    };
+    const actual = await previewOfflineSync({
+      ...f,
+      captureBaseline: () => baseline,
+      captureCandidate: () => {
+        overwrite(baseline);
+        globalThis.queueMicrotask(() => overwrite(candidate));
+        return candidate;
+      },
+    });
+    expect(candidate.snapshots.size).toBe(0);
+    expect(actual).toEqual(expected);
+    expect(await snapshot(f.root)).toEqual(before);
+  }));
+
 it("keeps invalid evidence, ownership conflicts and changed-during-read distinct", () =>
   withWorkflowFixture("compatible", async (f) => {
     const captureBaseline = async () => ({

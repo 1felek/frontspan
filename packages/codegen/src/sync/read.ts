@@ -12,7 +12,11 @@ import { baselineLockPath, snapshotPath } from "./baseline-lock.js";
 import type { Change, Severity } from "./diff.js";
 import { openSyncObservation } from "./local-observation.mjs";
 import { preflightReplayedOwnershipTransition } from "./ownership-preflight.js";
-import { regeneratePinned, type ReplaySettings } from "./regenerate.js";
+import {
+  regeneratePinned,
+  type Replay,
+  type ReplaySettings,
+} from "./regenerate.js";
 import { byteDigest } from "./snapshot-bytes.mjs";
 import { previewReplayedTransition } from "./transition.js";
 
@@ -141,12 +145,14 @@ export async function current(
   };
 }
 
-async function bindsRole(
-  side: ReplaySide,
+async function captureReplay(
+  supplied: ReplaySide | Promise<ReplaySide>,
   project: Current,
-  role: "baseline" | "candidate",
-) {
-  const { config, reader, pins } = project;
+): Promise<Replay | undefined> {
+  // Replay a synchronous result before yielding, and an async result as soon
+  // as it resolves. No provider-owned data survives into filesystem reads.
+  const side = "then" in supplied ? await supplied : supplied;
+  const { config, pins } = project;
   const { generatedRoot, configDigest, policyDigest, toolchain, profile } =
     side.settings;
   if (
@@ -163,7 +169,7 @@ async function bindsRole(
     profile,
   });
   if (!replay.ok) return;
-  const { lock, lockDigest, selectedIR } = replay.value;
+  const { selectedIR } = replay.value;
   // The initial workflow fixes authored selection and runtime policy on both
   // sides. Historical selection/root/toolchain migration is a separate flow.
   if (Object.keys(selectedIR.endpoints).length !== config.endpoints.length)
@@ -191,6 +197,14 @@ async function bindsRole(
     )
       return;
   }
+  return replay.value;
+}
+
+async function observesRole(
+  { lock, lockDigest }: Replay,
+  { config, reader }: Current,
+  role: "baseline" | "candidate",
+) {
   const allowed = new Set(
     config.resources
       .filter(({ value }) => value.contract.kind === "file")
@@ -198,20 +212,20 @@ async function bindsRole(
   );
   for (const [id, { snapshotDigest }] of Object.entries(lock.resources)) {
     const path = snapshotPath(id, snapshotDigest);
-    if (path === undefined || !allowed.has(id)) return;
+    if (path === undefined || !allowed.has(id)) return false;
     const snapshot = await reader.observe(path);
     if (
       snapshot.kind !== "file" ||
       byteDigest(snapshot.bytes) !== snapshotDigest
     )
-      return;
+      return false;
   }
   if (role === "baseline") {
     const observed = await reader.observe(baselineLockPath);
     if (observed.kind !== "file" || byteDigest(observed.bytes) !== lockDigest)
-      return;
+      return false;
   }
-  return replay.value;
+  return true;
 }
 
 export async function consistent(
@@ -230,12 +244,9 @@ export async function checkOfflineSync(
   try {
     const project = await current(input);
     if (!project) return failed("invalid-baseline");
-    const verified = await bindsRole(
-      await input.captureBaseline(),
-      project,
-      "baseline",
-    );
-    if (!verified) return failed("invalid-baseline");
+    const verified = await captureReplay(input.captureBaseline(), project);
+    if (!verified || !(await observesRole(verified, project, "baseline")))
+      return failed("invalid-baseline");
     for (const { path, digest } of verified.artifacts) {
       const observation = await project.reader.observe(path);
       if (
@@ -259,10 +270,8 @@ export async function capturePair(
   input: PreviewOfflineSyncInput,
   project: Current,
 ) {
-  const baseline = await input.captureBaseline();
-  const next = await input.captureCandidate();
-  const old = await bindsRole(baseline, project, "baseline");
-  const candidate = await bindsRole(next, project, "candidate");
+  const old = await captureReplay(input.captureBaseline(), project);
+  const candidate = await captureReplay(input.captureCandidate(), project);
   if (
     !old ||
     !candidate ||
@@ -270,7 +279,9 @@ export async function capturePair(
       Object.keys(old.lock.resources).sort(),
       Object.keys(candidate.lock.resources).sort(),
     ) ||
-    !same(old.context.toolchain, candidate.context.toolchain)
+    !same(old.context.toolchain, candidate.context.toolchain) ||
+    !(await observesRole(old, project, "baseline")) ||
+    !(await observesRole(candidate, project, "candidate"))
   )
     return;
   return { baseline: old, next: candidate };
