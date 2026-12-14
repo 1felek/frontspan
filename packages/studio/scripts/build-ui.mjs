@@ -12,8 +12,8 @@ import { join } from "node:path";
 import process from "node:process";
 import { fileURLToPath, URL } from "node:url";
 
-const root = fileURLToPath(new URL("../", import.meta.url));
-const scratch = join(root, ".cache");
+const root = fileURLToPath(new URL("../browser/", import.meta.url));
+const scratch = fileURLToPath(new URL("../.cache/", import.meta.url));
 const studioRequire = createRequire(import.meta.url);
 const approvedLock =
   "02c87de1ab1f4d8c073d19328ed83a850dc3c97df15fb7386789e3beb4421786";
@@ -44,28 +44,17 @@ if (
     "Studio UI build requires Node permissions with child processes and workers denied",
   );
 }
-// Do not let preloads, dynamic loaders or NAPI flags change the reviewed build path.
+// This is a post-start invariant, not a defense against startup hooks. The
+// supported launcher rejects overrides and clears the environment before exec.
+// Darwin may supply this system text-encoding key even after exec with no env.
 if (
-  Object.keys(process.env).some((key) =>
-    /^(?:NAPI_RS_|DYLD_)|^(?:NODE_OPTIONS|NODE_PATH)$/.test(key),
-  )
+  Object.keys(process.env).some((key) => key !== "__CF_USER_TEXT_ENCODING") ||
+  process.execArgv.join(" ") !==
+    "--permission --allow-addons --allow-fs-read=* --allow-fs-write=packages/studio/.cache --allow-fs-write=packages/studio/.cache/*"
 ) {
   throw new Error(
-    "Studio UI build refuses runtime or native binding overrides",
+    "Use the trusted Studio UI launcher with its clean environment and fixed Node flags",
   );
-}
-if (
-  process.execArgv.some(
-    (arg) =>
-      ![
-        "--permission",
-        "--allow-addons",
-        "--allow-fs-read=*",
-        "--allow-fs-write=packages/studio/.cache",
-      ].includes(arg),
-  )
-) {
-  throw new Error("Studio UI build refuses unexpected Node flags");
 }
 if (
   digest(new URL("../../../pnpm-lock.yaml", import.meta.url)) !== approvedLock

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readdirSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
+import { homedir } from "node:os";
 import process from "node:process";
 import test from "node:test";
 import { URL } from "node:url";
@@ -18,20 +19,29 @@ const artifacts = () => {
   }
 };
 
-function expectFailure(expected, args = [], env = process.env) {
+const launcher = "packages/studio/scripts/build-ui.sh";
+
+function expectFailure(expected, args = [], override) {
   const before = artifacts();
-  const run = spawnSync(
-    process.execPath,
-    [
-      "--permission",
-      "--allow-addons",
-      "--allow-fs-read=*",
-      "--allow-fs-write=packages/studio/.cache",
-      "packages/studio/scripts/build-ui.mjs",
-      ...args,
-    ],
-    { cwd: workspace, env, encoding: "utf8", timeout: 30_000 },
-  );
+  // Never inherit NODE_OPTIONS, DYLD, BASH_ENV, or any other ambient value.
+  // Inject one controlled value inside a clean shell for each refusal probe.
+  const command = override
+    ? [
+        "-p",
+        "-c",
+        'export "$1=$2"; source "$3" "$4"',
+        "studio-probe",
+        ...override,
+        launcher,
+        process.versions.node,
+      ]
+    : ["-p", launcher, process.versions.node, ...args];
+  const run = spawnSync("/bin/bash", command, {
+    cwd: workspace,
+    env: { HOME: homedir() },
+    encoding: "utf8",
+    timeout: 30_000,
+  });
   assert.ifError(run.error);
   assert.equal(run.status, 1, run.stdout + run.stderr);
   for (const pattern of expected) assert.match(run.stderr, pattern);
@@ -50,15 +60,27 @@ for (const name of ["rolldown", "oxide", "lightningcss"]) {
   );
 }
 
-for (const [key, value] of [
+for (const override of [
   ["NAPI_RS_FORCE_WASI", "true"],
   ["NAPI_RS_WASI_FLAVOR", "wasm32-wasi"],
   ["NAPI_RS_NATIVE_LIBRARY_PATH", "override.node"],
+  ["NODE_OPTIONS", "--trace-warnings"],
+  ["NODE_PATH", "override-path"],
+  ["DYLD_LIBRARY_PATH", "override-path"],
 ]) {
-  test("the workspace UI build rejects " + key, () => {
-    expectFailure([/refuses runtime or native binding overrides/], [], {
-      ...process.env,
-      [key]: value,
-    });
+  test("the launcher rejects " + override[0] + " before starting Node", () => {
+    expectFailure(
+      [/refuses runtime or native binding overrides before starting Node/],
+      [],
+      override,
+    );
   });
 }
+
+test("the demo has no package-root HTML entry and the stock Vite config refuses", async () => {
+  assert.equal(existsSync(new URL("../index.html", import.meta.url)), false);
+  await assert.rejects(
+    import("../browser/vite.config.mjs"),
+    /guarded Studio UI build/,
+  );
+});
