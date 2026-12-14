@@ -38,6 +38,8 @@ Verification establishes **local integrity**, not organization approval or permi
 
 See [Configuration v1](../../docs/specifications/CONFIGURATION-V1.md) for the accepted design and follow-up contracts.
 
+The Node-only config entry also exposes `inspectRevision(root, options)` for read-only revision and document metadata. It is the same revision used by the writer (described below); it does not create transaction state and its result is not intended for browser delivery.
+
 ## Node-only authored replacement writer (CFG-04)
 
 The [#24 design decision](https://github.com/frontspan/frontspan/issues/24#issuecomment-7255953299) permits replacing **existing, validated authored documents only**. Use `@frontspan/core/config-writer` from a trusted Node ESM caller. Its six operations are listed below; it also exports the types `ConfigEditRequest`, `ConfigEditPlan`, and `ConfigApplyReceipt`. Use `EffectiveConfigOptions` from `@frontspan/core/config`. Do not deep-import core internals or serialize plan handles. The writer has no general path-write, scaffold/template creation, deletion, relocation, manifest modification, installation, or generated-artifact API. It adds no external state store or generic force operation.

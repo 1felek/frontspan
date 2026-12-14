@@ -15,6 +15,10 @@ process.exitCode = await runCli(process.argv.slice(2), {
     const { runScaffold } = await import("../dist/scaffold/service.js");
     return runScaffold(request, loadPresetEvidence);
   },
+  runStudio: async (request, loadEvidence) => {
+    const { launchStudio } = await import("../dist/studio-launch.mjs");
+    return launchStudio(request, loadEvidence, metadata.version);
+  },
   writeOut: (text) => process.stdout.write(text),
   writeErr: (text) => process.stderr.write(text),
 });

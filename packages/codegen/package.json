@@ -7,14 +7,77 @@
   "engines": {
     "node": "^24.22.3 || ^26.13.1"
   },
-  "exports": {},
+  "files": [
+    "dist/artifacts/index.js",
+    "dist/barrels/index.js",
+    "dist/internal/contracts.d.ts",
+    "dist/internal/digest.mjs",
+    "dist/internal/validation.js",
+    "dist/plan/canonical.js",
+    "dist/plan/graph.js",
+    "dist/plan/index.js",
+    "dist/plan/names.js",
+    "dist/plan/schemas.js",
+    "dist/query/index.d.ts",
+    "dist/query/index.js",
+    "dist/query/scope.js",
+    "dist/schemas/generate.js",
+    "dist/schemas/index.js",
+    "dist/services/admission.d.ts",
+    "dist/services/admission.js",
+    "dist/services/generate.js",
+    "dist/services/index.js",
+    "dist/sync-read.d.ts",
+    "dist/sync-read.js",
+    "dist/sync/baseline-lock.d.ts",
+    "dist/sync/baseline-lock.js",
+    "dist/sync/diff-direction.js",
+    "dist/sync/diff-impact.js",
+    "dist/sync/diff.d.ts",
+    "dist/sync/diff.js",
+    "dist/sync/local-observation.d.mts",
+    "dist/sync/local-observation.mjs",
+    "dist/sync/ownership-preflight.js",
+    "dist/sync/public-surface.js",
+    "dist/sync/read.d.ts",
+    "dist/sync/read.js",
+    "dist/sync/regenerate.d.ts",
+    "dist/sync/regenerate.js",
+    "dist/sync/snapshot-bytes.mjs",
+    "dist/sync/snapshot-shape.d.ts",
+    "dist/sync/snapshot-shape.js",
+    "dist/sync/snapshot.d.ts",
+    "dist/sync/snapshot.js",
+    "dist/sync/transition.js",
+    "dist/types/artifacts.js",
+    "dist/types/ast.js",
+    "dist/types/diagnostics.js",
+    "dist/types/endpoint.js",
+    "dist/types/index.js",
+    "dist/types/plan-index.js",
+    "dist/types/schema.js",
+    "dist/types/syntax.js"
+  ],
+  "exports": {
+    "./sync-read": {
+      "node": {
+        "import": {
+          "types": "./dist/sync-read.d.ts",
+          "default": "./dist/sync-read.js"
+        }
+      }
+    }
+  },
   "scripts": {
     "typecheck": "tsc -p tsconfig.typecheck.json",
     "test": "vitest run",
     "build": "tsc"
   },
-  "devDependencies": {
+  "dependencies": {
     "@frontspan/core": "workspace:*",
+    "typescript": "6.0.3"
+  },
+  "devDependencies": {
     "@tanstack/react-query": "5.108.4",
     "@types/react": "19.3.3",
     "react": "19.3.1",

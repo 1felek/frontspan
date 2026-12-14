@@ -48,18 +48,29 @@ importers:
 
   packages/cli:
     dependencies:
+      '@frontspan/codegen':
+        specifier: workspace:*
+        version: link:../codegen
       '@frontspan/core':
         specifier: workspace:*
         version: link:../core
       commander:
         specifier: 15.1.0
         version: 15.1.0
+    devDependencies:
+      '@frontspan/studio':
+        specifier: workspace:*
+        version: link:../studio
 
   packages/codegen:
-    devDependencies:
+    dependencies:
       '@frontspan/core':
         specifier: workspace:*
         version: link:../core
+      typescript:
+        specifier: 6.0.3
+        version: 6.0.3
+    devDependencies:
       '@tanstack/react-query':
         specifier: 5.108.4
         version: 5.108.4(@types/react@19.3.3)(react@19.3.1)
@@ -91,6 +102,8 @@ importers:
       js-yaml:
         specifier: 5.5.0
         version: 5.5.0
+
+  packages/studio: {}
 
 packages:
 

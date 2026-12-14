@@ -4,21 +4,31 @@ import { createHash } from "node:crypto";
 import console from "node:console";
 import {
   copyFileSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   realpathSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import process from "node:process";
-import { fileURLToPath, URL } from "node:url";
+import { fileURLToPath, pathToFileURL, URL } from "node:url";
+import {
+  cliEnv,
+  smokeStudio,
+  smokeStudioRefusal,
+} from "./smoke-studio-consumer.mjs";
+import { smokeStudioParity } from "./smoke-studio-parity.mjs";
 
 const core = fileURLToPath(new URL("../packages/core/", import.meta.url));
 const cli = fileURLToPath(new URL("../packages/cli/", import.meta.url));
+const codegen = fileURLToPath(new URL("../packages/codegen/", import.meta.url));
+const studio = fileURLToPath(new URL("../packages/studio/", import.meta.url));
 const temp = mkdtempSync(join(realpathSync(tmpdir()), "frontspan-consumer-"));
 const cwd = join(temp, "core");
 const cliMetadata = JSON.parse(readFileSync(join(cli, "package.json"), "utf8"));
@@ -38,9 +48,9 @@ function run(command, args, dir) {
   });
 }
 
-function packCli(coreVersion) {
-  // Use pnpm's real workspace-to-published manifest conversion, not a patched copy.
-  const pack = JSON.parse(
+function packWorkspace(dir) {
+  // Exercise pnpm's workspace-to-published manifest conversion, not a patched copy.
+  return JSON.parse(
     run(
       "pnpm",
       [
@@ -50,21 +60,51 @@ function packCli(coreVersion) {
         "--pack-destination",
         temp,
       ],
-      cli,
+      dir,
     ),
   );
-  assert.equal(pack.manifest.dependencies["@frontspan/core"], coreVersion);
-  assert.equal(
-    pack.manifest.dependencies.commander,
-    cliMetadata.dependencies.commander,
+}
+
+function packLocal(dir, destination = temp) {
+  const [pack] = JSON.parse(
+    run(
+      "npm",
+      [
+        "pack",
+        "--offline",
+        "--ignore-scripts",
+        "--json",
+        "--pack-destination",
+        destination,
+        "--cache",
+        join(temp, "npm-cache"),
+      ],
+      dir,
+    ),
   );
-  assert(pack.files.some((f) => f.path === "bin/frontspan.mjs"));
-  return basename(pack.filename);
+  return pack;
+}
+
+function packStudioFixture(kind, source, version = cliMetadata.version) {
+  const dir = join(temp, kind);
+  mkdirSync(dir);
+  jsonFile(dir, "package.json", {
+    name: "@frontspan/studio",
+    version,
+    type: "module",
+    exports: { "./server": { node: { import: "./server.js" } } },
+  });
+  writeFileSync(join(dir, "server.js"), source);
+  const pack = packLocal(dir, dir);
+  assert.equal(pack.name, "@frontspan/studio");
+  assert.equal(pack.version, version);
+  return `file:../${kind}/${pack.filename}`;
 }
 
 function checkCli(bin, args, dir, exitCode = 0) {
-  const env = { ...process.env };
-  delete env.FRONTSPAN_ENV;
+  const env = cliEnv();
+  const preload = pathToFileURL(join(temp, "ordinary-cli-guard.mjs"));
+  env.NODE_OPTIONS = `${env.NODE_OPTIONS ?? ""} --import=${preload}`;
   const result = spawnSync(bin, [...args, "--json"], {
     cwd: dir,
     env,
@@ -225,8 +265,13 @@ function smokeWriter(dir) {
   );
 }
 
-function smokeCli(manager, tarballs) {
-  const tool = join(temp, `${manager}-tool`);
+function installConsumer(
+  manager,
+  scenario,
+  tarballs,
+  { incompatiblePeer = false } = {},
+) {
+  const tool = join(temp, `${manager}-${scenario}`);
   mkdirSync(tool);
   jsonFile(tool, "package.json", {
     name: "synthetic-cli-consumer",
@@ -238,27 +283,69 @@ function smokeCli(manager, tarballs) {
     // Local mappings are only for this disposable, unpublished consumer.
     writeFileSync(
       join(tool, "pnpm-workspace.yaml"),
-      `overrides:\n  '@frontspan/core': ${JSON.stringify(tarballs["@frontspan/core"])}\n  commander: ${JSON.stringify(tarballs.commander)}\n`,
-    );
-    run(
-      manager,
-      ["install", "--offline", "--ignore-scripts", "--no-frozen-lockfile"],
-      tool,
-    );
-  } else {
-    run(
-      manager,
-      [
-        "install",
-        "--offline",
-        "--ignore-scripts",
-        "--no-audit",
-        "--no-fund",
-        "--engine-strict",
-      ],
-      tool,
+      `overrides:\n${[
+        "@frontspan/core",
+        "@frontspan/codegen",
+        "commander",
+        "typescript",
+      ]
+        .map((name) => `  '${name}': ${JSON.stringify(tarballs[name])}\n`)
+        .join("")}`,
     );
   }
+  const args =
+    manager === "pnpm"
+      ? ["--no-frozen-lockfile", "--store-dir", join(temp, "pnpm-store")]
+      : [
+          "--no-audit",
+          "--no-fund",
+          "--engine-strict",
+          "--cache",
+          join(temp, "npm-cache"),
+        ];
+  const result = spawnSync(
+    manager,
+    ["install", "--offline", "--ignore-scripts", ...args],
+    {
+      cwd: tool,
+      encoding: "utf8",
+      timeout: 60_000,
+    },
+  );
+  if (result.error) throw result.error;
+  assert.equal(
+    result.signal,
+    null,
+    `${manager} ${scenario}: installer terminated by a signal`,
+  );
+  if (result.status === 0) return tool;
+
+  // Some managers reject the conflict directly; others try to resolve the exact
+  // peer from the registry and must fail closed in this clean offline consumer.
+  // An unrelated install failure is not evidence about the incompatible peer.
+  const output = `${result.stdout}\n${result.stderr}`;
+  const peerFailure =
+    /\b(?:ERESOLVE|ENOTCACHED|ERR_PNPM_PEER_DEP_ISSUES|ERR_PNPM_NO_OFFLINE_META|ERR_PNPM_NO_OFFLINE_TARBALL)\b/u.exec(
+      output,
+    );
+  if (
+    incompatiblePeer &&
+    peerFailure &&
+    /@frontspan(?:\/|%2f)studio\b/iu.test(output)
+  ) {
+    console.log(
+      `Packed Studio ${scenario}: ${manager} Node ${process.version}, install refused (exit ${result.status}, ${peerFailure[0]}); launch not attempted`,
+    );
+    return undefined;
+  }
+  assert.equal(
+    result.status,
+    0,
+    `${manager} ${scenario}: install failed\n${output}`,
+  );
+}
+
+function smokeOrdinaryCli(manager, tool) {
   // Exercise the manager-installed bin. Use a separate synthetic app: file:
   // paths/overrides used to install the tool aren't valid app dependency pins.
   const bin = join(tool, "node_modules/.bin/frontspan");
@@ -293,15 +380,153 @@ function smokeCli(manager, tarballs) {
   console.log(`Packed CLI smoke passed: ${manager}, Node ${process.version}`);
 }
 
+function assertPackedFiles(pack, expected) {
+  const files = pack.files.map(({ path }) => path);
+  for (const file of expected)
+    assert(
+      files.includes(file),
+      `${pack.manifest.name}: missing packed ${file}`,
+    );
+  assert(
+    !files.some((file) => /^(?:src|test|node_modules)\//u.test(file)),
+    `${pack.manifest.name}: workspace files were packed`,
+  );
+}
+
+function assertStudioInventory(pack) {
+  const archive = join(temp, basename(pack.filename));
+  const prefix = "package/";
+  const manifest = "dist/static/manifest.json";
+  const assets = JSON.parse(
+    run("tar", ["-xOzf", archive, prefix + manifest], temp),
+  );
+  assert(
+    Array.isArray(assets),
+    "packed Studio asset manifest must be an array",
+  );
+  for (const asset of assets) {
+    assert(
+      typeof asset === "string" &&
+        /^assets\/[A-Za-z0-9_-]+-[A-Za-z0-9_-]{8,64}\.(?:js|css|svg|png|woff2)(?![\s\S])/u.test(
+          asset,
+        ),
+      "packed Studio manifest contains a path outside the hashed asset allowlist",
+    );
+  }
+  assert.equal(
+    new Set(assets).size,
+    assets.length,
+    "duplicate Studio asset manifest entry",
+  );
+  const expected = [
+    "package.json",
+    "LICENSE",
+    "README.md",
+    "dist/server.js",
+    "dist/server.d.ts",
+    "dist/rpc.js",
+    "dist/rpc.d.ts",
+    ...["http", "packaged-assets", "wire"].flatMap((name) => [
+      `dist/${name}.mjs`,
+      `dist/${name}.d.mts`,
+    ]),
+    "dist/static/index.html",
+    manifest,
+    ...assets.map((asset) => `dist/static/${asset}`),
+  ]
+    .map((file) => prefix + file)
+    .sort();
+  const listing = run("tar", ["-tzf", archive], temp);
+  assert(listing.endsWith("\n"), "invalid Studio tar listing");
+  const names = listing.slice(0, -1).split("\n");
+  assert.deepEqual(
+    names.sort(),
+    expected,
+    "unexpected Studio tarball inventory",
+  );
+  // A symlink, hardlink or other special member with an allowed name is not an allowed file.
+  const entries = run("tar", ["-tvzf", archive], temp).trimEnd().split("\n");
+  assert(
+    entries.length === expected.length &&
+      entries.every((entry) => entry.startsWith("-")),
+    "Studio archive must contain only regular files",
+  );
+}
+
+function smokeStudioExports(dir, version) {
+  const runtime = `
+    import assert from "node:assert/strict";
+    import { createRequire } from "node:module";
+    import * as studio from "@frontspan/studio/server";
+    import * as read from "@frontspan/codegen/sync-read";
+    assert.deepEqual(Object.keys(studio), ["startStudio", "studioVersion"]);
+    assert.equal(typeof studio.startStudio, "function");
+    assert.equal(studio.studioVersion, ${JSON.stringify(version)});
+    assert.deepEqual(Object.keys(read), ["checkOfflineSync", "previewOfflineSync"]);
+    for (const entry of ["@frontspan/studio/server", "@frontspan/codegen/sync-read"])
+      assert.throws(() => createRequire(import.meta.url)(entry), { code: "ERR_PACKAGE_PATH_NOT_EXPORTED" });
+    for (const entry of ["@frontspan/studio", "@frontspan/codegen", "@frontspan/studio/dist/server.js", "@frontspan/codegen/dist/sync-read.js"])
+      await assert.rejects(import(entry), { code: "ERR_PACKAGE_PATH_NOT_EXPORTED" });
+    const readRequire = createRequire(import.meta.resolve("@frontspan/codegen/sync-read"));
+    assert.equal(readRequire("typescript").version, "6.0.3");
+  `;
+  run(process.execPath, ["--input-type=module", "--eval", runtime], dir);
+
+  const compiler = join(dir, "node_modules/typescript/bin/tsc");
+  const nodeFixture = "studio-node-consumer.mts";
+  const browserFixture = "studio-browser-consumer.mts";
+  writeFileSync(
+    join(dir, nodeFixture),
+    `
+    import { startStudio, type StudioReadService } from "@frontspan/studio/server";
+    import { checkOfflineSync, previewOfflineSync, type PreviewOfflineSyncInput } from "@frontspan/codegen/sync-read";
+    import { inspectRevision } from "@frontspan/core/config";
+    declare const service: StudioReadService;
+    declare const options: PreviewOfflineSyncInput;
+    const start: (options: { service: StudioReadService; signal: AbortSignal; launch: () => void }) => Promise<{ close(): Promise<void> }> = startStudio;
+    void [start, checkOfflineSync(options), previewOfflineSync(options), service, inspectRevision];
+  `,
+  );
+  writeFileSync(
+    join(dir, browserFixture),
+    `
+    // @ts-expect-error -- Studio has no browser/default export condition.
+    import { startStudio } from "@frontspan/studio/server";
+    // @ts-expect-error -- Codegen Sync reads have no browser/default export condition.
+    import { checkOfflineSync } from "@frontspan/codegen/sync-read";
+    void [startStudio, checkOfflineSync];
+  `,
+  );
+  const common = [compiler, "--strict", "--target", "ES2024", "--noEmit"];
+  run(
+    process.execPath,
+    [
+      ...common,
+      "--module",
+      "NodeNext",
+      "--moduleResolution",
+      "NodeNext",
+      nodeFixture,
+    ],
+    dir,
+  );
+  run(
+    process.execPath,
+    [
+      ...common,
+      "--module",
+      "ESNext",
+      "--moduleResolution",
+      "Bundler",
+      browserFixture,
+    ],
+    dir,
+  );
+}
+
 try {
   mkdirSync(cwd);
-  const [pack] = JSON.parse(
-    execFileSync(
-      "npm",
-      ["pack", "--ignore-scripts", "--json", "--pack-destination", cwd],
-      { cwd: core, encoding: "utf8" },
-    ),
-  );
+  const pack = packLocal(core, cwd);
   const files = pack.files.map(({ path }) => path);
   assert(files.includes("dist/index.js"), "packed JS entry point is missing");
   assert(files.includes("dist/index.d.ts"), "packed declarations are missing");
@@ -340,6 +565,8 @@ try {
       "--no-audit",
       "--no-fund",
       "--engine-strict",
+      "--cache",
+      join(temp, "npm-cache"),
       join(cwd, pack.filename),
     ],
     { cwd, stdio: "inherit" },
@@ -378,31 +605,166 @@ try {
   });
   console.log(`Packed ESM consumer smoke passed on Node ${process.version}`);
   smokeWriter(cwd);
-  // Repack the exact Commander installed by the frozen workspace. This checks
-  // its runtime contents in an offline consumer, not registry tarball provenance.
-  const commander = realpathSync(join(cli, "node_modules/commander"));
-  const [dep] = JSON.parse(
-    run(
-      "npm",
-      [
-        "pack",
-        "--offline",
-        "--ignore-scripts",
-        "--json",
-        "--pack-destination",
-        temp,
-      ],
-      commander,
-    ),
+  const cliPack = packWorkspace(cli);
+  const codegenPack = packWorkspace(codegen);
+  const studioPack = packWorkspace(studio);
+  // Repack the exact frozen workspace copies, not fresh registry tarballs.
+  const commander = packLocal(
+    realpathSync(join(cli, "node_modules/commander")),
   );
-  assert.equal(dep.name, "commander");
-  assert.equal(dep.version, cliMetadata.dependencies.commander);
+  const typescript = packLocal(
+    realpathSync(join(codegen, "node_modules/typescript")),
+  );
+  assert.equal(commander.name, "commander");
+  assert.equal(typescript.name, "typescript");
+  assert.deepEqual(cliPack.manifest.dependencies, {
+    "@frontspan/core": pack.version,
+    "@frontspan/codegen": codegenPack.manifest.version,
+    commander: commander.version,
+  });
+  assert.deepEqual(cliPack.manifest.peerDependencies, {
+    "@frontspan/studio": studioPack.manifest.version,
+  });
+  assert.equal(
+    cliPack.manifest.peerDependenciesMeta["@frontspan/studio"].optional,
+    true,
+  );
+  assert.equal(cliPack.manifest.version, studioPack.manifest.version);
+  assert.deepEqual(codegenPack.manifest.dependencies, {
+    "@frontspan/core": pack.version,
+    typescript: typescript.version,
+  });
+  assert.deepEqual(studioPack.manifest.dependencies ?? {}, {});
+  assert.equal(typescript.version, "6.0.3");
+  assertPackedFiles(cliPack, ["bin/frontspan.mjs"]);
+  assertPackedFiles(codegenPack, ["dist/sync-read.js", "dist/sync-read.d.ts"]);
+  assertStudioInventory(studioPack);
+  console.log(
+    `Additional CLI runtime tarballs (compressed bytes): Codegen ${statSync(join(temp, basename(codegenPack.filename))).size}, TypeScript ${typescript.size}`,
+  );
+
   const tarballs = {
-    "@frontspan/cli": `file:../${packCli(pack.version)}`,
-    "@frontspan/core": `file:../core/${pack.filename}`,
-    commander: `file:../${dep.filename}`,
+    "@frontspan/cli": `file:../${basename(cliPack.filename)}`,
+    "@frontspan/core": `file:../core/${basename(pack.filename)}`,
+    "@frontspan/codegen": `file:../${basename(codegenPack.filename)}`,
+    commander: `file:../${commander.filename}`,
+    typescript: `file:../${typescript.filename}`,
   };
-  for (const manager of ["npm", "pnpm"]) smokeCli(manager, tarballs);
+  const wrongVersion = "999.0.0";
+  assert.notEqual(
+    wrongVersion,
+    cliPack.manifest.peerDependencies["@frontspan/studio"],
+  );
+  const wrongServer = `export const studioVersion = ${JSON.stringify(wrongVersion)}; export function startStudio() { throw new Error("synthetic-studio-load-failure"); }`;
+  const variants = {
+    matching: `file:../${basename(studioPack.filename)}`,
+    // Keep runtime-only incompatibility distinct from installer peer resolution.
+    version: packStudioFixture("wrong-runtime-version", wrongServer),
+    broken: packStudioFixture(
+      "broken-entry",
+      'import "./synthetic-studio-load-failure.js";',
+    ),
+  };
+  const incompatible = packStudioFixture(
+    "wrong-peer-version",
+    wrongServer,
+    wrongVersion,
+  );
+  writeFileSync(
+    join(temp, "ordinary-cli-guard.mjs"),
+    `
+    import { registerHooks } from "node:module";
+    import process from "node:process";
+    registerHooks({ resolve(specifier, context, next) {
+      if (specifier === "@frontspan/studio/server" || specifier === "@frontspan/codegen/sync-read") {
+        process.stderr.write("Ordinary CLI attempted to resolve " + specifier + "\\n");
+        process.exit(86);
+      }
+      return next(specifier, context);
+    } });
+  `,
+  );
+  for (const manager of ["npm", "pnpm"]) {
+    const absent = installConsumer(manager, "absent", tarballs);
+    assert(
+      !existsSync(join(absent, "node_modules/@frontspan/studio")),
+      "optional Studio peer was installed",
+    );
+    smokeOrdinaryCli(manager, absent);
+    const cliBin = (tool) => join(tool, "node_modules/.bin/frontspan");
+    smokeStudioRefusal(cliBin(absent), absent, absent, "STUDIO_MISSING");
+    console.log(
+      `Packed Studio absent: ${manager} Node ${process.version}, launch refused`,
+    );
+    for (const [scenario, variant] of Object.entries(variants)) {
+      const tool = installConsumer(manager, scenario, {
+        ...tarballs,
+        "@frontspan/studio": variant,
+      });
+      if (scenario === "matching") {
+        smokeStudioExports(tool, studioPack.manifest.version);
+        await smokeStudio(
+          cliBin(tool),
+          tool,
+          join(temp, `${manager}-studio-project`),
+        );
+        if (typeof process.geteuid === "function") {
+          await smokeStudioParity({
+            consumer: tool,
+            project: join(temp, `${manager}-studio-parity-project`),
+            adapter: join(cli, "dist/studio-service.js"),
+          });
+          console.log(
+            `Packed synthetic Sync parity passed: ${manager} Node ${process.version}; not a standalone CLI Sync test`,
+          );
+        } else {
+          console.log(
+            "Skipped packed positive Sync parity: POSIX observation is unavailable",
+          );
+        }
+      } else {
+        smokeStudioRefusal(
+          cliBin(tool),
+          tool,
+          tool,
+          scenario === "version" ? "STUDIO_VERSION" : "STUDIO_BROKEN",
+        );
+      }
+      console.log(
+        `Packed Studio ${scenario}: ${manager} Node ${process.version}, ${scenario === "matching" ? "project read and missing Sync evidence verified" : "launch refused"}`,
+      );
+    }
+    const tool = installConsumer(
+      manager,
+      "incompatible-peer",
+      {
+        ...tarballs,
+        "@frontspan/studio": incompatible,
+      },
+      { incompatiblePeer: true },
+    );
+    if (tool) {
+      const installed = JSON.parse(
+        readFileSync(
+          join(tool, "node_modules/@frontspan/studio/package.json"),
+          "utf8",
+        ),
+      );
+      assert.equal(
+        installed.version,
+        wrongVersion,
+        "installer did not install the incompatible fixture",
+      );
+      // A permissive installer may install but not link an incompatible peer.
+      const code = smokeStudioRefusal(cliBin(tool), tool, tool, [
+        "STUDIO_VERSION",
+        "STUDIO_MISSING",
+      ]);
+      console.log(
+        `Packed Studio incompatible-peer: ${manager} Node ${process.version}, install succeeded (exit 0); launch refused (${code})`,
+      );
+    }
+  }
 } finally {
   rmSync(temp, { recursive: true, force: true });
 }

@@ -24,6 +24,7 @@ export async function openSyncObservation(projectRoot) {
   const before = await stat(requested);
   if (!before.isDirectory() || typeof process.geteuid !== "function")
     throw new Error("Unsupported project root");
+  /** @type {string} */
   const root = await realpath(requested);
   if (!identity(before, await stat(root)))
     throw new Error("Changed project root");

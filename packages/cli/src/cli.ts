@@ -8,7 +8,11 @@ import type {
   ScaffoldOutcome,
   ScaffoldServiceRequest,
 } from "./scaffold/service.js";
-import { validateProject, type LoadPresetEvidence } from "./validation.js";
+import {
+  validateProject,
+  type LoadPresetEvidence,
+  type ValidationRequest,
+} from "./validation.js";
 
 type CliContext = Readonly<{
   version: string;
@@ -23,6 +27,13 @@ type CliContext = Readonly<{
     request: ScaffoldServiceRequest,
     loadPresetEvidence: LoadPresetEvidence,
   ) => Promise<ScaffoldOutcome>;
+  runStudio?: (
+    request: ValidationRequest & {
+      port?: number;
+      noOpen: boolean;
+    },
+    loadEvidence: LoadPresetEvidence,
+  ) => Promise<0 | 2 | 130>;
   writeOut: (text: string) => void;
   writeErr: (text: string) => void;
 }>;
@@ -170,8 +181,9 @@ function report(
 export async function runCli(
   args: readonly string[],
   context: CliContext,
-): Promise<0 | 1 | 2> {
+): Promise<0 | 1 | 2 | 130> {
   let outcome: Outcome | undefined;
+  let studioStatus: 0 | 2 | 130 | undefined;
   let helpText = "";
   let missingSelectionValue = false;
   let evidenceSelections = 0;
@@ -198,7 +210,7 @@ export async function runCli(
     .addOption(
       new Option(
         "--preset-evidence [absolute-file]",
-        "verify an explicit approval bundle (validate, doctor or add)",
+        "verify an explicit approval bundle (validate, doctor, add or studio)",
       )
         .preset("")
         .argParser((value: string) => {
@@ -247,10 +259,10 @@ export async function runCli(
     if (
       evidenceSelections &&
       (options().version ||
-        !["validate", "doctor", "add"].includes(action.name()))
+        !["validate", "doctor", "add", "studio"].includes(action.name()))
     ) {
       program.error(
-        "Use --preset-evidence only with validate, doctor, or add.",
+        "Use --preset-evidence only with validate, doctor, add, or studio.",
       );
     }
   });
@@ -318,6 +330,37 @@ export async function runCli(
     .command("doctor")
     .description("inspect the local Next.js project and configuration offline")
     .action(() => check("doctor"));
+  program
+    .command("studio")
+    .description("launch the read-only local Studio in the foreground")
+    .option("--port <port>", "bind a specific loopback port")
+    .option("--no-open", "show pairing instructions without opening a browser")
+    .action(async (launch: { port?: string; open: boolean }) => {
+      if (options().version) {
+        outcome = version();
+        return;
+      }
+      const port = launch.port === undefined ? undefined : Number(launch.port);
+      if (
+        options().json ||
+        (launch.port !== undefined &&
+          (!/^[1-9][0-9]{0,4}$/u.test(launch.port) || port! > 65535))
+      ) {
+        return program.error(
+          "Studio requires interactive output and a valid port.",
+        );
+      }
+      if (!context.runStudio) throw new Error("Missing Studio launcher");
+      studioStatus = await context.runStudio(
+        {
+          projectRoot: context.resolveRoot(options().cwd),
+          ...readValidationSelection(),
+          port,
+          noOpen: !launch.open,
+        },
+        loadPresetEvidence,
+      );
+    });
   registerScaffoldCommands(program, {
     resolveRoot: context.resolveRoot,
     readValidationSelection,
@@ -367,5 +410,8 @@ export async function runCli(
       outcome = unexpected();
     }
   }
-  return report(outcome ?? unexpected(), options().json === true, context);
+  return (
+    studioStatus ??
+    report(outcome ?? unexpected(), options().json === true, context)
+  );
 }

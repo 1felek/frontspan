@@ -22,6 +22,18 @@
   },
   "dependencies": {
     "@frontspan/core": "workspace:*",
-    "commander": "15.1.0"
+    "commander": "15.1.0",
+    "@frontspan/codegen": "workspace:*"
+  },
+  "peerDependencies": {
+    "@frontspan/studio": "workspace:*"
+  },
+  "peerDependenciesMeta": {
+    "@frontspan/studio": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@frontspan/studio": "workspace:*"
   }
 }

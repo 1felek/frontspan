@@ -1,3 +1,4 @@
+export { inspectRevision } from "./config-plan.js";
 export { loadConfig, loadEffectiveConfig } from "./config-service.js";
 export type {
   ConfigDiagnostic,

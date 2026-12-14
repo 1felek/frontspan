@@ -67,6 +67,24 @@ test("Node ESM consumers get strict JSON only from the dedicated subpath", () =>
   });
 });
 
+test("Core config exports the existing read-only revision inspection", () => {
+  const script = `
+    import assert from "node:assert/strict";
+    import { createRequire } from "node:module";
+    import * as config from "@frontspan/core/config";
+    import { inspectRevision } from "@frontspan/core/config-writer";
+
+    assert.deepEqual(Object.keys(config), ["inspectRevision", "loadConfig", "loadEffectiveConfig"]);
+    assert.equal(config.inspectRevision, inspectRevision);
+    assert.throws(() => createRequire(import.meta.url)("@frontspan/core/config"), {
+      code: "ERR_PACKAGE_PATH_NOT_EXPORTED",
+    });
+  `;
+  execFileSync(process.execPath, ["--input-type=module", "--eval", script], {
+    cwd: consumer,
+  });
+});
+
 test("NodeNext consumers can use the package's IR and strict JSON declarations", () => {
   const entry = join(consumer, "consumer.mts");
   writeFileSync(
@@ -144,4 +162,5 @@ test("browser-style bundler resolution sees root types but not strict JSON", () 
 
   expect(resolve("@frontspan/core")?.extension).toBe(ts.Extension.Dts);
   expect(resolve("@frontspan/core/strict-json")).toBeUndefined();
+  expect(resolve("@frontspan/core/config")).toBeUndefined();
 });

@@ -1,5 +1,7 @@
-import type { EffectiveConfigOptions } from "@frontspan/core/config";
-import { inspectRevision } from "@frontspan/core/config-writer";
+import {
+  inspectRevision,
+  type EffectiveConfigOptions,
+} from "@frontspan/core/config";
 import {
   prepareSyncApply,
   type SyncPlanEvidence,
@@ -7,7 +9,7 @@ import {
 import { sha256 } from "../internal/digest.mjs";
 import { canonicalJson } from "../plan/canonical.js";
 import { verifyOwnershipTransition } from "./ownership-preflight.js";
-import type { ReplaySettings } from "./regenerate.js";
+import type { ReplaySide } from "./read.js";
 import { previewSyncTransition } from "./transition.js";
 
 export {
@@ -16,11 +18,6 @@ export {
   applySyncRecovery as applyReviewedSyncRecovery,
 } from "@frontspan/core/sync-transaction";
 
-type ReplaySide = Readonly<{
-  lockBytes: Uint8Array;
-  snapshots: ReadonlyMap<string, Uint8Array>;
-  settings: ReplaySettings;
-}>;
 type CapturedSides = Readonly<{ baseline: ReplaySide; next: ReplaySide }>;
 
 function reviewedEvidence(

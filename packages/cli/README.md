@@ -58,3 +58,9 @@ A successful result means the local project matches the supplied evidence. It do
 ## Packed CLI smoke
 
 With the workspace built and the repository toolchain installed, `node scripts/smoke-consumer.mjs` verifies packed core and installs the real packed CLI into temporary npm and pnpm consumers offline. The fixtures exercise verification against independently specified synthetic bytes; they do not certify package provenance or historical installer behavior.
+
+## Read-only Studio (private integration)
+
+`frontspan studio [--port <port>] [--no-open]` binds a foreground loopback server for the selected `--cwd` and profile. Install the exact matching `@frontspan/studio` package explicitly; other commands do not load Studio or Sync. A launch without `--no-open` opens the local browser only after binding. With `--no-open`, enter the separately displayed one-time pairing code in the browser. `--json` is not a Studio launch mode. The Node-only transport build ships a placeholder, not the dependency-backed browser views.
+
+The installed CLI can inspect validated project configuration after session pairing and refuses offline Sync reads when trusted evidence is absent. The split packed smoke tests positive Sync through the same compiled service factory with synthetic evidence and packed exports. **It does not prove positive Sync through a standalone CLI invocation.** No CLI flag, environment variable, configuration file, or browser request provisions Sync evidence. There is no apply, recovery, config editing or upstream execution in Studio.

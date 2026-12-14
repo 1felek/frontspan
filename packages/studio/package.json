@@ -1,0 +1,38 @@
+{
+  "name": "@frontspan/studio",
+  "version": "0.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": "^24.22.3 || ^26.13.1"
+  },
+  "exports": {
+    "./server": {
+      "node": {
+        "import": {
+          "types": "./dist/server.d.ts",
+          "default": "./dist/server.js"
+        }
+      }
+    }
+  },
+  "files": [
+    "dist/server.js",
+    "dist/server.d.ts",
+    "dist/rpc.js",
+    "dist/rpc.d.ts",
+    "dist/http.mjs",
+    "dist/http.d.mts",
+    "dist/packaged-assets.mjs",
+    "dist/packaged-assets.d.mts",
+    "dist/wire.mjs",
+    "dist/wire.d.mts",
+    "dist/static"
+  ],
+  "scripts": {
+    "build": "tsc && node scripts/stage-static.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test test/http.test.mjs"
+  }
+}

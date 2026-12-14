@@ -21,9 +21,9 @@ import type { VerifiedSnapshot } from "./snapshot.js";
 
 export type Classification =
   "metadata-only" | "compatible" | "review-required" | "breaking" | "invalid";
-type Severity = Exclude<Classification, "invalid">;
+export type Severity = Exclude<Classification, "invalid">;
 type Boundary = "source" | "exposed" | "public" | "artifact" | "context";
-type Change = Readonly<{
+export type Change = Readonly<{
   id: string;
   boundary: Boundary;
   kind: string;

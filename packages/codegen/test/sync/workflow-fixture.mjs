@@ -1,7 +1,7 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { loadConfig, loadEffectiveConfig } from "@frontspan/core/config";
-import { offlineReplayPins } from "../../src/sync/workflow.js";
+import { offlineReplayPins } from "../../src/sync/read.js";
 import { finalizeArtifacts } from "../../src/artifacts/index.js";
 import { planGeneration } from "../../src/plan/index.js";
 import { artifactPin, baselineLockPath } from "../../src/sync/baseline-lock.js";
