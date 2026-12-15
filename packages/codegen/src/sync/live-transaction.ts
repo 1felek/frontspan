@@ -6,9 +6,16 @@ import {
 } from "@frontspan/core/sync-transaction";
 import { sha256 } from "../internal/digest.mjs";
 import { canonicalJson } from "../plan/canonical.js";
-import { verifyOwnershipTransition } from "./ownership-preflight.js";
-import type { ReplaySettings } from "./regenerate.js";
-import { previewSyncTransition } from "./transition.js";
+import { verifyReplayedOwnershipTransition } from "./ownership-preflight.js";
+import {
+  consumeCapture,
+  type Replay,
+  type ReplaySettings,
+} from "./regenerate.js";
+import {
+  previewReplayedTransition,
+  replayTransitionSides,
+} from "./transition.js";
 
 export {
   applySyncPlan as applyReviewedSync,
@@ -16,27 +23,24 @@ export {
   applySyncRecovery as applyReviewedSyncRecovery,
 } from "@frontspan/core/sync-transaction";
 
-type ReplaySide = Readonly<{
+export type ReplaySide = Readonly<{
   lockBytes: Uint8Array;
   snapshots: ReadonlyMap<string, Uint8Array>;
   settings: ReplaySettings;
 }>;
 type CapturedSides = Readonly<{ baseline: ReplaySide; next: ReplaySide }>;
+type ReplayedSides = Readonly<{ baseline: Replay; next: Replay }>;
 
 function reviewedEvidence(
   baseConfigRevision: string,
   approvedPlanDigest: string,
-  { baseline, next }: CapturedSides,
+  { baseline, next }: ReplayedSides,
 ): SyncPlanEvidence {
-  const preview = previewSyncTransition({
-    baseConfigRevision,
-    old: baseline,
-    next,
-  });
+  const preview = previewReplayedTransition(baseConfigRevision, baseline, next);
   if (!("plan" in preview) || preview.planDigest !== approvedPlanDigest)
     throw new Error("Invalid or stale reviewed Sync plan");
 
-  const ownership = verifyOwnershipTransition({ baseline, next });
+  const ownership = verifyReplayedOwnershipTransition({ baseline, next });
   if (!ownership.ok) throw new Error("Invalid Sync ownership evidence");
 
   const { plan } = preview;
@@ -71,6 +75,32 @@ export function prepareReviewedSync(
   approvedPlanDigest: string,
   capture: () => CapturedSides | Promise<CapturedSides>,
 ): ReturnType<typeof prepareSyncApply> {
+  return prepareReplayedSync(
+    projectRoot,
+    options,
+    approvedPlanDigest,
+    (baseConfigRevision) =>
+      consumeCapture(capture(), ({ baseline, next }) => {
+        const sides = replayTransitionSides({
+          baseConfigRevision,
+          old: baseline,
+          next,
+        });
+        if (!sides) throw new Error("Invalid or stale reviewed Sync plan");
+        return sides;
+      }),
+  );
+}
+
+/** Build both evidence views from the same fresh replay in each Core capture. */
+export function prepareReplayedSync(
+  projectRoot: string,
+  options: EffectiveConfigOptions,
+  approvedPlanDigest: string,
+  replay: (
+    baseConfigRevision: string,
+  ) => ReplayedSides | Promise<ReplayedSides>,
+): ReturnType<typeof prepareSyncApply> {
   return prepareSyncApply(
     projectRoot,
     options,
@@ -79,13 +109,10 @@ export function prepareReviewedSync(
       const current = await inspectRevision(projectRoot, options);
       if (!current.ok) throw new Error("Cannot inspect the Sync revision");
 
-      const captured = capture();
-      // Keep both replays in one turn once the roles arrive. The replay readers
-      // copy bounded bytes, and only immutable text crosses back into Core.
       return reviewedEvidence(
         current.revision,
         approvedPlanDigest,
-        "then" in captured ? await captured : captured,
+        await replay(current.revision),
       );
     },
   );

@@ -9,7 +9,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { inspectRevision } from "@frontspan/core/config-writer";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { finalizeArtifacts } from "../../src/artifacts/index.js";
 import { planGeneration } from "../../src/plan/index.js";
 import { artifactPin, baselineLockPath } from "../../src/sync/baseline-lock.js";
@@ -251,6 +251,90 @@ it("binds a reviewed mixed transition to actual Core writes and leaves unrelated
       });
     },
   ));
+
+it("replays directly on a subclassed promise's fulfillment during both Core captures", () =>
+  useProject(async ({ root, read, prior, oldSide, nextSide }) => {
+    class CapturePromise extends Promise {}
+    const recycled = vi.fn();
+    const prepared = await prepareReviewedSync(
+      root,
+      options,
+      prior.planDigest,
+      () => {
+        const baseline = {
+          ...oldSide.side,
+          lockBytes: new Uint8Array(oldSide.side.lockBytes),
+        };
+        const next = {
+          ...nextSide.side,
+          lockBytes: new Uint8Array(nextSide.side.lockBytes),
+        };
+        return new CapturePromise((resolve) => {
+          globalThis.queueMicrotask(() => {
+            resolve({ baseline, next });
+            globalThis.queueMicrotask(() => {
+              baseline.lockBytes.fill(0);
+              next.lockBytes.fill(0);
+              recycled();
+            });
+          });
+        });
+      },
+    );
+    expect(prepared.ok).toBe(true);
+    expect(recycled).toHaveBeenCalledTimes(1);
+    await expect(applyReviewedSync(root, prepared.receipt)).resolves.toEqual({
+      ok: true,
+      status: "applied",
+    });
+    expect(recycled).toHaveBeenCalledTimes(2);
+    expect(await read(baselineLockPath)).toEqual(nextSide.side.lockBytes);
+  }));
+
+it("rejects a root mismatch before replay and normalizes replay errors, not provider rejections", () =>
+  useProject(async ({ root, prior, oldSide, nextSide }) => {
+    const before = await snapshot(root);
+    const failure = Object.assign(new Error("synthetic failure"), {
+      code: "TX_IO",
+    });
+    const readLock = vi.fn(() => {
+      throw failure;
+    });
+    const baseline = {
+      ...oldSide.side,
+      get lockBytes() {
+        return readLock();
+      },
+    };
+    const prepare = (capture) =>
+      prepareReviewedSync(root, options, prior.planDigest, capture);
+    await expect(
+      prepare(() => ({
+        baseline,
+        next: {
+          ...nextSide.side,
+          settings: { ...nextSide.side.settings, generatedRoot: "src/other" },
+        },
+      })),
+    ).resolves.toEqual({ ok: false, code: "TX_INVALID" });
+    expect(readLock).not.toHaveBeenCalled();
+
+    await expect(
+      prepare(() => Promise.resolve({ baseline, next: nextSide.side })),
+    ).resolves.toEqual({ ok: false, code: "TX_INVALID" });
+    expect(readLock).toHaveBeenCalledTimes(1);
+
+    await expect(prepare(() => Promise.reject(failure))).resolves.toEqual({
+      ok: false,
+      code: "TX_IO",
+    });
+    await expect(
+      prepare(() => {
+        throw failure;
+      }),
+    ).resolves.toEqual({ ok: false, code: "TX_IO" });
+    expect(await snapshot(root)).toEqual(before);
+  }));
 
 it("refuses a changed candidate under the shared lock and preserves divergent owned bytes", () =>
   useProject(

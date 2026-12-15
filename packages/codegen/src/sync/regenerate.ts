@@ -50,11 +50,33 @@ export type ReplaySettings = Readonly<{
   profile: GenerationProfile;
 }>;
 
+function isPendingCapture<T extends object>(
+  result: T | Promise<T>,
+): result is Promise<T> {
+  return "then" in result && typeof result.then === "function";
+}
+
+export function consumeCapture<T extends object, R>(
+  result: T | Promise<T>,
+  consume: (value: T) => R,
+): R | Promise<R> {
+  // Awaiting a foreign or subclassed promise can defer registering a reaction.
+  // Consume the evidence on the source promise, before awaiting the replay.
+  return isPendingCapture(result) ? result.then(consume) : consume(result);
+}
+
 type Rendered = { plan: ResolvedPlan; artifacts: readonly Artifact[] };
-type Replay = Readonly<
+export type Replay = Readonly<
   Rendered & {
     lock: BaselineLock;
     lockDigest: string;
+    lockText: string;
+    context: Readonly<
+      Pick<
+        ReplaySettings,
+        "generatedRoot" | "configDigest" | "policyDigest" | "toolchain"
+      >
+    >;
     snapshots: Readonly<Record<string, VerifiedSnapshot>>;
     selectedIR: ContractIR;
   }
@@ -153,29 +175,37 @@ export function regeneratePinned(
 ): Outcome<Replay> {
   if (lockBytes === undefined) return failed("SYNC_LOCK_MISSING");
   if (lockBytes.byteLength > maxLockBytes) return failed("SYNC_LOCK_INVALID");
+  let lockText: string;
   let parsed: ReturnType<typeof parseBaselineLock>;
   try {
-    parsed = parseBaselineLock(snapshotUtf8(new Uint8Array(lockBytes)));
+    lockText = snapshotUtf8(new Uint8Array(lockBytes));
+    parsed = parseBaselineLock(lockText);
   } catch {
     return failed("SYNC_LOCK_INVALID");
   }
   if (!parsed.ok) return parsed;
   const { lock, digest: lockDigest } = parsed.value;
-  const authority =
-    "authority" in settings.profile ? settings.profile.authority : undefined;
-  if (!equal(lock.toolchain, settings.toolchain))
+  const { generatedRoot, configDigest, policyDigest, profile, toolchain } =
+    settings;
+  const authority = "authority" in profile ? profile.authority : undefined;
+  if (!equal(lock.toolchain, toolchain))
     return failed("SYNC_TOOLCHAIN_MISMATCH");
+  // Retain only detached context and exact immutable text for later consumers.
+  const context = Object.freeze({
+    generatedRoot,
+    configDigest,
+    policyDigest,
+    toolchain: Object.freeze({ ...lock.toolchain }),
+  });
   if (
-    settings.policyDigest !== lock.policyDigest ||
-    (authority !== undefined &&
-      authority.policyDigest !== settings.policyDigest)
+    policyDigest !== lock.policyDigest ||
+    (authority !== undefined && authority.policyDigest !== policyDigest)
   )
     return failed("SYNC_POLICY_MISMATCH");
-  if (!sha.test(settings.configDigest))
-    return failed("SYNC_GENERATION_INPUT_MISMATCH");
+  if (!sha.test(configDigest)) return failed("SYNC_GENERATION_INPUT_MISMATCH");
   if (
     Object.keys(lock.artifacts).some(
-      (path) => !withinGeneratedRoot(path, settings.generatedRoot),
+      (path) => !withinGeneratedRoot(path, generatedRoot),
     )
   )
     return failed("SYNC_ARTIFACT_PIN_MISMATCH");
@@ -225,14 +255,11 @@ export function regeneratePinned(
     sources: Object.freeze(Object.fromEntries(sources)),
   });
   try {
-    const generated = render(
-      { generatedRoot: settings.generatedRoot, ir: selectedIR },
-      settings.profile,
-    );
+    const generated = render({ generatedRoot, ir: selectedIR }, profile);
     // Do not echo diagnostics from a lower layer that may contain contract text.
     if (!generated.ok) return failed("SYNC_GENERATION_INVALID");
     const { plan, artifacts } = generated.value;
-    if (generationInputDigest(settings, plan) !== lock.generationInputDigest)
+    if (generationInputDigest(context, plan) !== lock.generationInputDigest)
       return failed("SYNC_GENERATION_INPUT_MISMATCH");
     if (
       !equal(
@@ -249,6 +276,8 @@ export function regeneratePinned(
         ...generated.value,
         lock,
         lockDigest,
+        lockText,
+        context,
         snapshots: Object.freeze(Object.fromEntries(snapshots)),
         selectedIR,
       },

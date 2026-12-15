@@ -8,6 +8,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { expect, it, vi } from "vitest";
+import { regeneratePinned } from "../../src/sync/regenerate.js";
 import {
   applyOfflineSync,
   checkOfflineSync,
@@ -18,12 +19,23 @@ import { snapshot } from "./ownership-fixture.mjs";
 import { digest } from "./snapshot-fixture.mjs";
 import { withWorkflowFixture } from "./workflow-fixture.mjs";
 
+vi.mock(import("../../src/sync/regenerate.js"), { spy: true });
+
 const mutex = ".cache/frontspan-transactions/project.lock";
 const edited = "// independent editor edit\n";
 const diffFixturePath = (f) =>
   f.baseline.artifacts.find(({ path }) => path.endsWith("widgets/types.ts"))
     .path;
 const oldLockPath = "frontspan/frontspan.lock.json";
+// Exact #86 workflow digests at the integrated checkpoint, before replay reuse.
+const approvedDigests = {
+  compatible:
+    "sha256:d27e8d6d1b762547df3eae5ed553d1c380207dfd75d59890e5633baceebbf8a0",
+  breaking:
+    "sha256:92760cb24be0e40293da242eda2d8066c9ae078340050c06d304a9923dbac5bb",
+  "review-required":
+    "sha256:1be4b795c0024a055bd736d1ef58bed7f47bcff1ca63e89fcbc1a82cb5f73a8e",
+};
 
 it.each(["compatible", "breaking", "review-required", "invalid"])(
   "checks without a candidate and defaults to a read-only %s preview",
@@ -74,11 +86,71 @@ it.each(["compatible", "breaking", "review-required", "invalid"])(
     }),
 );
 
+it.each(["synchronous", "asynchronous", "subclass promise"])(
+  "uses captured bytes when %s providers recycle their evidence",
+  (kind) =>
+    withWorkflowFixture("breaking", async (f) => {
+      const before = await snapshot(f.root);
+      const expected = await runOfflineSync(f);
+      expect(expected.planDigest).toBe(approvedDigests.breaking);
+
+      const mutable = (side) => ({
+        ...side,
+        then: undefined,
+        settings: {
+          ...side.settings,
+          toolchain: { ...side.settings.toolchain },
+        },
+      });
+      const baseline = mutable(await f.captureBaseline());
+      const candidate = mutable(await f.captureCandidate());
+      const overwrite = (side) => {
+        side.lockBytes.fill(0);
+        for (const bytes of side.snapshots.values()) bytes.fill(0);
+        side.snapshots.clear();
+        side.settings.toolchain.formatter = "reused";
+      };
+      class CapturePromise extends Promise {}
+      const captureBaseline =
+        kind === "synchronous" ? () => baseline : async () => baseline;
+      const captureCandidate = () => {
+        overwrite(baseline);
+        if (kind === "synchronous") {
+          globalThis.queueMicrotask(() => overwrite(candidate));
+          return candidate;
+        }
+        const deliver = (resolve) => {
+          globalThis.queueMicrotask(() => {
+            resolve(candidate);
+            // A direct fulfillment reaction runs before this recycle job.
+            globalThis.queueMicrotask(() => overwrite(candidate));
+          });
+        };
+        return kind === "subclass promise"
+          ? new CapturePromise(deliver)
+          : new Promise(deliver);
+      };
+      const actual = await runOfflineSync({
+        ...f,
+        captureBaseline,
+        captureCandidate,
+      });
+      expect(baseline.snapshots.size).toBe(0);
+      expect(candidate.snapshots.size).toBe(0);
+      expect(actual).toEqual(expected);
+      expect(await snapshot(f.root)).toEqual(before);
+    }),
+);
+
 it.each(["compatible", "breaking", "review-required"])(
   "requires distinct authority and applies exact %s bytes",
   (kind) =>
     withWorkflowFixture(kind, async (f) => {
+      const replay = vi.mocked(regeneratePinned);
+      replay.mockClear();
       const { planDigest } = await runOfflineSync(f);
+      expect(planDigest).toBe(approvedDigests[kind]);
+      expect(replay).toHaveBeenCalledTimes(2);
       const compatible = kind === "compatible";
       const intent = compatible ? "compatible" : "reviewed";
       const before = await snapshot(f.root);
@@ -154,10 +226,13 @@ it.each(["compatible", "breaking", "review-required"])(
       });
       expect(await snapshot(f.root)).toEqual(before);
       expect(locked).toBe(false);
+      // Six previews and one pre-lock recapture, with two role replays each.
+      expect(replay).toHaveBeenCalledTimes(14);
       await expect(applyOfflineSync(f.root, prepared.receipt)).resolves.toEqual(
         { ok: true, status: "applied" },
       );
       expect(locked).toBe(true);
+      expect(replay).toHaveBeenCalledTimes(16);
       expect(
         authority.mock.calls.every(([r]) => r.planDigest === planDigest),
       ).toBe(true);
@@ -176,6 +251,7 @@ it.each(["compatible", "breaking", "review-required"])(
         status: "clean",
         lockDigest: digest(f.next.lockBytes),
       });
+      expect(replay).toHaveBeenCalledTimes(17);
       await expect(lstat(f.at(mutex))).rejects.toMatchObject({
         code: "ENOENT",
       });
@@ -273,6 +349,43 @@ it.each(["candidate", "revision", "policy", "ownership"])(
       });
     }),
 );
+
+it("replays a reused candidate object under lock rather than trusting the prior capture", () =>
+  withWorkflowFixture("breaking", async (f) => {
+    const candidate = await f.captureCandidate();
+    const captureCandidate = vi.fn(() => candidate);
+    const input = { ...f, captureCandidate };
+    const { planDigest } = await runOfflineSync(input);
+    const before = await snapshot(f.root);
+    const authority = vi.fn(async () => {
+      if (authority.mock.calls.length === 3) {
+        expect((await lstat(f.at(mutex))).isFile()).toBe(true);
+        candidate.lockBytes[0] = 0;
+      }
+      return { priorPlanApproved: true, gitReviewVerified: true };
+    });
+    const prepared = await prepareOfflineApply(
+      input,
+      "reviewed",
+      planDigest,
+      authority,
+    );
+    expect(prepared.ok).toBe(true);
+    await expect(applyOfflineSync(f.root, prepared.receipt)).resolves.toEqual({
+      ok: false,
+      code: "TX_REVALIDATE",
+    });
+    expect(captureCandidate).toHaveBeenCalledTimes(4);
+    // Core leaves its empty transaction directory and ignore marker on refusal.
+    const bookkeeping = new Set([
+      ".cache",
+      ".cache/frontspan-transactions",
+      ".cache/frontspan-transactions/.gitignore",
+    ]);
+    expect(
+      (await snapshot(f.root)).filter(([path]) => !bookkeeping.has(path)),
+    ).toEqual(before);
+  }));
 
 it("does not accept an identical plan as authority in another project or a lower-level receipt", async () => {
   await withWorkflowFixture("compatible", async (a) =>

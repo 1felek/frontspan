@@ -12,27 +12,25 @@ import { baselineLockPath, snapshotPath } from "./baseline-lock.js";
 import {
   applyReviewedSync,
   applyReviewedSyncRecovery,
-  prepareReviewedSync,
+  prepareReplayedSync,
   previewReviewedSyncRecovery,
+  type ReplaySide,
 } from "./live-transaction.js";
 import { openSyncObservation } from "./local-observation.mjs";
-import { preflightOwnedTransition } from "./ownership-preflight.js";
-import { regeneratePinned } from "./regenerate.js";
+import { preflightReplayedOwnershipTransition } from "./ownership-preflight.js";
+import { consumeCapture, regeneratePinned, type Replay } from "./regenerate.js";
 import { byteDigest } from "./snapshot-bytes.mjs";
-import { previewSyncTransition } from "./transition.js";
+import { previewReplayedTransition } from "./transition.js";
 
 export {
   previewReviewedSyncRecovery as previewOfflineRecovery,
   applyReviewedSyncRecovery as applyOfflineRecovery,
 };
 
-type Capture = Parameters<typeof prepareReviewedSync>[3];
-type Sides = Awaited<ReturnType<Capture>>;
-type Side = Sides["baseline"];
 type Receipt = Parameters<typeof applyReviewedSync>[1];
 const preparedHere = new WeakSet<Receipt>();
 type Preview = Extract<
-  ReturnType<typeof previewSyncTransition>,
+  ReturnType<typeof previewReplayedTransition>,
   { plan: unknown }
 >;
 type Failure =
@@ -46,10 +44,10 @@ type Inputs = Readonly<{
   root: string;
   options: EffectiveConfigOptions;
   // Independently authorized offline sources, not inferred from lookup hashes.
-  captureBaseline: () => Side | Promise<Side>;
+  captureBaseline: () => ReplaySide | Promise<ReplaySide>;
 }>;
 type PairInputs = Inputs &
-  Readonly<{ captureCandidate: () => Side | Promise<Side> }>;
+  Readonly<{ captureCandidate: () => ReplaySide | Promise<ReplaySide> }>;
 type Intent = "compatible" | "reviewed";
 type ApprovalRequest = Readonly<{
   projectRoot: string;
@@ -140,25 +138,34 @@ async function current(input: Inputs) {
 }
 type Current = NonNullable<Awaited<ReturnType<typeof current>>>;
 
-async function bindsRole(
-  side: Side,
+function captureReplay(
+  supplied: ReplaySide | Promise<ReplaySide>,
   project: Current,
-  role: "baseline" | "candidate",
 ) {
-  const { config, reader, pins } = project;
+  return consumeCapture(supplied, (side) => replayRole(side, project));
+}
+
+function replayRole(
+  side: ReplaySide,
+  { config, pins }: Current,
+): Replay | undefined {
+  const { generatedRoot, configDigest, policyDigest, toolchain, profile } =
+    side.settings;
   if (
-    config.paths.generated !== side.settings.generatedRoot ||
-    pins.configDigest !== side.settings.configDigest ||
-    pins.policyDigest !== side.settings.policyDigest
+    config.paths.generated !== generatedRoot ||
+    pins.configDigest !== configDigest ||
+    pins.policyDigest !== policyDigest
   )
     return;
-  const replay = regeneratePinned(
-    side.lockBytes,
-    side.snapshots,
-    side.settings,
-  );
+  const replay = regeneratePinned(side.lockBytes, side.snapshots, {
+    generatedRoot,
+    configDigest,
+    policyDigest,
+    toolchain,
+    profile,
+  });
   if (!replay.ok) return;
-  const { lock, lockDigest, selectedIR } = replay.value;
+  const { selectedIR } = replay.value;
   // The initial workflow fixes authored selection and runtime policy on both
   // sides. Historical selection/root/toolchain migration is a separate flow.
   if (Object.keys(selectedIR.endpoints).length !== config.endpoints.length)
@@ -186,6 +193,14 @@ async function bindsRole(
     )
       return;
   }
+  return replay.value;
+}
+
+async function observesRole(
+  { lock, lockDigest }: Replay,
+  { config, reader }: Current,
+  role: "baseline" | "candidate",
+) {
   const allowed = new Set(
     config.resources
       .filter(({ value }) => value.contract.kind === "file")
@@ -193,20 +208,20 @@ async function bindsRole(
   );
   for (const [id, { snapshotDigest }] of Object.entries(lock.resources)) {
     const path = snapshotPath(id, snapshotDigest);
-    if (path === undefined || !allowed.has(id)) return;
+    if (path === undefined || !allowed.has(id)) return false;
     const snapshot = await reader.observe(path);
     if (
       snapshot.kind !== "file" ||
       byteDigest(snapshot.bytes) !== snapshotDigest
     )
-      return;
+      return false;
   }
   if (role === "baseline") {
     const observed = await reader.observe(baselineLockPath);
     if (observed.kind !== "file" || byteDigest(observed.bytes) !== lockDigest)
-      return;
+      return false;
   }
-  return replay.value;
+  return true;
 }
 
 async function consistent(project: Current, input: Inputs) {
@@ -220,12 +235,9 @@ export async function checkOfflineSync(input: Inputs) {
   try {
     const project = await current(input);
     if (!project) return failed("invalid-baseline");
-    const verified = await bindsRole(
-      await input.captureBaseline(),
-      project,
-      "baseline",
-    );
-    if (!verified) return failed("invalid-baseline");
+    const verified = await captureReplay(input.captureBaseline(), project);
+    if (!verified || !(await observesRole(verified, project, "baseline")))
+      return failed("invalid-baseline");
     for (const { path, digest } of verified.artifacts) {
       const observation = await project.reader.observe(path);
       if (
@@ -246,10 +258,8 @@ export async function checkOfflineSync(input: Inputs) {
 }
 
 async function capturePair(input: PairInputs, project: Current) {
-  const baseline = await input.captureBaseline();
-  const next = await input.captureCandidate();
-  const old = await bindsRole(baseline, project, "baseline");
-  const candidate = await bindsRole(next, project, "candidate");
+  const old = await captureReplay(input.captureBaseline(), project);
+  const candidate = await captureReplay(input.captureCandidate(), project);
   if (
     !old ||
     !candidate ||
@@ -257,12 +267,12 @@ async function capturePair(input: PairInputs, project: Current) {
       Object.keys(old.lock.resources).sort(),
       Object.keys(candidate.lock.resources).sort(),
     ) ||
-    baseline.settings.configDigest !== next.settings.configDigest ||
-    baseline.settings.policyDigest !== next.settings.policyDigest ||
-    !same(baseline.settings.toolchain, next.settings.toolchain)
+    !same(old.context.toolchain, candidate.context.toolchain) ||
+    !(await observesRole(old, project, "baseline")) ||
+    !(await observesRole(candidate, project, "candidate"))
   )
     return;
-  return { baseline, next };
+  return { baseline: old, next: candidate };
 }
 
 /** Default operation: read-only preview with actual ownership preflight, no staging. */
@@ -272,13 +282,13 @@ async function previewWithProject(input: PairInputs) {
     if (!project) return failed("invalid-baseline");
     const sides = await capturePair(input, project);
     if (!sides) return failed("invalid-transition");
-    const preview = previewSyncTransition({
-      baseConfigRevision: project.revision,
-      old: sides.baseline,
-      next: sides.next,
-    });
+    const preview = previewReplayedTransition(
+      project.revision,
+      sides.baseline,
+      sides.next,
+    );
     if (!("plan" in preview)) return failed("invalid-transition");
-    const ownership = await preflightOwnedTransition(sides, {
+    const ownership = await preflightReplayedOwnershipTransition(sides, {
       observe: project.reader.observe,
       record() {},
     });
@@ -361,7 +371,7 @@ export async function prepareOfflineApply(
     if (!(await permitted(verifyAuthority, request)))
       return failed("not-authorized");
     await preview.reader.sameProject();
-    const result = await prepareReviewedSync(
+    const result = await prepareReplayedSync(
       request.projectRoot,
       input.options,
       originalDigest,

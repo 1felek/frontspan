@@ -7,7 +7,11 @@ import {
   type BaselineLock,
 } from "./baseline-lock.js";
 import { compareSync } from "./diff.js";
-import { regeneratePinned, type ReplaySettings } from "./regenerate.js";
+import {
+  regeneratePinned,
+  type Replay,
+  type ReplaySettings,
+} from "./regenerate.js";
 
 type Comparison = Exclude<
   ReturnType<typeof compareSync>,
@@ -57,41 +61,58 @@ const paths = (a: BaselineLock, b: BaselineLock) =>
   [
     ...new Set([...Object.keys(a.artifacts), ...Object.keys(b.artifacts)]),
   ].sort();
-const context = ({
-  configDigest,
-  policyDigest,
-  toolchain,
-  generatedRoot,
-}: ReplaySettings) => ({
-  configDigest,
-  policyDigest,
-  toolchain,
-  generatedRoot,
-});
+type TransitionInput = Readonly<{
+  // Role-bound current Core pre-state from the trusted caller, not a semantic settings hash.
+  baseConfigRevision: string;
+  old: Side;
+  next: Side;
+}>;
 
-/** Build a preview from two exact replay-verified sides. No file observations, writes or authority. */
-export function previewSyncTransition(
-  input: Readonly<{
-    // Role-bound current Core pre-state from the trusted caller, not a semantic settings hash.
-    baseConfigRevision: string;
-    old: Side;
-    next: Side;
-  }>,
-) {
+/** Validate and detach a captured pair before deriving comparison or ownership. */
+export function replayTransitionSides(input: TransitionInput) {
   try {
     const { baseConfigRevision, old, next } = input;
-    const { generatedRoot, configDigest, policyDigest, toolchain } =
-      next.settings;
+    const generatedRoot = next.settings.generatedRoot;
     if (
       !/^sha256:[a-f0-9]{64}$/u.test(baseConfigRevision) ||
       old.settings.generatedRoot !== generatedRoot
     )
-      return invalid();
+      return;
     const a = regeneratePinned(old.lockBytes, old.snapshots, old.settings);
     const b = regeneratePinned(next.lockBytes, next.snapshots, next.settings);
-    if (!a.ok || !b.ok) return invalid();
-    const before = a.value;
-    const after = b.value;
+    if (a.ok && b.ok)
+      return { baseConfigRevision, baseline: a.value, next: b.value };
+  } catch {
+    return;
+  }
+}
+
+/** Build a preview from two exact replay-verified sides. No file observations, writes or authority. */
+export function previewSyncTransition(input: TransitionInput) {
+  const sides = replayTransitionSides(input);
+  return sides
+    ? previewReplayedTransition(
+        sides.baseConfigRevision,
+        sides.baseline,
+        sides.next,
+      )
+    : invalid();
+}
+
+/** Compare verified data from this capture, without replaying either side. */
+export function previewReplayedTransition(
+  baseConfigRevision: string,
+  before: Replay,
+  after: Replay,
+) {
+  try {
+    const { generatedRoot, configDigest, policyDigest, toolchain } =
+      after.context;
+    if (
+      !/^sha256:[a-f0-9]{64}$/u.test(baseConfigRevision) ||
+      before.context.generatedRoot !== generatedRoot
+    )
+      return invalid();
     const problems = new Problems();
     const artifacts = paths(before.lock, after.lock).map((path) => ({
       path,
@@ -115,17 +136,19 @@ export function previewSyncTransition(
     if (problems.any) return invalid();
     const comparison = compareSync(
       {
-        ...a,
+        ok: true,
+        diagnostics: [],
         value: {
           ...before,
-          contextDigest: sha256(canonicalJson(context(old.settings))),
+          contextDigest: sha256(canonicalJson(before.context)),
         },
       },
       {
-        ...b,
+        ok: true,
+        diagnostics: [],
         value: {
           ...after,
-          contextDigest: sha256(canonicalJson(context(next.settings))),
+          contextDigest: sha256(canonicalJson(after.context)),
         },
       },
     );

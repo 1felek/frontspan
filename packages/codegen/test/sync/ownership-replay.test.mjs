@@ -96,7 +96,19 @@ it("preflights actual replay evidence with role-bound settings and identical art
     async ({ root }) => {
       const before = await snapshot(root);
       const port = recordingPort(root);
-      const transition = pass(await preflightOwnedTransition(inputs, port));
+      const transition = pass(
+        await preflightOwnedTransition(inputs, {
+          ...port,
+          observe(file) {
+            for (const side of [inputs.baseline, inputs.next]) {
+              side.lockBytes.fill(0);
+              for (const bytes of side.snapshots.values()) bytes.fill(0);
+              side.snapshots.clear();
+            }
+            return port.observe(file);
+          },
+        }),
+      );
       expect(transition).toEqual(verified.transition);
       expect(port.reads).toEqual([
         path.baseline,
