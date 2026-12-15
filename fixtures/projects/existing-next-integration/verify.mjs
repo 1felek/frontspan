@@ -144,6 +144,9 @@ assert.equal(doctor.project.workspace, "standalone");
 assert.equal(doctor.project.packageManager, "npm");
 assert.equal(doctor.project.nextVersion, manifest.dependencies.next);
 assert.equal(doctor.project.appDirectory, "app");
+for (const name of [cliName, coreName]) {
+  assert(Object.hasOwn(doctor.project.modules, name), `Doctor omitted ${name}`);
+}
 for (const [name, fact] of Object.entries(doctor.project.modules)) {
   if (name === cliName || name === coreName) {
     assert.deepEqual(fact, {
