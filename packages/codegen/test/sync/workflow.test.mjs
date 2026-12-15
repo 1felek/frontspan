@@ -86,7 +86,7 @@ it.each(["compatible", "breaking", "review-required", "invalid"])(
     }),
 );
 
-it.each(["synchronous", "asynchronous"])(
+it.each(["synchronous", "asynchronous", "subclass promise"])(
   "uses captured bytes when %s providers recycle their evidence",
   (kind) =>
     withWorkflowFixture("breaking", async (f) => {
@@ -110,24 +110,26 @@ it.each(["synchronous", "asynchronous"])(
         side.snapshots.clear();
         side.settings.toolchain.formatter = "reused";
       };
+      class CapturePromise extends Promise {}
       const captureBaseline =
         kind === "synchronous" ? () => baseline : async () => baseline;
-      const captureCandidate =
-        kind === "synchronous"
-          ? () => {
-              overwrite(baseline);
-              globalThis.queueMicrotask(() => overwrite(candidate));
-              return candidate;
-            }
-          : async () => {
-              overwrite(baseline);
-              await Promise.resolve();
-              // Recycle after the promise's first consumer can read the side.
-              globalThis.queueMicrotask(() => {
-                globalThis.queueMicrotask(() => overwrite(candidate));
-              });
-              return candidate;
-            };
+      const captureCandidate = () => {
+        overwrite(baseline);
+        if (kind === "synchronous") {
+          globalThis.queueMicrotask(() => overwrite(candidate));
+          return candidate;
+        }
+        const deliver = (resolve) => {
+          globalThis.queueMicrotask(() => {
+            resolve(candidate);
+            // A direct fulfillment reaction runs before this recycle job.
+            globalThis.queueMicrotask(() => overwrite(candidate));
+          });
+        };
+        return kind === "subclass promise"
+          ? new CapturePromise(deliver)
+          : new Promise(deliver);
+      };
       const actual = await runOfflineSync({
         ...f,
         captureBaseline,

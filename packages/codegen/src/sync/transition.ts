@@ -61,29 +61,42 @@ const paths = (a: BaselineLock, b: BaselineLock) =>
   [
     ...new Set([...Object.keys(a.artifacts), ...Object.keys(b.artifacts)]),
   ].sort();
-/** Build a preview from two exact replay-verified sides. No file observations, writes or authority. */
-export function previewSyncTransition(
-  input: Readonly<{
-    // Role-bound current Core pre-state from the trusted caller, not a semantic settings hash.
-    baseConfigRevision: string;
-    old: Side;
-    next: Side;
-  }>,
-) {
+type TransitionInput = Readonly<{
+  // Role-bound current Core pre-state from the trusted caller, not a semantic settings hash.
+  baseConfigRevision: string;
+  old: Side;
+  next: Side;
+}>;
+
+/** Validate and detach a captured pair before deriving comparison or ownership. */
+export function replayTransitionSides(input: TransitionInput) {
   try {
     const { baseConfigRevision, old, next } = input;
+    const generatedRoot = next.settings.generatedRoot;
     if (
       !/^sha256:[a-f0-9]{64}$/u.test(baseConfigRevision) ||
-      old.settings.generatedRoot !== next.settings.generatedRoot
+      old.settings.generatedRoot !== generatedRoot
     )
-      return invalid();
+      return;
     const a = regeneratePinned(old.lockBytes, old.snapshots, old.settings);
     const b = regeneratePinned(next.lockBytes, next.snapshots, next.settings);
-    if (!a.ok || !b.ok) return invalid();
-    return previewReplayedTransition(baseConfigRevision, a.value, b.value);
+    if (a.ok && b.ok)
+      return { baseConfigRevision, baseline: a.value, next: b.value };
   } catch {
-    return invalid();
+    return;
   }
+}
+
+/** Build a preview from two exact replay-verified sides. No file observations, writes or authority. */
+export function previewSyncTransition(input: TransitionInput) {
+  const sides = replayTransitionSides(input);
+  return sides
+    ? previewReplayedTransition(
+        sides.baseConfigRevision,
+        sides.baseline,
+        sides.next,
+      )
+    : invalid();
 }
 
 /** Compare verified data from this capture, without replaying either side. */

@@ -50,10 +50,19 @@ export type ReplaySettings = Readonly<{
   profile: GenerationProfile;
 }>;
 
-export function isPendingCapture<T extends object>(
+function isPendingCapture<T extends object>(
   result: T | Promise<T>,
 ): result is Promise<T> {
   return "then" in result && typeof result.then === "function";
+}
+
+export function consumeCapture<T extends object, R>(
+  result: T | Promise<T>,
+  consume: (value: T) => R,
+): R | Promise<R> {
+  // Awaiting a foreign or subclassed promise can defer registering a reaction.
+  // Consume the evidence on the source promise, before awaiting the replay.
+  return isPendingCapture(result) ? result.then(consume) : consume(result);
 }
 
 type Rendered = { plan: ResolvedPlan; artifacts: readonly Artifact[] };

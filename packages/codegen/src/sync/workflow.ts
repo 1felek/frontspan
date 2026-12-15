@@ -18,11 +18,7 @@ import {
 } from "./live-transaction.js";
 import { openSyncObservation } from "./local-observation.mjs";
 import { preflightReplayedOwnershipTransition } from "./ownership-preflight.js";
-import {
-  isPendingCapture,
-  regeneratePinned,
-  type Replay,
-} from "./regenerate.js";
+import { consumeCapture, regeneratePinned, type Replay } from "./regenerate.js";
 import { byteDigest } from "./snapshot-bytes.mjs";
 import { previewReplayedTransition } from "./transition.js";
 
@@ -142,13 +138,17 @@ async function current(input: Inputs) {
 }
 type Current = NonNullable<Awaited<ReturnType<typeof current>>>;
 
-async function captureReplay(
+function captureReplay(
   supplied: ReplaySide | Promise<ReplaySide>,
+  project: Current,
+) {
+  return consumeCapture(supplied, (side) => replayRole(side, project));
+}
+
+function replayRole(
+  side: ReplaySide,
   { config, pins }: Current,
-): Promise<Replay | undefined> {
-  // Consume a synchronous side before yielding; for a promise, consume it in
-  // the first continuation. Never carry provider data into the next capture.
-  const side = isPendingCapture(supplied) ? await supplied : supplied;
+): Replay | undefined {
   const { generatedRoot, configDigest, policyDigest, toolchain, profile } =
     side.settings;
   if (

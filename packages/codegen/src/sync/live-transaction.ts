@@ -8,12 +8,14 @@ import { sha256 } from "../internal/digest.mjs";
 import { canonicalJson } from "../plan/canonical.js";
 import { verifyReplayedOwnershipTransition } from "./ownership-preflight.js";
 import {
-  isPendingCapture,
-  regeneratePinned,
+  consumeCapture,
   type Replay,
   type ReplaySettings,
 } from "./regenerate.js";
-import { previewReplayedTransition } from "./transition.js";
+import {
+  previewReplayedTransition,
+  replayTransitionSides,
+} from "./transition.js";
 
 export {
   applySyncPlan as applyReviewedSync,
@@ -77,25 +79,16 @@ export function prepareReviewedSync(
     projectRoot,
     options,
     approvedPlanDigest,
-    async () => {
-      const captured = capture();
-      const { baseline, next } = isPendingCapture(captured)
-        ? await captured
-        : captured;
-      const old = regeneratePinned(
-        baseline.lockBytes,
-        baseline.snapshots,
-        baseline.settings,
-      );
-      const candidate = regeneratePinned(
-        next.lockBytes,
-        next.snapshots,
-        next.settings,
-      );
-      if (!old.ok || !candidate.ok)
-        throw new Error("Invalid reviewed Sync replay");
-      return { baseline: old.value, next: candidate.value };
-    },
+    (baseConfigRevision) =>
+      consumeCapture(capture(), ({ baseline, next }) => {
+        const sides = replayTransitionSides({
+          baseConfigRevision,
+          old: baseline,
+          next,
+        });
+        if (!sides) throw new Error("Invalid or stale reviewed Sync plan");
+        return sides;
+      }),
   );
 }
 
@@ -104,7 +97,9 @@ export function prepareReplayedSync(
   projectRoot: string,
   options: EffectiveConfigOptions,
   approvedPlanDigest: string,
-  replay: () => Promise<ReplayedSides>,
+  replay: (
+    baseConfigRevision: string,
+  ) => ReplayedSides | Promise<ReplayedSides>,
 ): ReturnType<typeof prepareSyncApply> {
   return prepareSyncApply(
     projectRoot,
@@ -117,7 +112,7 @@ export function prepareReplayedSync(
       return reviewedEvidence(
         current.revision,
         approvedPlanDigest,
-        await replay(),
+        await replay(current.revision),
       );
     },
   );
