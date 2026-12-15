@@ -38,9 +38,8 @@ function run(command, args, dir) {
   });
 }
 
-function packCli(coreVersion) {
-  // Use pnpm's real workspace-to-published manifest conversion, not a patched copy.
-  const pack = JSON.parse(
+function packWorkspace(dir, destination) {
+  return JSON.parse(
     run(
       "pnpm",
       [
@@ -48,11 +47,16 @@ function packCli(coreVersion) {
         "pack",
         "--json",
         "--pack-destination",
-        temp,
+        destination,
       ],
-      cli,
+      dir,
     ),
   );
+}
+
+function packCli(coreVersion) {
+  // Use pnpm's real workspace-to-published manifest conversion, not a patched copy.
+  const pack = packWorkspace(cli, temp);
   assert.equal(pack.manifest.dependencies["@frontspan/core"], coreVersion);
   assert.equal(
     pack.manifest.dependencies.commander,
@@ -295,14 +299,12 @@ function smokeCli(manager, tarballs) {
 
 try {
   mkdirSync(cwd);
-  const [pack] = JSON.parse(
-    execFileSync(
-      "npm",
-      ["pack", "--ignore-scripts", "--json", "--pack-destination", cwd],
-      { cwd: core, encoding: "utf8" },
-    ),
-  );
+  // pnpm carries the workspace LICENSE into the real archive; direct npm
+  // pack from packages/core does not. Consumers still install with npm/pnpm.
+  const pack = packWorkspace(core, cwd);
+  const coreArchive = basename(pack.filename);
   const files = pack.files.map(({ path }) => path);
+  assert(files.includes("LICENSE"), "packed Core license is missing");
   assert(files.includes("dist/index.js"), "packed JS entry point is missing");
   assert(files.includes("dist/index.d.ts"), "packed declarations are missing");
   for (const file of [
@@ -340,9 +342,14 @@ try {
       "--no-audit",
       "--no-fund",
       "--engine-strict",
-      join(cwd, pack.filename),
+      join(cwd, coreArchive),
     ],
     { cwd, stdio: "inherit" },
+  );
+  assert.deepEqual(
+    readFileSync(join(cwd, "node_modules/@frontspan/core/LICENSE")),
+    readFileSync(new URL("../LICENSE", import.meta.url)),
+    "installed Core license must match the repository LICENSE byte-for-byte",
   );
   writeFileSync(
     join(cwd, "frontspan.config.json"),
@@ -398,8 +405,8 @@ try {
   assert.equal(dep.name, "commander");
   assert.equal(dep.version, cliMetadata.dependencies.commander);
   const tarballs = {
-    "@frontspan/cli": `file:../${packCli(pack.version)}`,
-    "@frontspan/core": `file:../core/${pack.filename}`,
+    "@frontspan/cli": `file:../${packCli(pack.manifest.version)}`,
+    "@frontspan/core": `file:../core/${coreArchive}`,
     commander: `file:../${dep.filename}`,
   };
   for (const manager of ["npm", "pnpm"]) smokeCli(manager, tarballs);
