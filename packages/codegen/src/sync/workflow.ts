@@ -8,6 +8,7 @@ import {
 import { inspectRevision } from "@frontspan/core/config-writer";
 import { sha256 } from "../internal/digest.mjs";
 import { canonicalJson } from "../plan/canonical.js";
+import { matchesAuthoredEndpoint } from "./authored-selection.js";
 import { baselineLockPath, snapshotPath } from "./baseline-lock.js";
 import {
   applyReviewedSync,
@@ -171,27 +172,7 @@ function replayRole(
   if (Object.keys(selectedIR.endpoints).length !== config.endpoints.length)
     return;
   for (const { value } of config.endpoints) {
-    const { id, resourceId, source, name, domain, execution, response, query } =
-      value;
-    const exposed = selectedIR.endpoints[id];
-    if (
-      !exposed ||
-      exposed.source.resourceId !== resourceId ||
-      exposed.source.operationId !==
-        JSON.stringify([resourceId, source.method, source.path]) ||
-      exposed.id !== id ||
-      exposed.name !== name ||
-      exposed.domain !== domain ||
-      exposed.policyRef !== id ||
-      !same(exposed.execution, execution) ||
-      !same(exposed.query, query ?? { kind: "none" }) ||
-      exposed.responseKind !== response.kind ||
-      !same(
-        exposed.responseMapping ?? {},
-        "mapping" in response ? (response.mapping ?? {}) : {},
-      )
-    )
-      return;
+    if (!matchesAuthoredEndpoint(selectedIR.endpoints[value.id], value)) return;
   }
   return replay.value;
 }

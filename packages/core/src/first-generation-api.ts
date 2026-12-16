@@ -69,7 +69,10 @@ export type RecaptureFirstGeneration = (
     root: string;
     rawPath: string;
     snapshotPath: string;
+    snapshotBytes: Uint8Array;
     generatedRoot: string;
+    config: Capture["config"];
+    effective: Capture["effective"];
   }>,
 ) => FirstGenerationEvidence | Promise<FirstGenerationEvidence>;
 
@@ -195,7 +198,7 @@ async function verifyPins(
   requireEvidence(
     raw.digest === grant.rawDigest && snapshot.digest === grant.snapshotDigest,
   );
-  return raw.size + snapshot.size;
+  return { size: raw.size + snapshot.size, snapshotBytes: snapshot.bytes };
 }
 
 async function capturePlan(
@@ -229,7 +232,7 @@ async function capturePlan(
     files,
     0,
   );
-  await verifyPins(project, selected, grant);
+  const { snapshotBytes } = await verifyPins(project, selected, grant);
 
   const evidence = dataRecord(
     await recapture(
@@ -238,7 +241,10 @@ async function capturePlan(
         root: project.root,
         rawPath,
         snapshotPath,
+        snapshotBytes,
         generatedRoot,
+        config: current.config,
+        effective: current.effective,
       }),
     ),
     ["configDigest", "nextLockText", "nextArtifacts"],
@@ -336,8 +342,8 @@ async function capturePlan(
       live.authoredRevision === current.authoredRevision &&
         live.project.identity === current.project.identity,
     );
-    const bytes = await verifyPins(project, selected, grant);
-    requireEvidence(live.authoredBytes + bytes + lockSize <= MAX_TOTAL_BYTES);
+    const { size } = await verifyPins(project, selected, grant);
+    requireEvidence(live.authoredBytes + size + lockSize <= MAX_TOTAL_BYTES);
     if (prefix === files.length) {
       const lock = await captureFirstGenerationInput(
         project.root,

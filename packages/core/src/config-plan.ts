@@ -341,7 +341,7 @@ async function capture(
       async () => ({ readBytes: (file) => read(file, false) }),
     ),
   );
-  evaluatePolicy(
+  const effective = evaluatePolicy(
     config,
     presets,
     options.profile ?? options.environmentProfile,
@@ -394,6 +394,7 @@ async function capture(
     bytes,
     overlay,
     presets,
+    effective,
   };
 }
 
@@ -429,6 +430,7 @@ async function captureGenerationConfig(
     revision: state.revision,
     authoredRevision: state.syncAuthoredRevision!,
     authoredBytes: state.authoredBytes,
+    effective: state.effective,
     project,
   };
 }

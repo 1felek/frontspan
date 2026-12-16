@@ -14,6 +14,10 @@ from urllib.request import urlopen
 REPO = Path(__file__).resolve().parents[2]
 NAME = "@frontspan/first-generation-producer"
 ARCHIVE = "frontspan-first-generation-producer-0.0.0.tgz"
+PILOT_ARCHIVE = "frontspan-first-generation-pilot-0.0.0.tgz"
+PILOT_BIN = "dist/pilot-cli.mjs"
+PILOT_SOURCES = REPO / "scripts/first-generation-pilot"
+PILOT_DEPS = {"typescript": "6.0.3"}
 CORE_SHA256 = "5a1de2ac6bba12f55dd004ae5c5013fb6cb4a7765d7fae0eaba3d1d7ca2aab75"
 PINS = {
     "@hyperjump/browser": "1.6.0",
@@ -78,10 +82,11 @@ def lock_integrity(lock, name, version):
     return matches[0]
 
 
-def dependencies(directory, fetch=False):
+def dependencies(directory, fetch=False, pilot=False):
     lock = (REPO / "pnpm-lock.yaml").read_text()
     files, report = {}, []
-    for target, name, version in CLOSURE:
+    closure = CLOSURE + ([(f"node_modules/{name}", name, version) for name, version in PILOT_DEPS.items()] if pilot else [])
+    for target, name, version in closure:
         leaf = name.split("/")[-1]
         filename = f"{leaf}-{version}.tgz"
         source = f"https://registry.npmjs.org/{name}/-/{filename}"
@@ -110,8 +115,13 @@ def dependencies(directory, fetch=False):
     return files, report
 
 
-def own_files():
-    files = {"LICENSE": (REPO / "LICENSE").read_bytes(), "package.json": (json.dumps(MANIFEST, indent=2) + "\n").encode(),
+def own_files(pilot=False):
+    manifest = MANIFEST
+    if pilot:
+        manifest = {**MANIFEST, "bin": {"frontspan-pilot": PILOT_BIN},
+                    "dependencies": {**MANIFEST["dependencies"], **PILOT_DEPS},
+                    "bundledDependencies": sorted(PINS | PILOT_DEPS)}
+    files = {"LICENSE": (REPO / "LICENSE").read_bytes(), "package.json": (json.dumps(manifest, indent=2) + "\n").encode(),
              "dist/producer.mjs": (Path(__file__).with_name("producer.mjs")).read_bytes()}
     for package, directories, destination in [
         ("openapi", ["internal", "resolve", "normalize", "select"], "dist"),
@@ -127,6 +137,17 @@ def own_files():
     schema = "resolve/swagger-2.0.schema.json"
     files[f"dist/{schema}"] = (REPO / "packages/openapi/dist" / schema).read_bytes()
     files["dist/codegen/services/admission.js"] = (REPO / "packages/codegen/dist/services/admission.js").read_bytes()
+    if pilot:
+        # Co-emit Core privately; public Core stays the separately pinned #105 archive.
+        for package, prefix in [("core", "dist/core"), ("codegen", "dist/codegen")]:
+            dist = REPO / "packages" / package / "dist"
+            for path in sorted(dist.rglob("*")):
+                if path.is_file() and path.suffix in (".js", ".mjs", ".json") and not path.name.endswith(".d.json"):
+                    files[f"{prefix}/{path.relative_to(dist).as_posix()}"] = path.read_bytes()
+        for source, dest in [("cli.mjs", PILOT_BIN), ("recapture.mjs", "dist/recapture.mjs"), ("receipt.mjs", "dist/receipt.mjs")]:
+            files[dest] = (PILOT_SOURCES / source).read_bytes()
+        require("dist/core/first-generation-api.js" in files and "dist/codegen/sync/first-generation.js" in files,
+                "Missing first-generation build")
     return files
 
 
@@ -136,6 +157,8 @@ def pack(path, files):
             for name, data in sorted(files.items()):
                 member = tarfile.TarInfo(f"package/{name}")
                 member.size = len(data)
+                if name == PILOT_BIN:
+                    member.mode = 0o755
                 archive.addfile(member, io.BytesIO(data))
 
 
@@ -160,13 +183,15 @@ def verify(args, vendored):
     require(sha256(raw) == args.producer_sha256, "Producer archive SHA-256 mismatch")
     files = read_tar(raw)
     compare({key: data for key, data in files.items() if key.startswith("node_modules/")}, vendored, "Registry to bundled dependency")
-    compare({key: data for key, data in files.items() if not key.startswith("node_modules/")}, own_files(), "Build to archive")
+    compare({key: data for key, data in files.items() if not key.startswith("node_modules/")}, own_files(args.pilot), "Build to archive")
     core = args.core.read_bytes()
     require(sha256(core) == CORE_SHA256, "Core archive does not match the #105 handoff")
     if args.consumer:
         modules = args.consumer.absolute() / "node_modules"
         compare(install_bytes(modules / NAME), files, "Producer archive to installation")
         compare(install_bytes(modules / "@frontspan/core"), read_tar(core), "Core archive to installation")
+        if args.pilot:
+            require((modules / NAME / PILOT_BIN).stat().st_mode & 0o111, "Non-executable pilot bin")
 
 
 def main():
@@ -175,6 +200,7 @@ def main():
     for action in ["fetch", "pack", "verify"]:
         command = sub.add_parser(action)
         command.add_argument("registry_archives", type=Path)
+        command.add_argument("--pilot", action="store_true")
         if action == "pack":
             command.add_argument("destination", type=Path)
         if action == "verify":
@@ -183,10 +209,10 @@ def main():
             command.add_argument("--producer-sha256", required=True)
             command.add_argument("--consumer", type=Path)
     args = parser.parse_args()
-    vendored, report = dependencies(args.registry_archives, fetch=args.action == "fetch")
+    vendored, report = dependencies(args.registry_archives, fetch=args.action == "fetch", pilot=args.pilot)
     if args.action == "pack":
-        path = args.destination / ARCHIVE
-        pack(path, {**own_files(), **vendored})
+        path = args.destination / (PILOT_ARCHIVE if args.pilot else ARCHIVE)
+        pack(path, {**own_files(args.pilot), **vendored})
         print(json.dumps({"archive": path.name, "sha256": sha256(path.read_bytes())}, indent=2))
     elif args.action == "verify":
         verify(args, vendored)

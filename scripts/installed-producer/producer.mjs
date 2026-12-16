@@ -20,7 +20,14 @@ export function captureSelectedSwagger({ rootFile, rawDigest, selection }) {
   if (!selected.ok) return selected;
   return {
     ok: true,
-    value: { catalog, operationFindings, ir: selected.value },
+    value: {
+      catalog,
+      operationFindings,
+      ir: selected.value,
+      basePath:
+        imported.value.documents[imported.value.rootDocumentId].json.basePath ??
+        "/",
+    },
   };
 }
 

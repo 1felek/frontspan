@@ -1089,7 +1089,7 @@ export function captureFirstGenerationInput(root, binding, file) {
     const p = await parent(c, file);
     const { bytes } = await read(c, file, maxFile);
     check((await parent(c, file)) === p, "TX_CONFLICT");
-    return { size: bytes.length, digest: sha256Digest(bytes) };
+    return { bytes, size: bytes.length, digest: sha256Digest(bytes) };
   });
 }
 
