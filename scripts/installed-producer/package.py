@@ -1,0 +1,198 @@
+"""Build or externally verify the isolated #107 npm carrier; no authority inputs."""
+
+import argparse
+import base64
+import gzip
+import hashlib
+import io
+import json
+import re
+import tarfile
+from pathlib import Path, PurePosixPath
+from urllib.request import urlopen
+
+REPO = Path(__file__).resolve().parents[2]
+NAME = "@frontspan/first-generation-producer"
+ARCHIVE = "frontspan-first-generation-producer-0.0.0.tgz"
+CORE_SHA256 = "5a1de2ac6bba12f55dd004ae5c5013fb6cb4a7765d7fae0eaba3d1d7ca2aab75"
+PINS = {
+    "@hyperjump/browser": "1.6.0",
+    "@hyperjump/json-pointer": "1.1.4",
+    "@hyperjump/json-schema": "1.18.1",
+    "@hyperjump/json-schema-formats": "1.2.0",
+    "@hyperjump/pact": "1.5.1",
+    "@hyperjump/uri": "1.4.1",
+    "argparse": "3.0.4",
+    "content-type": "1.0.5",
+    "idn-hostname": "16.0.4",
+    "js-yaml": "5.5.0",
+    "just-curry-it": "5.3.0",
+    "punycode": "2.3.1",
+    "uuid": "14.0.3",
+}
+CLOSURE = [(f"node_modules/{name}", name, version) for name, version in PINS.items()] + [
+    ("node_modules/@hyperjump/json-schema-formats/node_modules/@hyperjump/uri", "@hyperjump/uri", "2.0.2"),
+]
+MANIFEST = {
+    "name": NAME,
+    "version": "0.0.0",
+    "private": True,
+    "type": "module",
+    "license": "Apache-2.0",
+    "engines": {"node": "^24.22.3 || ^26.13.1"},
+    "exports": {},
+    "dependencies": {"@frontspan/core": "0.0.0", **PINS},
+    "bundledDependencies": sorted(PINS),
+}
+
+
+def sha256(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def read_tar(data):
+    """Read regular files without extracting paths or following archive links."""
+    files, seen = {}, set()
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as archive:
+        for member in archive:
+            parts = member.name.split("/")
+            require(parts[0] == "package" and not {"", ".", ".."}.intersection(parts), "Invalid archive path")
+            require(member.name not in seen, f"Duplicate archive path: {member.name}")
+            seen.add(member.name)
+            if member.isdir():
+                continue
+            require(len(parts) > 1 and member.isfile(), f"Nonregular archive member: {member.name}")
+            files["/".join(parts[1:])] = archive.extractfile(member).read()
+    return files
+
+
+def lock_integrity(lock, name, version):
+    key = re.escape(f"{name}@{version}")
+    matches = re.findall(rf"^  (?:'{key}'|{key}):\n    resolution: \{{integrity: (sha512-[^}}]+)\}}$", lock, re.M)
+    require(len(matches) == 1, f"Missing or ambiguous lock integrity: {name}@{version}")
+    return matches[0]
+
+
+def dependencies(directory, fetch=False):
+    lock = (REPO / "pnpm-lock.yaml").read_text()
+    files, report = {}, []
+    for target, name, version in CLOSURE:
+        leaf = name.split("/")[-1]
+        filename = f"{leaf}-{version}.tgz"
+        source = f"https://registry.npmjs.org/{name}/-/{filename}"
+        local = directory / f"{name.replace('/', '-')}-{version}.tgz"
+        expected = lock_integrity(lock, name, version)
+        if fetch and not local.exists():
+            with urlopen(source, timeout=20) as response:
+                raw = response.read(16 * 1024**2 + 1)
+            require(len(raw) <= 16 * 1024**2, f"Oversized registry response: {name}")
+        else:
+            raw = local.read_bytes()
+        actual = "sha512-" + base64.b64encode(hashlib.sha512(raw).digest()).decode("ascii")
+        require(actual == expected, f"Registry tarball integrity mismatch: {name}@{version}")
+        if fetch and not local.exists():
+            with local.open("xb") as output:
+                output.write(raw)
+        content = read_tar(raw)
+        manifest = json.loads(content["package.json"])
+        require((manifest["name"], manifest["version"]) == (name, version), f"Unexpected manifest: {name}")
+        require(not any("node_modules" in PurePosixPath(path).parts for path in content), f"Unexpected bundled dependencies: {name}")
+        licenses = {path: sha256(data) for path, data in content.items() if PurePosixPath(path).name.lower().startswith(("license", "licence", "copying", "notice"))}
+        require(licenses and manifest.get("license"), f"Missing license: {name}")
+        files.update({f"{target}/{path}": data for path, data in content.items()})
+        report.append({"path": target, "name": name, "version": version, "source": source, "integrity": expected,
+                       "sha256": sha256(raw), "files": len(content), "license": manifest["license"], "notices": licenses})
+    return files, report
+
+
+def own_files():
+    files = {"LICENSE": (REPO / "LICENSE").read_bytes(), "package.json": (json.dumps(MANIFEST, indent=2) + "\n").encode(),
+             "dist/producer.mjs": (Path(__file__).with_name("producer.mjs")).read_bytes()}
+    for package, directories, destination in [
+        ("openapi", ["internal", "resolve", "normalize", "select"], "dist"),
+        ("codegen", ["artifacts", "barrels", "internal", "plan", "types"], "dist/codegen"),
+    ]:
+        dist = REPO / "packages" / package / "dist"
+        for directory in directories:
+            modules = sorted((dist / directory).glob("*"))
+            runtime = [p for p in modules if p.name.endswith((".js", ".mjs"))]
+            require(runtime, f"Missing build: {package}/{directory}")
+            for path in runtime:
+                files[f"{destination}/{path.relative_to(dist).as_posix()}"] = path.read_bytes()
+    schema = "resolve/swagger-2.0.schema.json"
+    files[f"dist/{schema}"] = (REPO / "packages/openapi/dist" / schema).read_bytes()
+    files["dist/codegen/services/admission.js"] = (REPO / "packages/codegen/dist/services/admission.js").read_bytes()
+    return files
+
+
+def pack(path, files):
+    with path.open("xb") as output, gzip.GzipFile(filename="", mode="wb", fileobj=output, mtime=0) as compressed:
+        with tarfile.open(fileobj=compressed, mode="w|") as archive:
+            for name, data in sorted(files.items()):
+                member = tarfile.TarInfo(f"package/{name}")
+                member.size = len(data)
+                archive.addfile(member, io.BytesIO(data))
+
+
+def install_bytes(root):
+    require(root.is_dir() and root.resolve() == root, f"Not a physical installed directory: {root.name}")
+    result = {}
+    for path in sorted(root.rglob("*")):
+        require(not path.is_symlink(), f"Unexpected symlink: {path.relative_to(root)}")
+        if not path.is_dir():
+            require(path.is_file(), f"Nonregular installed member: {path.relative_to(root)}")
+            result[path.relative_to(root).as_posix()] = path.read_bytes()
+    return result
+
+
+def compare(actual, expected, label):
+    changed = sorted(key for key in actual.keys() | expected.keys() if actual.get(key) != expected.get(key))
+    require(not changed, f"{label} byte inventory differs: {', '.join(changed[:12])}")
+
+
+def verify(args, vendored):
+    raw = args.archive.read_bytes()
+    require(sha256(raw) == args.producer_sha256, "Producer archive SHA-256 mismatch")
+    files = read_tar(raw)
+    compare({key: data for key, data in files.items() if key.startswith("node_modules/")}, vendored, "Registry to bundled dependency")
+    compare({key: data for key, data in files.items() if not key.startswith("node_modules/")}, own_files(), "Build to archive")
+    core = args.core.read_bytes()
+    require(sha256(core) == CORE_SHA256, "Core archive does not match the #105 handoff")
+    if args.consumer:
+        modules = args.consumer.absolute() / "node_modules"
+        compare(install_bytes(modules / NAME), files, "Producer archive to installation")
+        compare(install_bytes(modules / "@frontspan/core"), read_tar(core), "Core archive to installation")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="action", required=True)
+    for action in ["fetch", "pack", "verify"]:
+        command = sub.add_parser(action)
+        command.add_argument("registry_archives", type=Path)
+        if action == "pack":
+            command.add_argument("destination", type=Path)
+        if action == "verify":
+            command.add_argument("archive", type=Path)
+            command.add_argument("core", type=Path)
+            command.add_argument("--producer-sha256", required=True)
+            command.add_argument("--consumer", type=Path)
+    args = parser.parse_args()
+    vendored, report = dependencies(args.registry_archives, fetch=args.action == "fetch")
+    if args.action == "pack":
+        path = args.destination / ARCHIVE
+        pack(path, {**own_files(), **vendored})
+        print(json.dumps({"archive": path.name, "sha256": sha256(path.read_bytes())}, indent=2))
+    elif args.action == "verify":
+        verify(args, vendored)
+        print(json.dumps({"producerSha256": args.producer_sha256, "coreSha256": CORE_SHA256,
+                          "installationChecked": args.consumer is not None, "dependencies": report}, indent=2))
+
+
+if __name__ == "__main__":
+    main()
