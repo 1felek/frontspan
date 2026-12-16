@@ -1,3 +1,4 @@
+import type { EndpointConfig } from "@frontspan/core";
 import {
   loadConfig,
   loadEffectiveConfig,
@@ -47,6 +48,11 @@ type Inputs = Readonly<{
   // Independently authorized offline sources, not inferred from lookup hashes.
   captureBaseline: () => ReplaySide | Promise<ReplaySide>;
 }>;
+type BaselineCheckInputs = Inputs &
+  Readonly<{
+    // Optional fixed scope for a private embedding, not an authority source.
+    expectedSelection?: Pick<EndpointConfig, "id" | "resourceId" | "source">;
+  }>;
 type PairInputs = Inputs &
   Readonly<{ captureCandidate: () => ReplaySide | Promise<ReplaySide> }>;
 type Intent = "compatible" | "reviewed";
@@ -212,12 +218,36 @@ async function consistent(project: Current, input: Inputs) {
 }
 
 /** Check only the existing offline baseline. Does not request a candidate. */
-export async function checkOfflineSync(input: Inputs) {
+export async function checkOfflineSync(input: BaselineCheckInputs) {
   try {
     const project = await current(input);
     if (!project) return failed("invalid-baseline");
     const verified = await captureReplay(input.captureBaseline(), project);
-    if (!verified || !(await observesRole(verified, project, "baseline")))
+    if (!verified) return failed("invalid-baseline");
+    const expected = input.expectedSelection;
+    if (expected) {
+      const { endpoints } = project.config;
+      const authored = endpoints[0]?.value;
+      const selected = verified.selectedIR.endpoints[expected.id];
+      if (
+        endpoints.length !== 1 ||
+        authored?.id !== expected.id ||
+        authored.resourceId !== expected.resourceId ||
+        authored.source.method !== expected.source.method ||
+        authored.source.path !== expected.source.path ||
+        Object.keys(verified.selectedIR.endpoints).length !== 1 ||
+        selected?.id !== expected.id ||
+        selected.source.resourceId !== expected.resourceId ||
+        selected.source.operationId !==
+          JSON.stringify([
+            expected.resourceId,
+            expected.source.method,
+            expected.source.path,
+          ])
+      )
+        return failed("invalid-baseline");
+    }
+    if (!(await observesRole(verified, project, "baseline")))
       return failed("invalid-baseline");
     for (const { path, digest } of verified.artifacts) {
       const observation = await project.reader.observe(path);

@@ -3,7 +3,12 @@ import { prepareFirstGeneration } from "./codegen/sync/first-generation.js";
 import { offlineReplayPins } from "./codegen/sync/workflow.js";
 import { captureSelectedSwagger } from "./producer.mjs";
 
-export const endpointId = "widgets.read";
+export const pilotSelection = Object.freeze({
+  id: "widgets.read",
+  resourceId: "widgets",
+  source: Object.freeze({ method: "GET", path: "/widgets/{id}" }),
+});
+export const endpointId = pilotSelection.id;
 export const options = Object.freeze({ evidence: Object.freeze([]) });
 export const toolchain = Object.freeze({
   frontspan: "0.0.0",
@@ -24,11 +29,11 @@ export function replayProposal({ rawDigest, snapshotDigest }, inputs) {
     effective.profile !== null ||
     generatedRoot !== "src/generated" ||
     endpoint?.id !== endpointId ||
-    endpoint.resourceId !== "widgets" ||
+    endpoint.resourceId !== pilotSelection.resourceId ||
     endpoint.domain !== "widgets" ||
     endpoint.name !== "readWidget" ||
-    endpoint.source.method !== "GET" ||
-    endpoint.source.path !== "/widgets/{id}" ||
+    endpoint.source.method !== pilotSelection.source.method ||
+    endpoint.source.path !== pilotSelection.source.path ||
     endpoint.execution.mode !== "direct" ||
     endpoint.response.kind !== "data" ||
     rawPath !== "frontspan/contracts/widgets.swagger.json"

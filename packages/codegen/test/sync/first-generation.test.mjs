@@ -256,22 +256,46 @@ it("reuses the baseline-only check without opening Swagger or deriving acceptanc
         captureBaseline: () => undefined,
       }),
     ).toEqual({ ok: false, reason: "invalid-baseline" });
-    let captured = 0;
-    expect(
-      await checkOfflineSync({
+    const check = (expectedSelection) =>
+      checkOfflineSync({
         root,
         options,
-        captureBaseline: () => {
-          captured += 1;
-          return {
-            lockBytes: Buffer.from(lockText),
-            snapshots: new Map([[resource, supplied.snapshotBytes]]),
-            settings: supplied.settings,
-          };
+        expectedSelection,
+        captureBaseline: () => ({
+          lockBytes: Buffer.from(lockText),
+          snapshots: new Map([[resource, supplied.snapshotBytes]]),
+          settings: supplied.settings,
+        }),
+      });
+    const exact = {
+      id: endpoint,
+      resourceId: resource,
+      source: supplied.endpoint.source,
+    };
+    const clean = { ok: true, status: "clean", lockDigest };
+    expect(await check()).toEqual(clean);
+    expect(await check(exact)).toEqual(clean);
+    // The fixture's authored endpoint, snapshots, lock and artifacts agree.
+    // Only a fixed scope can distinguish this valid alternate baseline.
+    for (const [label, selection] of [
+      [
+        "pilot",
+        {
+          id: "widgets.read",
+          resourceId: "widgets",
+          source: { method: "GET", path: "/widgets/{id}" },
         },
-      }),
-    ).toEqual({ ok: true, status: "clean", lockDigest });
-    expect(captured).toBe(1);
+      ],
+      ["endpoint id", { ...exact, id: `${resource}.other` }],
+      ["resource", { ...exact, resourceId: "other" }],
+      ["method", { ...exact, source: { ...exact.source, method: "POST" } }],
+      ["path", { ...exact, source: { ...exact.source, path: "/other" } }],
+    ]) {
+      expect(await check(selection), label).toEqual({
+        ok: false,
+        reason: "invalid-baseline",
+      });
+    }
     expect(await snapshot(root)).toEqual(before);
   });
 });

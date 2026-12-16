@@ -11,7 +11,13 @@ import {
   previewFirstGeneration,
 } from "./core/first-generation-api.js";
 import { checkOfflineSync } from "./codegen/sync/workflow.js";
-import { endpointId, options, recapture, toolchain } from "./recapture.mjs";
+import {
+  endpointId,
+  options,
+  pilotSelection,
+  recapture,
+  toolchain,
+} from "./recapture.mjs";
 import { retainReceipt } from "./receipt.mjs";
 
 const failed = (code) => ({ ok: false, code });
@@ -69,6 +75,7 @@ async function checkBaseline(root, captureBaseline) {
   const checked = await checkOfflineSync({
     root,
     options,
+    expectedSelection: pilotSelection,
     async captureBaseline() {
       const accepted = await captureBaseline({ root, endpointId });
       if (!accepted) {
