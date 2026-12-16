@@ -798,22 +798,37 @@ function applyTransaction(root, receipt, kind) {
       if (cache) await requireRootMount(c, ".cache", cache);
       await storage(c);
       await requireRootMount(c, store, await inspect(c, store));
-      await create(c, lock, plan.bytes, 0o600);
+      const created = await create(c, lock, plan.bytes, 0o600);
       let record = await journal(c, r);
-      check(!record.ready && !(await inspect(c, guard(r.id))), "TX_MANUAL");
-      await workspace(c, r, null, false);
+      if (kind === first) {
+        // Authenticate the pristine record and bind it to the descriptor from
+        // our exclusive create before using it as a cleanup credential.
+        check(
+          same(created, record.s) && record.bytes.equals(plan.bytes),
+          "TX_MANUAL",
+        );
+      } else {
+        check(!record.ready && !(await inspect(c, guard(r.id))), "TX_MANUAL");
+        await workspace(c, r, null, false);
+      }
       const files = kind === first ? record.j.entries.map((e) => e.file) : null;
       const generatedRoot = files && validateFirstPaths(files);
       try {
-        if (files) await observeTargets(c, generatedRoot, files, 0);
+        if (files) {
+          await observeTargets(c, generatedRoot, files, 0);
+          await checkLockedFirstWriter(c, r, record);
+        }
         await validateCallback(plan.revalidate);
         if (files) await observeTargets(c, generatedRoot, files, 0);
         await scan(c, record);
+        if (files) await checkLockedFirstWriter(c, r, record);
       } catch (error) {
-        // No project mutation or staging has started. Even here only the
-        // exact lock we acquired can be removed.
-        await workspace(c, r, null, false);
-        check(!(await inspect(c, guard(r.id))), "TX_MANUAL");
+        // No mutation or staging has started. For first generation, leave
+        // every foreign marker alone and release only our unchanged lock.
+        if (!files) {
+          await workspace(c, r, null, false);
+          check(!(await inspect(c, guard(r.id))), "TX_MANUAL");
+        }
         await release(c, r, record);
         throw error;
       }
@@ -1029,7 +1044,31 @@ export const previewFirstGenerationTransactionRecovery = (root, receipt) =>
 export const recoverFirstGenerationTransaction = (root, receipt, stateDigest) =>
   recoverTransaction(root, receipt, stateDigest, first);
 
-async function idleWriter(c) {
+/**
+ * @param {AsyncIterable<Pick<import("node:fs").Dirent, "name" | "isFile">>} entries
+ * @param {"idle" | "locked"} state
+ */
+export async function validateFirstGenerationStoreListing(entries, state) {
+  let hasLock = false,
+    hasIgnore = false;
+  for await (const entry of entries) {
+    if (entry.name === "project.lock") {
+      check(state === "locked", "TX_BUSY");
+      check(!hasLock && entry.isFile(), "TX_MANUAL");
+      hasLock = true;
+    } else {
+      check(
+        entry.name === ".gitignore" && !hasIgnore && entry.isFile(),
+        "TX_MANUAL",
+      );
+      hasIgnore = true;
+    }
+  }
+  if (state === "locked") check(hasLock && hasIgnore, "TX_MANUAL");
+  return hasIgnore;
+}
+
+async function observeFirstWriterStore(c, state) {
   await checkSpelling(c, ".cache");
   const cache = await inspect(c, ".cache");
   if (cache) {
@@ -1038,13 +1077,13 @@ async function idleWriter(c) {
     await checkSpelling(c, store);
   }
   const directory = await inspect(c, store);
+  if (state === "locked") check(directory, "TX_MANUAL");
   if (directory) {
     await requireRootMount(c, store, directory);
     await checkSpelling(c, lock);
-    check(!(await inspect(c, lock)), "TX_BUSY");
-    for await (const entry of await opendir(location(c, store))) {
-      if (entry.name === "project.lock") check(false, "TX_BUSY");
-      check(entry.name === ".gitignore" && entry.isFile(), "TX_MANUAL");
+    if (state === "idle") check(!(await inspect(c, lock)), "TX_BUSY");
+    const listing = await opendir(location(c, store));
+    if (await validateFirstGenerationStoreListing(listing, state)) {
       const { bytes } = await read(c, `${store}/.gitignore`, 2);
       check(bytes.equals(Buffer.from("*\n")), "TX_MANUAL");
     }
@@ -1056,6 +1095,16 @@ async function idleWriter(c) {
       : !end,
     "TX_BUSY",
   );
+  return end;
+}
+
+async function checkLockedFirstWriter(c, r, record) {
+  await observeFirstWriterStore(c, "locked");
+  await unchangedLock(c, r, record);
+}
+
+async function idleWriter(c) {
+  const end = await observeFirstWriterStore(c, "idle");
   return hash(
     JSON.stringify([
       c.binding,
