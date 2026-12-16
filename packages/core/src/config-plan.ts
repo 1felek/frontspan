@@ -294,6 +294,7 @@ async function capture(
   project: Project,
   options: EffectiveConfigOptions,
   forSync = false,
+  baselineMode: "read" | "absent" | "authored-only" = "read",
 ) {
   const files = new Map<string, string>();
   const hashes = new Map<string, string>();
@@ -353,7 +354,9 @@ async function capture(
       ])
     : undefined;
   const authoredBytes = bytes;
-  await snapshotState(project, config, read);
+  if (baselineMode === "read") await snapshotState(project, config, read);
+  if (baselineMode === "absent" && (await project.checkPath(lockFile, "file")))
+    reject("unsupported-layout");
   const docs = Object.freeze(
     documents(config).map((d) =>
       Object.freeze({ ...d, digest: checked(hashes, d.file) }),
@@ -399,12 +402,28 @@ export function syncConfigOptions(options: EffectiveConfigOptions) {
   return context(options);
 }
 
-export async function captureSyncConfig(
+export function captureSyncConfig(
   projectRoot: string,
   options: EffectiveConfigOptions,
 ) {
+  return captureGenerationConfig(projectRoot, options, "read");
+}
+
+export function captureFirstGenerationConfig(
+  projectRoot: string,
+  options: EffectiveConfigOptions,
+  baselineMode: "absent" | "authored-only",
+) {
+  return captureGenerationConfig(projectRoot, options, baselineMode);
+}
+
+async function captureGenerationConfig(
+  projectRoot: string,
+  options: EffectiveConfigOptions,
+  baselineMode: "read" | "absent" | "authored-only",
+) {
   const project = await openProject(projectRoot);
-  const state = await capture(project, options, true);
+  const state = await capture(project, options, true, baselineMode);
   return {
     config: state.config,
     revision: state.revision,
