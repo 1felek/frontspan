@@ -2,48 +2,55 @@
 
 [#108](https://github.com/1felek/frontspan/issues/108), baseline `9bca12d89e8e32ab802d2b8d38999738cc2c61b3`. This is offline preparation, not application integration, distribution approval, or runtime admission. [#107](https://github.com/1felek/frontspan/issues/107) and independent runtime admission still gate integration under [#104](https://github.com/1felek/frontspan/issues/104).
 
-## Observed: actual private archives
+## Verified: private HTTP archives and LICENSE regression
 
-Built unmodified HTTP sources on macOS 27.2.1 arm64 with Node `26.13.1` and the already installed TypeScript `6.0.3`. Build, packing, offline installation and probes ran under `sandbox-exec -p '(version 1) (allow default) (deny network*)'`. The two archives were produced from the same build, with scripts disabled while packing. These SHA-256 values identify the observed archive bytes; they are not registry provenance or a reproducible-build claim.
+The license correction extends draft PR #114 from `ec3402b9265c4900647d96157da830d277526fe9`; the verified remote `main` was `060da84fc28f5aa9d728744d27f6ead7d9a13cc6`. The [package-local LICENSE](../../packages/http/LICENSE) follows [#105](https://github.com/1felek/frontspan/issues/105): it is a byte-for-byte copy of the [repository LICENSE](../../LICENSE) (SHA-256 `c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4`). Keep the files synchronized. No runtime, manifest, exports, dependencies, or CI policy changed.
 
-| Producer       | Files / archive bytes | SHA-256                                                            | License text                                       |
-| -------------- | --------------------- | ------------------------------------------------------------------ | -------------------------------------------------- |
-| npm `11.20.0`  | 8 / 8,022             | `a7002c480d211077e6cba9b5764fff6b0c455d3c81ec749523b4a3c7a11e2397` | No `LICENSE` or `NOTICE`; comparison only          |
-| pnpm `11.29.0` | 9 / 11,897            | `b41472da015beb2f93ba958842899ef9a871135d5e940b150405c0e75ee58866` | Exact repository Apache-2.0 `LICENSE`; no `NOTICE` |
+The control and corrected archives were built on macOS arm64 with Node `26.13.1` and TypeScript `6.0.3` under `sandbox-exec -p '(version 1) (allow default) (deny network*)'`. Pack and install commands ran with network denied and lifecycle scripts disabled. The hashes identify these observed compressed bytes, not registry provenance or a cross-host reproducibility guarantee.
 
-The common members are `README.md`, `package.json`, and `dist/{index,request,response}.{js,d.ts}`. Common members are byte-identical except for JSON-equivalent manifests, which match the [source manifest](../../packages/http/package.json). The pnpm archive's `LICENSE` matches the [tracked root file](../../LICENSE) (SHA-256 `c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4`). There is no tracked `NOTICE` at the baseline and no bundled dependency, source/test tree, source map, or native payload in either archive. This inventory is not license clearance for the separate generated consumer dependency graph. The npm omission remains unfixed. An initial comparison with the host shim's fallback pnpm `10.32.1` also produced a license-bearing archive even though that version's JSON pack list omitted the license; the table and acceptance matrix below use the actual pinned producer and actual tar members.
+| Producer and variant                                 | Files / bytes | SHA-256                                                            |
+| ---------------------------------------------------- | ------------: | ------------------------------------------------------------------ |
+| npm `11.20.0`, control without package-local LICENSE |     8 / 8,022 | `a7002c480d211077e6cba9b5764fff6b0c455d3c81ec749523b4a3c7a11e2397` |
+| npm `11.20.0`, corrected                             |    9 / 11,834 | `a16b967a4e9875d5b0fb4fb61ac4dcdebce6ca2673208ce1dc527a6a8848b094` |
+| pnpm `11.29.0`, control and corrected                |    9 / 11,897 | `b41472da015beb2f93ba958842899ef9a871135d5e940b150405c0e75ee58866` |
 
-Both manifests remain private `@frontspan/http@0.0.0`. No dependency, optional dependency, peer, or bundled dependency is declared. The built entry imports only its two relative JS modules. The only runtime package export is the ESM root `bindDirectOperation`; its root declaration exposes that overload set and `ApiResponse`, `ApiError`, and `RequestOptions`. The presence of internal JS and declarations in the archive does not export them. The archive does not contain the generated binder or Zod: emitted schemas import `zod/v4` separately, and their installed graph must be checked with the eventual [#107](https://github.com/1felek/frontspan/issues/107) handoff.
+The npm archive adds exactly `package/LICENSE`; every other member is byte-identical to control. The pnpm archive is byte-identical to control. Both corrected tarballs contain the canonical license, `README.md`, `package.json`, and `dist/{index,request,response}.{js,d.ts}`, with no `NOTICE`, bundled dependencies, tests, source maps, or native payload. The manifests match the private `@frontspan/http@0.0.0` [source manifest](../../packages/http/package.json) as JSON and declare no dependencies. The package exports only its ESM root; this is not licensing clearance for a separate generated consumer's dependencies (such as `zod/v4`).
 
-## Observed: external offline consumption
-
-**8/8 passed:** both producer archives, each installed with npm and pnpm `11.29.0` on Node `24.22.3` (npm `11.19.1`) and `26.13.1` (npm `11.20.0`). Each fresh external directory installed exactly one dependency leaf via `file:` and matched every installed package file to the tarball bytes. ESM root import exposed exactly one runtime symbol; the tested deep import and CommonJS root failed with `ERR_PACKAGE_PATH_NOT_EXPORTED`. Strict TypeScript `6.0.3` NodeNext emit and Bundler no-emit checks resolved the root declarations and required the deep-import type error. The emitted probe ran via `node --no-strip-types`: an injected Fetch returned a typed success, then JSON of the wrong shape rejected as `INVALID_RESPONSE` with status `200` and `retryable: false`. The probe checked the fixed request controls and replaced global Fetch with a throwing function. No request reached a runtime target.
-
-Reproduction commands (use the pinned executables directly, separate pack destinations, and the network-denial profile above for each command):
+Manual regression, after a frozen workspace install, with Node `26.13.1` and pnpm `11.29.0` on `PATH`:
 
 ```sh
-# From the baseline worktree, with the already installed pinned compiler.
-node <typescript-bin>/tsc -p packages/http/tsconfig.json
-# From packages/http on Node 26.13.1.
-npm pack --offline --ignore-scripts --json --cache <pack-cache> --pack-destination <npm-archives>
-pnpm --config.ignore-scripts=true pack --json --pack-destination <pnpm-archives>
-# Each external ESM project has only @frontspan/http as a local file: archive dependency.
+pnpm exec tsc -p packages/http/tsconfig.json
+node scripts/check-http-pack-license.mjs
+```
+
+The script reads actual tar members and compares the license bytes; it failed on npm before the package-local copy and passed for both producers after it. It is not wired into CI. For retained archives, run these from `packages/http`, with separate, empty pack destinations:
+
+```sh
+npm pack --offline --ignore-scripts --json --cache "$PACK_CACHE" --pack-destination "$NPM_ARCHIVES"
+pnpm --config.ignore-scripts=true pack --json --pack-destination "$PNPM_ARCHIVES"
+```
+
+## Verified: external offline package consumption
+
+**HTTP: 8/8 passed** for both corrected archives, installed with npm and pnpm `11.29.0` on Node `24.22.3` (npm `11.19.1`) and `26.13.1` (npm `11.20.0`). Each fresh project used a single `file:` dependency on the archive and had exactly one dependency leaf. Every installed file matched the tar member bytes. Both ESM root and deep-import/CommonJS refusal were checked. The earlier offline prep additionally checked strict TypeScript NodeNext and Bundler resolution and called the binder using an injected Fetch (typed success and wrong-shape `INVALID_RESPONSE`); that is prior evidence, not a live target test or a new app handoff.
+
+In each fresh standalone consumer (add `"packageManager": "pnpm@11.29.0"` and a local `pnpm-workspace.yaml` with `packages: []` for the pnpm runs):
+
+```sh
 npm install --offline --ignore-scripts --no-audit --no-fund --engine-strict --cache cache
-npm ls --all --json
+npm ls --all --json --offline
 # Or, in a separate fresh project:
 pnpm --config.engine-strict=true install --offline --ignore-scripts --no-frozen-lockfile --store-dir store
 pnpm list --depth Infinity --json
-# In each installed consumer, using the external pinned compiler:
-node <typescript-bin>/tsc --strict --exactOptionalPropertyTypes --target ES2024 --skipLibCheck false --module NodeNext --outDir out probe.ts
-node <typescript-bin>/tsc --strict --exactOptionalPropertyTypes --target ES2024 --skipLibCheck false --module ESNext --moduleResolution Bundler --noEmit probe.ts
-node --no-strip-types out/probe.js
 ```
 
-This establishes an offline install and private root call from real archives, not a supported pilot installation yet. Recommend reviewing the license-bearing pinned pnpm producer path for private pilot use, subject to artifact and licensing approval, rather than treating the npm archive as acceptable or changing packaging under this prep. No Next.js build, browser bundle, eligible app-generated service, actual target, hosted CI, publication, or release was exercised.
+**CLI: 4/4 passed** separately on the verified `060da84fc28f5aa9d728744d27f6ead7d9a13cc6` base, which includes the landed [#105 smoke and expectations](https://github.com/1felek/frontspan/blob/71ef6fdb9e899876e5824f7fce588d3c2e8b57db/docs/testing/SPRINT-06-PACKAGES.md). After `pnpm build --force`, `node scripts/smoke-consumer.mjs` ran on both Node pins with both package managers. The CLI resolved exactly Core `0.0.0` and Commander `15.1.0`, neither with further edges. The Core/CLI/Commander archive SHA-256 values matched #105 on both pins: `5a1de2ac6bba12f55dd004ae5c5013fb6cb4a7765d7fae0eaba3d1d7ca2aab75`, `ebd6d23b7f9ef3ccdb126b348ff07858b1fdb05a616db0aac4378ea5f26e2494`, and `46e09905631bdf48e25da1840bb815773cd5d95a3708fab35a31cf4cab6065d7`, respectively.
+
+These checks do not designate an approved production producer, establish an authorized target, or demonstrate a production app call or browser bundle. No target DNS, request, deployment, provisioning, or publication was performed.
 
 ## Proposed: one controlled public-direct GET, conditional on approvals
 
-Use one read-only, anonymous synthetic GET with one declared JSON `200` and a small, precisely representable public response (for example, an ID and display label). Prefer no query or request body and no declared success response headers; no auth, projection, proxy, retries, or sensitive fields. No hostname or route is selected here. The production-build acceptance would use the approved public HTTPS target directly from the approved browser origin and exercise generated validators, not an injected Fetch, localhost substitute, test-only admission, or server-side proxy. A controlled synthetic service should be able to return a conforming body, a wrong-shape body, a delayed body, and a fixed HTTP error for the same admitted operation, under an independently reviewed test arrangement; there must be no caller-controlled target or credentials. Keep fixtures and resulting logs free of real data.
+Use one read-only, anonymous synthetic GET with one declared JSON `200` and a small, precisely representable public response (for example, an ID and display label). Prefer no query or request body and no declared success response headers; no auth, projection, proxy, retries, or sensitive fields. No real hostname or route is selected. The prior issue evidence uses reserved example names as notation only. The landed #106 app evidence is loopback-only, and the #107 evidence is read-only feasibility, not an approved production handoff. Reviewed materials do not establish a real operator-controlled HTTPS target or a controlled HTTPS preview origin. The production-build acceptance would use the approved public HTTPS target directly from the approved browser origin and exercise generated validators, not an injected Fetch, localhost substitute, test-only admission, or server-side proxy. A controlled synthetic service should be able to return a conforming body, a wrong-shape body, a delayed body, and a fixed HTTP error for the same admitted operation, under an independently reviewed test arrangement; there must be no caller-controlled target or credentials. Keep fixtures and resulting logs free of real data.
 
 1. **Operation authority:** Obtain the immutable #107 artifact and ownership handoff, including exact source/selection and generated bytes for the validated binder, schemas and types. Record the existing accepted source of the current policy and the affirmative decision for this endpoint. Match the policy ref and digest, planner input digest, semantic operation digest, resource and operation IDs, exact `GET` path template, independently verified explicit Swagger `basePath: "/"`, `public-direct`, and `input-and-json-data` per the [admission contract](../../packages/codegen/src/services/admission.ts#L13). Validate the supported source/exposed shape before generation; absence of Swagger security is necessary but is not permission. Neither fixture authority, imported documents, editable config, hashes alone nor prior offline Sync apply can grant execution authority. No existing pilot authority was identified in the baseline review; if there is none, stop rather than supplying one here.
 2. **Target authorization:** Separately record maintainer and existing target-owner authorization for the exact effective `https` scheme, hostname, port, admitted path/template and method, approved app origin/environment, and permitted synthetic response scenarios. Require existing trusted HTTPS/TLS and deployment/network controls, public browser reachability and explicitly approved CORS behavior, upstream access enforcement and confirmation of no side effects or credential requirements. Use a fixed app-owned binding independent of Swagger and caller input. Follow [ADR-019](../decisions/ADR-019-http-query-security-v1.md) and the [destination and trust boundaries](../specifications/PROXY-GOVERNANCE-V1.md); origin syntax validation is not authorization or connection-bound enforcement. Stop if the target does not meet existing controls or would require new trust, provisioning, proxying, auth, or a policy exception. No target authorization was identified or exercised in this preparation.
