@@ -1,5 +1,4 @@
 import { Buffer } from "node:buffer";
-
 import { constants } from "node:fs";
 import { lstat, mkdir, open, realpath, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -8,7 +7,15 @@ import process from "node:process";
 import { byteDigest } from "./codegen/sync/snapshot-bytes.mjs";
 import { retainReceipt } from "./receipt.mjs";
 
-const same = (a, b) => a.dev === b.dev && a.ino === b.ino;
+const same = (a, b) =>
+  a.dev === b.dev && a.ino === b.ino && a.birthtimeMs === b.birthtimeMs;
+const stable = (a, b) =>
+  same(a, b) &&
+  a.ctimeMs === b.ctimeMs &&
+  a.size === b.size &&
+  a.mode === b.mode &&
+  a.nlink === b.nlink &&
+  a.uid === b.uid;
 const owned = (s, mode) =>
   s.uid === process.geteuid() && (s.mode & 0o7777) === mode;
 const absent = (error) => error?.code === "ENOENT";
@@ -75,21 +82,30 @@ export async function recoverySlot(root, create) {
       const buffer = Buffer.alloc(maxBytes + 1);
       const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
       const after = await lstat(path);
-      if (
-        !same(info, after) ||
-        info.ctimeMs !== after.ctimeMs ||
-        bytesRead !== info.size
-      )
-        throw invalid();
+      if (!stable(info, after) || bytesRead !== info.size) throw invalid();
       await checkDirectory();
-      return JSON.parse(buffer.subarray(0, bytesRead).toString("utf8"));
+      const text = buffer.subarray(0, bytesRead).toString("utf8");
+      return { stat: after, text, value: JSON.parse(text) };
     } finally {
       await handle.close();
     }
   }
-  const match = (a, b) => a !== null && JSON.stringify(a) === JSON.stringify(b);
+  const match = (image, value) => image?.text === `${JSON.stringify(value)}\n`;
+  const matches = (image, expected) =>
+    image && expected && stable(image.stat, expected);
+  let retained = null;
+  let claimed = null;
   return {
-    read: () => read(file),
+    async read() {
+      const image = await read(file);
+      if (!image) return null;
+      const marker = await read(claim);
+      if (marker && !match(marker, { id: image.value?.receipt?.id }))
+        throw invalid();
+      retained = image.stat;
+      claimed = marker?.stat ?? null;
+      return image.value;
+    },
     async retain(record) {
       await checkDirectory();
       if (
@@ -97,19 +113,29 @@ export async function recoverySlot(root, create) {
         Buffer.byteLength(JSON.stringify(record)) + 1 > maxBytes
       )
         throw invalid();
-      await retainReceipt(root, location, file, record);
+      retained = await retainReceipt(root, location, file, record);
     },
     async claim(record) {
-      if (!match(await read(file), record)) throw invalid();
-      await retainReceipt(root, location, claim, { id: record.receipt.id });
+      const image = await read(file);
+      if (!match(image, record) || !matches(image, retained)) throw invalid();
+      claimed = await retainReceipt(root, location, claim, {
+        id: record.receipt.id,
+      });
     },
     async release(record) {
-      if (!match(await read(file), record)) throw invalid();
+      const image = await read(file);
+      if (!match(image, record) || !matches(image, retained)) throw invalid();
       const marker = await read(claim);
-      if (marker !== null) {
-        if (!match(marker, { id: record.receipt.id })) throw invalid();
+      if (claimed || marker) {
+        if (
+          !match(marker, { id: record.receipt.id }) ||
+          !matches(marker, claimed)
+        )
+          throw invalid();
+        if (!stable(marker.stat, await lstat(claim))) throw invalid();
         await unlink(claim);
       }
+      if (!stable(image.stat, await lstat(file))) throw invalid();
       await unlink(file);
       const parent = await open(
         location,

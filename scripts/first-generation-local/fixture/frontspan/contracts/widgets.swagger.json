@@ -1,0 +1,36 @@
+{
+  "swagger": "2.0",
+  "info": { "title": "Widget pilot", "version": "1.0.0" },
+  "basePath": "/",
+  "produces": ["application/json"],
+  "paths": {
+    "/widgets/{id}": {
+      "get": {
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "type": "string" }
+        ],
+        "responses": {
+          "200": {
+            "description": "Widget",
+            "schema": { "$ref": "#/definitions/Widget" }
+          }
+        }
+      }
+    },
+    "/unrelated": {
+      "get": {
+        "responses": {
+          "200": { "description": "Unrelated", "schema": { "type": "string" } }
+        }
+      }
+    }
+  },
+  "definitions": {
+    "Widget": {
+      "type": "object",
+      "required": ["id"],
+      "properties": { "id": { "type": "string" } },
+      "additionalProperties": false
+    }
+  }
+}

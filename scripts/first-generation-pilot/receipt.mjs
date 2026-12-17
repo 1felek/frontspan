@@ -54,6 +54,7 @@ export async function retainReceipt(root, directory, path, receipt) {
       )
         throw new Error("Receipt destination changed");
       await parent.sync();
+      return retained;
     } finally {
       await file.close();
     }

@@ -8,7 +8,6 @@ import os
 from pathlib import Path
 import pty
 import select
-import shutil
 import signal
 import subprocess
 import sys
@@ -36,14 +35,15 @@ subprocess.run([
     str(args.registry_archives.resolve(strict=True)), str(RUN / "frontspan-cli-local-0.0.0.tgz"),
     str(RUN / "frontspan-core-0.0.0.tgz"), "--producer-sha256", args.sha256, "--consumer", str(TOOLS),
 ], check=True, timeout=30, stdout=subprocess.DEVNULL)
-subprocess.run([sys.executable, str(REPO / "scripts/first-generation-pilot/stage.py"), str(RUN)], check=True, timeout=30)
+subprocess.run([sys.executable, str(REPO / "scripts/first-generation-local/stage.py"), str(RUN),
+                "app-a", "app-b", "app-cleanup"], check=True, timeout=30)
 HOME = RUN / "home"
 HOME.mkdir(mode=0o700)
 ENV = {**os.environ, "NEXT_TELEMETRY_DISABLED": "1"}
 ENV.pop("FRONTSPAN_ENV", None)
 BIN = ["pnpm", "exec", "env", f"HOME={HOME}", "frontspan"]
 ENDPOINT = "widgets.read"
-A, B = RUN / "app-a", RUN / "app-b"
+A, B, C = RUN / "app-a", RUN / "app-b", RUN / "app-cleanup"
 LOCK = "frontspan/frontspan.lock.json"
 WRITER_LOCK = ".cache/frontspan-transactions/project.lock"
 RAW = "frontspan/contracts/widgets.swagger.json"
@@ -80,9 +80,13 @@ def stage(root):
     return path
 
 
-def terminal(root, mode, answer=b"yes\n", before_answer=lambda: None, cut=False, code=0):
+def terminal(root, mode, answer=b"yes\n", before_answer=lambda: None, cut=False, code=0, fault=None):
     master, slave = pty.openpty()
-    process = subprocess.Popen(argv(root, mode), cwd=TOOLS, env=ENV, start_new_session=True,
+    command = argv(root, mode)
+    if fault:
+        # Test-only Node preload; the packed executable has no fault hook.
+        command = [*BIN[:-1], f"NODE_OPTIONS=--import={fault.as_uri()}", *command[len(BIN) - 1:]]
+    process = subprocess.Popen(command, cwd=TOOLS, env=ENV, start_new_session=True,
                                stdin=slave, stdout=slave, stderr=slave)
     os.close(slave)
     output = bytearray()
@@ -126,8 +130,8 @@ run(argv(A, "--endpoint", ENDPOINT), 2, b"CLI_USAGE")
 run([*BIN, "generate", "--cwd", str(A)], 2, b"CLI_USAGE")
 run(argv(A, endpoint="widgets.other"), 2, b"authored-types-only-selection-required")
 run(argv(A), 2, b"snapshot-not-readable")
-sa, sb = stage(A), stage(B)
-assert sa.read_bytes() == sb.read_bytes()
+sa, sb, sc = stage(A), stage(B), stage(C)
+assert sa.read_bytes() == sb.read_bytes() == sc.read_bytes()
 pre = tree(A)
 preview = run(argv(A), contains=b"Local types-only plan").stdout
 assert tree(A) == pre and not list(HOME.iterdir())
@@ -188,6 +192,25 @@ try:
 finally:
     missing.rename(worker)
 
+locked_drift = RUN / "locked-drift.mjs"
+locked_drift.write_text(f'''import fs from "node:fs/promises";
+import {{ constants }} from "node:fs";
+import {{ syncBuiltinESMExports }} from "node:module";
+const open = fs.open;
+fs.open = async (path, flags, ...args) => {{
+  if (typeof path === "string" && path.endsWith(".claim") && (flags & constants.O_EXCL)) {{
+    await fs.appendFile({json.dumps(str(A / RAW))}, "\\n");
+  }}
+  return open(path, flags, ...args);
+}};
+syncBuiltinESMExports();
+''')
+assert b"private custody cleared" in terminal(A, "--apply", fault=locked_drift, code=2)
+assert raw.read_bytes() == original + b"\n"
+assert all(not (A / f).exists() for f in (*FILES, WRITER_LOCK))
+assert not list(custody.iterdir())
+raw.write_bytes(original)
+
 approved = terminal(A, "--apply")
 assert preview.splitlines()[0] in approved and b"Local generation applied." in approved
 assert sorted(set(tree(A)) - set(pre)) == sorted(FILES + (".cache/frontspan-transactions/.gitignore",))
@@ -238,6 +261,32 @@ for f in FILES:
     assert (A / f).read_bytes() == (B / f).read_bytes()
     print(f"sha256:{hashlib.sha256((A / f).read_bytes()).hexdigest()} {f}")
 
+# Replace custody with byte-identical data on a different inode once staging
+# starts. The project commit succeeds; the foreign receipt must survive.
+cleanup_fault = RUN / "cleanup-fault.mjs"
+cleanup_fault.write_text(f'''import fs from "node:fs/promises";
+import {{ syncBuiltinESMExports }} from "node:module";
+const open = fs.open;
+let injected = false;
+fs.open = async (path, ...args) => {{
+  if (!injected && typeof path === "string" && path.endsWith(".next")) {{
+    injected = true;
+    const dir = {json.dumps(str(custody))};
+    const [name] = (await fs.readdir(dir)).filter((name) => name.endsWith(".receipt"));
+    const file = `${{dir}}/${{name}}`;
+    await fs.writeFile(`${{file}}.swap`, await fs.readFile(file), {{ flag: "wx", mode: 0o600 }});
+    await fs.rename(`${{file}}.swap`, file);
+  }}
+  return open(path, ...args);
+}};
+syncBuiltinESMExports();
+''')
+cleanup = terminal(C, "--apply", fault=cleanup_fault, code=2)
+assert b"Local generation committed; private recovery custody cleanup incomplete." in cleanup
+assert b"Local generation applied." not in cleanup
+assert len(list(custody.glob("*.receipt"))) == len(list(custody.glob("*.claim"))) == 1
+assert not (C / WRITER_LOCK).exists()
+run(argv(C, "--check"), contains=b"clean (not organizational acceptance)")
 if args.next:
     (A / "app/widget-input.ts").write_text('import type { ReadWidgetInput } from "../src/generated/widgets/index.js";\n\nexport function widgetInput(id: string): ReadWidgetInput {\n  return { path: { id } };\n}\n')
     page = A / "app/page.tsx"

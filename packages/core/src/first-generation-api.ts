@@ -478,6 +478,36 @@ export async function applyFirstGeneration(
   }
 }
 
+const safeAborts = new WeakMap<object, FirstGenerationReceipt>();
+
+// Standalone producer only. The signal is not serialized, recoverable, or
+// inferred from a diagnostic code or later observation of the writer store.
+export async function applyFirstGenerationWithAbort(
+  root: string,
+  receipt: FirstGenerationReceipt,
+) {
+  let releasedBeforeStaging = false;
+  try {
+    return {
+      ok: true as const,
+      ...(await applyFirstGenerationTransaction(root, receipt, () => {
+        releasedBeforeStaging = true;
+      })),
+    };
+  } catch (error) {
+    const result = Object.freeze(refusal(error));
+    if (releasedBeforeStaging) safeAborts.set(result, receipt);
+    return result;
+  }
+}
+
+export function isVerifiedFirstGenerationAbort(
+  result: object,
+  receipt: FirstGenerationReceipt,
+): boolean {
+  return safeAborts.get(result) === receipt;
+}
+
 export async function previewFirstGenerationRecovery(
   root: string,
   receipt: FirstGenerationReceipt,

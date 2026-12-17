@@ -4,7 +4,8 @@ import process from "node:process";
 import { createInterface } from "node:readline";
 import { Buffer } from "node:buffer";
 import {
-  applyFirstGeneration,
+  applyFirstGenerationWithAbort,
+  isVerifiedFirstGenerationAbort,
   prepareFirstGeneration,
   previewFirstGeneration,
   previewFirstGenerationRecovery,
@@ -230,18 +231,21 @@ async function recover(root, endpointId) {
     preview.stateDigest,
   );
   if (!result.ok) return refusal(result.code);
+  if (!(await release(slot, record, `Recovery ${result.action} completed`)))
+    return 2;
   out(`Local recovery completed: ${result.action}.`);
-  await release(slot, record);
   return 0;
 }
 
-async function release(slot, record) {
+async function release(slot, record, outcome) {
   try {
     await slot.release(record);
+    return true;
   } catch {
     err(
-      "Could not remove private recovery custody. Do not retry apply; inspect locally.",
+      `${outcome}; private recovery custody cleanup incomplete. Do not retry apply; inspect locally.`,
     );
+    return false;
   }
 }
 
@@ -389,11 +393,31 @@ async function plan(root, endpointId, mode) {
   } catch {
     return refusal("private-recovery-custody-unavailable");
   }
-  const result = await applyFirstGeneration(root, prepared.receipt);
+  const result = await applyFirstGenerationWithAbort(root, prepared.receipt);
   if (result.ok && result.status === "applied") {
-    await release(custody.slot, custody.record);
+    if (
+      !(await release(
+        custody.slot,
+        custody.record,
+        "Local generation committed",
+      ))
+    )
+      return 2;
     out("Local generation applied.");
     return 0;
+  }
+  if (!result.ok && isVerifiedFirstGenerationAbort(result, prepared.receipt)) {
+    if (
+      await release(
+        custody.slot,
+        custody.record,
+        "Core verified a pre-staging abort",
+      )
+    )
+      err(
+        "Core verified a pre-staging abort; private custody cleared. Review a fresh plan before retrying.",
+      );
+    return refusal(result.code);
   }
   if (result.ok)
     out("Local generation committed; cleanup required. Do not retry apply.");

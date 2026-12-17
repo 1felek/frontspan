@@ -26,6 +26,8 @@ import { inspectRevision } from "../src/writer-api.js";
 import { canonical } from "../src/generation-evidence.js";
 import {
   applyFirstGeneration,
+  applyFirstGenerationWithAbort,
+  isVerifiedFirstGenerationAbort,
   observeFirstGenerationState,
   prepareFirstGeneration,
   previewFirstGeneration,
@@ -361,6 +363,37 @@ test.each(["snapshot", "raw", "authored", "parent", "output", "grant"])(
         if (kind !== "output" || file !== files[0]) await absent(at(file));
     }),
 );
+
+test("only authenticated pre-staging release signals a receipt-bound safe abort", () =>
+  fixture(async ({ root, at, grant, prepare }) => {
+    const { receipt } = await prepare(({ phase }) =>
+      phase === "apply" ? null : grant,
+    );
+    const aborted = await applyFirstGenerationWithAbort(root, receipt);
+    expect(aborted).toEqual({ ok: false, code: "TX_REVALIDATE" });
+    expect(isVerifiedFirstGenerationAbort(aborted, receipt)).toBe(true);
+    expect(isVerifiedFirstGenerationAbort({ ...aborted }, receipt)).toBe(false);
+    expect(isVerifiedFirstGenerationAbort(aborted, { ...receipt })).toBe(false);
+    for (const file of [...files, mutex]) await absent(at(file));
+
+    const uncertain = await prepare(async ({ phase }) => {
+      if (phase !== "apply") return grant;
+      await unlink(at(mutex));
+      return null;
+    });
+    const failed = await applyFirstGenerationWithAbort(root, uncertain.receipt);
+    expect(failed.ok).toBe(false);
+    expect(isVerifiedFirstGenerationAbort(failed, uncertain.receipt)).toBe(
+      false,
+    );
+    await absent(at(mutex));
+
+    const retry = await prepare();
+    expect(await applyFirstGenerationWithAbort(root, retry.receipt)).toEqual({
+      ok: true,
+      status: "applied",
+    });
+  }));
 
 test("a fresh valid but different recapture never replaces the approved digest", () =>
   fixture(async ({ root, at, evidence, prepare }) => {

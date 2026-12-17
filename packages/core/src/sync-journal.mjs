@@ -780,8 +780,14 @@ async function cleanupAndRelease(c, r, record) {
   await release(c, r, record);
 }
 
-/** @param {string} root @param {JournalReceipt} receipt @param {"sync" | "first-generation"} kind @returns {Promise<{status: "applied" | "committed-cleanup-required"}>} */
-function applyTransaction(root, receipt, kind) {
+/**
+ * @param {string} root
+ * @param {JournalReceipt} receipt
+ * @param {"sync" | "first-generation"} kind
+ * @param {() => void} [onSafeAbort]
+ * @returns {Promise<{status: "applied" | "committed-cleanup-required"}>}
+ */
+function applyTransaction(root, receipt, kind, onSafeAbort) {
   return redact(async () => {
     const r = credential(receipt, kind);
     const plan = issued.get(receipt);
@@ -830,6 +836,9 @@ function applyTransaction(root, receipt, kind) {
           check(!(await inspect(c, guard(r.id))), "TX_MANUAL");
         }
         await release(c, r, record);
+        // Do not signal this for acquire failures, failed release/fsync, or
+        // any failure after staging began, even when the lock is absent.
+        if (kind === first) onSafeAbort?.();
         throw error;
       }
       record = await recordPhase(
@@ -1034,9 +1043,9 @@ export function prepareFirstGenerationTransaction(
     );
   });
 }
-/** @param {string} root @param {FirstReceipt} receipt */
-export const applyFirstGenerationTransaction = (root, receipt) =>
-  applyTransaction(root, receipt, first);
+/** @param {string} root @param {FirstReceipt} receipt @param {() => void} [onSafeAbort] */
+export const applyFirstGenerationTransaction = (root, receipt, onSafeAbort) =>
+  applyTransaction(root, receipt, first, onSafeAbort);
 /** @param {string} root @param {FirstReceipt} receipt */
 export const previewFirstGenerationTransactionRecovery = (root, receipt) =>
   previewRecovery(root, receipt, first);
