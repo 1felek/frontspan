@@ -265,6 +265,65 @@ for (const name of ["app-a", "app-b"]) {
   assert.deepEqual(before, await digestTree(root));
   assert.deepEqual(initial, await observeFirstGenerationWriter(root));
   if (name === "app-a") {
+    // Valid direct config with the exact same tuple must fail before custody.
+    const direct = join(output, "same-selection-direct");
+    await cp(root, direct, {
+      recursive: true,
+      errorOnExist: true,
+      force: false,
+    });
+    const resourcePath = join(direct, "frontspan/resources/widgets.json");
+    const endpointPath = join(direct, "frontspan/endpoints/widgets/read.json");
+    const authoredResource = JSON.parse(await readFile(resourcePath, "utf8"));
+    const authoredEndpoint = JSON.parse(await readFile(endpointPath, "utf8"));
+    const literal = (value) => ({ kind: "literal", value });
+    await writeFile(
+      resourcePath,
+      JSON.stringify({
+        ...authoredResource,
+        upstream: { baseUrl: literal("https://upstream.example.invalid") },
+        direct: {
+          allowed: true,
+          publicBaseUrl: literal("https://public.example.invalid"),
+        },
+      }),
+    );
+    await writeFile(
+      endpointPath,
+      JSON.stringify({
+        ...authoredEndpoint,
+        execution: { mode: "direct" },
+      }),
+    );
+    const directBefore = await digestTree(direct);
+    const validDirect = await loadEffectiveConfig(direct, options);
+    assert(validDirect.ok, JSON.stringify(validDirect));
+    assert.equal(validDirect.config.endpoints[0].executionMode, "direct");
+    const directCheck = [
+      "generate",
+      "--cwd",
+      direct,
+      "--endpoint",
+      "widgets.read",
+      "--check",
+    ];
+    assert.deepEqual(await runPilot(directCheck), {
+      ok: false,
+      code: "baseline-authority-unavailable",
+    });
+    let directCaptures = 0;
+    assert.deepEqual(
+      await runPilot(directCheck, {
+        captureBaseline() {
+          directCaptures++;
+          return null;
+        },
+      }),
+      { ok: false, reason: "invalid-baseline" },
+    );
+    assert.equal(directCaptures, 0);
+    assert.deepEqual(await digestTree(direct), directBefore);
+    controls.push("same-selection-direct-refused-before-custody");
     for (const [label, path, code] of [
       [
         "different-authored-bytes",

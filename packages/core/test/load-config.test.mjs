@@ -578,6 +578,41 @@ test("types-only config has no destination and does not decode the contract", as
   expect(effective.config.endpoints[0].executionMode).toBe("types-only");
 });
 
+test("a mixed profile can tune runtime entries without adding a types-only destination", async () => {
+  const dir = await project([
+    [resourceFile, localContract],
+    [endpointFile, typesOnly],
+    ["frontspan/resources/catalog.json", catalog],
+    ["frontspan/endpoints/catalog/detail.json", detail],
+    [
+      environmentFile,
+      {
+        schemaVersion: 1,
+        name: "development",
+        resources: { catalog: { upstream: { baseUrl: env("DEV_UPSTREAM") } } },
+        endpoints: { "catalog.detail": { policies: { timeoutMs: 6000 } } },
+      },
+    ],
+  ]);
+  const effective = await loadEffectiveConfig(dir, {
+    evidence: [],
+    profile: "development",
+  });
+  expect(effective.ok).toBe(true);
+  expect(effective.config.resources).toContainEqual({
+    id: orders.id,
+    provenance: {},
+  });
+  expect(
+    effective.config.resources.find(({ id }) => id === catalog.id)
+      ?.upstreamBaseUrl,
+  ).toEqual(env("DEV_UPSTREAM"));
+  expect(
+    effective.config.endpoints.find(({ id }) => id === detail.id)?.policies
+      .timeoutMs,
+  ).toBe(6000);
+});
+
 test.each([
   ["a resource upstream", orders, typesOnly, "endpoint", "/resourceId"],
   [

@@ -144,17 +144,17 @@ def own_files(pilot=False):
             for path in sorted(dist.rglob("*")):
                 if path.is_file() and path.suffix in (".js", ".mjs", ".json") and not path.name.endswith(".d.json"):
                     files[f"{prefix}/{path.relative_to(dist).as_posix()}"] = path.read_bytes()
-        # Reuse the co-emitted reader for installed check. Do not change
+        # Adapt only the installed pilot check reader. Do not change
         # the separately installed #105 Core or the Swagger worker layout.
         workflow = "dist/codegen/sync/workflow.js"
         for specifier, target in [
-            (b"@frontspan/core/config", b"../../core/load-config.js"),
+            (b"@frontspan/core/config", b"../../check-config-reader.mjs"),
             (b"@frontspan/core/config-writer", b"../../core/config-plan.js"),
         ]:
             original = b'from "' + specifier + b'"'
             require(files[workflow].count(original) == 1, "Unexpected Sync reader import")
             files[workflow] = files[workflow].replace(original, b'from "' + target + b'"')
-        for source, dest in [("cli.mjs", PILOT_BIN), ("recapture.mjs", "dist/recapture.mjs"), ("receipt.mjs", "dist/receipt.mjs")]:
+        for source, dest in [("cli.mjs", PILOT_BIN), ("check-config-reader.mjs", "dist/check-config-reader.mjs"), ("recapture.mjs", "dist/recapture.mjs"), ("receipt.mjs", "dist/receipt.mjs")]:
             files[dest] = (PILOT_SOURCES / source).read_bytes()
         require("dist/core/first-generation-api.js" in files and "dist/codegen/sync/first-generation.js" in files,
                 "Missing first-generation build")
