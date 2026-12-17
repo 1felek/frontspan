@@ -1,6 +1,6 @@
 # #107 private pilot candidate — not write authorization
 
-This is an unpublished, local pilot for the synthetic `widgets.read` Swagger 2.0 GET and types/barrels only. It uses the packed importer from `ad9ad5a`, the unmodified #105 public Core archive, and a private co-emission of the `07b22f5` Core transaction and Codegen snapshot replay. The application consumes only generated TypeScript. There are no new package exports, CI changes, production contracts or changes to either checked-in Next fixture. Positive Swagger import requires the reviewed macOS sandbox. See the [Core handoff](../../docs/planning/S6-107-CORE-HANDOFF.md) and the [feasibility design](https://github.com/1felek/frontspan/blob/5fc1d939dbae4a773999ac12acb6923e087cde2b/docs/planning/S6-107-FIRST-GENERATION-DESIGN.md).
+This is an unpublished, local pilot for the synthetic `widgets.read` Swagger 2.0 GET and types/barrels only. The archived installed composition uses the packed importer from `ad9ad5a`, the unmodified #105 public Core archive, and a private co-emission of the `07b22f5` Core transaction and Codegen snapshot replay. The application consumes only generated TypeScript. There are no new package exports, CI changes, production contracts or changes to either checked-in Next fixture. Positive Swagger import requires the reviewed macOS sandbox. See the [Core handoff](../../docs/planning/S6-107-CORE-HANDOFF.md) and the [feasibility design](https://github.com/1felek/frontspan/blob/5fc1d939dbae4a773999ac12acb6923e087cde2b/docs/planning/S6-107-FIRST-GENERATION-DESIGN.md).
 
 ## Reproduce the candidate without custody
 
@@ -37,7 +37,37 @@ node "$RUN/consumer/worker-probe.mjs"
 node "$RUN/consumer/pilot-probe.mjs" "$RUN" > "$RUN/proposal.json"
 ```
 
-`stage.py` copies the tracked Next app and stages the exact design JSON. The probe manually places an **unsigned** canonical snapshot in each fresh fixture, runs pinned replay, checks target absence and before/after tree equality, and reports unsigned pins and refusal results. The lock is never written. The three proposed artifacts are also copied to sibling `rendered-evidence/` for compile-only verification. To repeat the Next proof, copy `fixtures/projects/existing-next/` to a **third** root beside that evidence. There, add a handwritten `app/widget-input.ts` importing `ReadWidgetInput` from `../../rendered-evidence/src/generated/widgets/index.js` and returning `{ path: { id } }`. Use it for the inventory row key in `app/page.tsx`. Run the existing locked `npm ci --offline --ignore-scripts --engine-strict --strict-peer-deps --no-audit --no-fund`, `npm run typecheck`, and `NEXT_TELEMETRY_DISABLED=1 npm run build` with the previously populated cache. This only proves consumption of proposal bytes, not Core apply or adoption of an accepted baseline.
+`stage.py` copies the tracked Next app, preserves the design’s exact root and Swagger bytes, and stages the two authored documents below. The endpoint has no HTTP destination, eligibility, proxy route, query helper or authored runtime policy. The local importer still requires original Swagger 2.0 and the existing bounded worker; this mode does not support URL imports.
+
+```json
+{
+  "schemaVersion": 1,
+  "id": "widgets",
+  "kind": "http",
+  "contract": {
+    "kind": "file",
+    "path": "frontspan/contracts/widgets.swagger.json"
+  }
+}
+```
+
+```json
+{
+  "schemaVersion": 1,
+  "id": "widgets.read",
+  "resourceId": "widgets",
+  "source": { "method": "GET", "path": "/widgets/{id}" },
+  "domain": "widgets",
+  "name": "readWidget",
+  "execution": { "mode": "types-only" },
+  "response": { "kind": "data" },
+  "query": { "kind": "none" }
+}
+```
+
+The stock archived reader refuses these documents (missing `/upstream`; with a legacy resource, unsupported `/execution/mode`). To verify offline, build Core from archived `5207432c2703c0ed37efe030dd05350def727b7e`, stage its direct fixture with its original `stage.py`, and stage the successor fixture with this script. Run `node scripts/first-generation-pilot/verify-config-compat.mjs <archived-core-dist/load-config.js> <archived-stage/app-a> <successor-stage/app-a>` from this built workspace. The existing installed `--check` composition still uses the public Core reader, so it requires a compatible reader before it can check this configuration. Do not substitute the direct fixture or reuse its pins or authorization.
+
+The probe manually places an **unsigned** canonical snapshot in each fresh fixture, runs pinned replay, checks target absence and before/after tree equality, and reports unsigned pins and refusal results. The lock is never written. The three proposed artifacts are also copied to sibling `rendered-evidence/` for compile-only verification. To repeat the Next proof, copy `fixtures/projects/existing-next/` to a **third** root beside that evidence. There, add a handwritten `app/widget-input.ts` importing `ReadWidgetInput` from `../../rendered-evidence/src/generated/widgets/index.js` and returning `{ path: { id } }`. Use it for the inventory row key in `app/page.tsx`. Run the existing locked `npm ci --offline --ignore-scripts --engine-strict --strict-peer-deps --no-audit --no-fund`, `npm run typecheck`, and `NEXT_TELEMETRY_DISABLED=1 npm run build` with the previously populated cache. This only proves consumption of proposal bytes, not Core apply or adoption of an accepted baseline.
 
 ## Handoff to distinct non-author witnesses
 

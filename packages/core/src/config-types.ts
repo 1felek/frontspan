@@ -2,7 +2,8 @@ type Versioned = { readonly schemaVersion: 1; readonly $schema?: string };
 export type ValueRef =
   | { readonly kind: "literal"; readonly value: string }
   | { readonly kind: "env"; readonly name: string };
-export type ExecutionMode = "direct" | "proxy";
+type RuntimeExecutionMode = "direct" | "proxy";
+export type ExecutionMode = RuntimeExecutionMode | "types-only";
 export type HttpMethod =
   "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD" | "OPTIONS";
 export type OperationalPolicies = Readonly<{
@@ -25,7 +26,7 @@ export type RootConfig = Versioned & {
   >;
   readonly paths?: Partial<ConfigPaths>;
   readonly defaults?: OperationalPolicies & {
-    readonly execution?: ExecutionMode;
+    readonly execution?: RuntimeExecutionMode;
   };
 };
 
@@ -35,7 +36,7 @@ export type ResourceConfig = Versioned & {
   readonly contract:
     | { readonly kind: "file"; readonly path: string }
     | { readonly kind: "url"; readonly url: ValueRef };
-  readonly upstream: {
+  readonly upstream?: {
     readonly baseUrl: ValueRef;
     readonly auth?:
       | { readonly kind: "none" }
@@ -66,7 +67,9 @@ export type EndpointConfig = Versioned & {
   readonly domain: string;
   readonly name: string;
   readonly execution:
-    { readonly mode: "direct" } | ({ readonly mode: "proxy" } & Route);
+    | { readonly mode: "direct" }
+    | { readonly mode: "types-only" }
+    | ({ readonly mode: "proxy" } & Route);
   readonly response: ResponseConfig;
   readonly query?: { readonly kind: "query" | "mutation" | "none" };
   readonly policies?: OperationalPolicies;

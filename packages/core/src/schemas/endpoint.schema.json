@@ -43,6 +43,12 @@
         {
           "type": "object",
           "additionalProperties": false,
+          "required": ["mode"],
+          "properties": { "mode": { "const": "types-only" } }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
           "required": ["mode", "method", "path"],
           "properties": {
             "mode": { "const": "proxy" },

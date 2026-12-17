@@ -34,7 +34,7 @@ export function replayProposal({ rawDigest, snapshotDigest }, inputs) {
     endpoint.name !== "readWidget" ||
     endpoint.source.method !== pilotSelection.source.method ||
     endpoint.source.path !== pilotSelection.source.path ||
-    endpoint.execution.mode !== "direct" ||
+    endpoint.execution.mode !== "types-only" ||
     endpoint.response.kind !== "data" ||
     rawPath !== "frontspan/contracts/widgets.swagger.json"
   )

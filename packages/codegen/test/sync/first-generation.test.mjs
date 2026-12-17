@@ -3,6 +3,9 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { loadConfig, loadEffectiveConfig } from "@frontspan/core/config";
 import { expect, it } from "vitest";
+import { planDirectServices } from "../../src/plan/index.js";
+import { planSchemaGeneration } from "../../src/plan/schemas.js";
+import { renderQueryGeneration } from "../../src/query/index.js";
 import {
   baselineLockPath,
   snapshotPath,
@@ -28,10 +31,11 @@ import {
   resource,
 } from "./snapshot-fixture.mjs";
 
-function input() {
+function input(mode = "direct") {
   const snapshot = fixture();
   const { source, endpoints, schemas, blockedOperations, basePath } = snapshot;
   endpoints[endpoint].query = { kind: "none" };
+  endpoints[endpoint].execution = { mode };
   const selectedIR = {
     irVersion: 1,
     sources: {
@@ -58,7 +62,7 @@ function input() {
       source: { method: "GET", path: "/items" },
       domain: "catalog",
       name: "readItems",
-      execution: { mode: "direct" },
+      execution: { mode },
       response: { kind: "data" },
       query: { kind: "none" },
     },
@@ -81,45 +85,48 @@ function input() {
   };
 }
 
-it("projects exact fixture bytes but renders only the authorized selection from captured bytes", () => {
-  const supplied = input();
-  expect(Buffer.from(pass(projectFirstGenerationSnapshot(supplied)))).toEqual(
-    supplied.snapshotBytes,
-  );
-  const generated = pass(prepareFirstGeneration(supplied));
-  const { lockText, lockDigest, artifacts } = generated;
-  expect(lockDigest).toBe(digest(lockText));
-  const lock = JSON.parse(lockText);
-  expect(lockText).toBe(`${canonical(lock)}\n`);
-  expect(Object.keys(lock.endpoints)).toEqual([endpoint]);
-  expect(lock.resources[resource]).toMatchObject({
-    rawDigest: supplied.rawDigest,
-    snapshotDigest: supplied.snapshotDigest,
-  });
-  expect(artifacts.map(({ path }) => path)).toEqual([
-    "src/generated/catalog/index.ts",
-    "src/generated/catalog/types.ts",
-    "src/generated/index.ts",
-  ]);
-  expect(artifacts[1].content).toContain("ReadItemsInput");
-  expect(artifacts.map(({ content }) => content).join("\n")).not.toMatch(
-    /audit|Spare|service|queries/u,
-  );
-  const replay = pass(
-    regeneratePinned(
-      Buffer.from(lockText),
-      new Map([[resource, supplied.snapshotBytes]]),
-      supplied.settings,
-    ),
-  );
-  expect(replay.artifacts).toEqual(artifacts);
-  expect(replay.lockText).toBe(lockText);
-  const copy = pass(prepareFirstGeneration(input()));
-  expect({ lockText: copy.lockText, artifacts: copy.artifacts }).toEqual({
-    lockText,
-    artifacts,
-  });
-});
+it.each(["direct", "types-only"])(
+  "projects exact %s fixture bytes and renders only the authorized selection from captured bytes",
+  (mode) => {
+    const supplied = input(mode);
+    expect(Buffer.from(pass(projectFirstGenerationSnapshot(supplied)))).toEqual(
+      supplied.snapshotBytes,
+    );
+    const generated = pass(prepareFirstGeneration(supplied));
+    const { lockText, lockDigest, artifacts } = generated;
+    expect(lockDigest).toBe(digest(lockText));
+    const lock = JSON.parse(lockText);
+    expect(lockText).toBe(`${canonical(lock)}\n`);
+    expect(Object.keys(lock.endpoints)).toEqual([endpoint]);
+    expect(lock.resources[resource]).toMatchObject({
+      rawDigest: supplied.rawDigest,
+      snapshotDigest: supplied.snapshotDigest,
+    });
+    expect(artifacts.map(({ path }) => path)).toEqual([
+      "src/generated/catalog/index.ts",
+      "src/generated/catalog/types.ts",
+      "src/generated/index.ts",
+    ]);
+    expect(artifacts[1].content).toContain("ReadItemsInput");
+    expect(artifacts.map(({ content }) => content).join("\n")).not.toMatch(
+      /audit|Spare|service|queries/u,
+    );
+    const replay = pass(
+      regeneratePinned(
+        Buffer.from(lockText),
+        new Map([[resource, supplied.snapshotBytes]]),
+        supplied.settings,
+      ),
+    );
+    expect(replay.artifacts).toEqual(artifacts);
+    expect(replay.lockText).toBe(lockText);
+    const copy = pass(prepareFirstGeneration(input(mode)));
+    expect({ lockText: copy.lockText, artifacts: copy.artifacts }).toEqual({
+      lockText,
+      artifacts,
+    });
+  },
+);
 
 it.each([
   [
@@ -199,6 +206,32 @@ it.each([
   const result = prepareFirstGeneration(supplied);
   expect(result).toMatchObject({ ok: false, diagnostics: [{ code }] });
   expect(result).not.toHaveProperty("value");
+});
+
+it("cannot plan runtime artifacts for a types-only endpoint", () => {
+  const supplied = input("types-only");
+  const generation = {
+    ir: supplied.selectedIR,
+    generatedRoot: supplied.settings.generatedRoot,
+  };
+  const authority = {
+    admissions: new Map(),
+    policyDigest: supplied.settings.policyDigest,
+  };
+  expect(planSchemaGeneration(generation)).toMatchObject({
+    ok: false,
+    diagnostics: [{ code: "GEN_SCHEMA_UNSUPPORTED" }],
+  });
+  expect(planDirectServices(generation, [endpoint], authority)).toMatchObject({
+    ok: false,
+    diagnostics: [{ code: "GEN_SERVICE_UNSUPPORTED" }],
+  });
+  expect(
+    renderQueryGeneration(generation, [{ endpointId: endpoint }], authority),
+  ).toMatchObject({
+    ok: false,
+    diagnostics: [{ code: "GEN_SERVICE_UNSUPPORTED" }],
+  });
 });
 
 it("reuses the baseline-only check without opening Swagger or deriving acceptance from output", async () => {
