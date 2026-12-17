@@ -1,0 +1,59 @@
+:root {
+  color-scheme: light;
+  font-family: system-ui, sans-serif;
+  color: #19352e;
+  background: #f2f6f3;
+  line-height: 1.5;
+}
+
+body {
+  margin: 0;
+}
+
+main {
+  max-width: 65rem;
+  margin-inline: auto;
+  padding: 3rem 1.25rem;
+}
+
+header {
+  border-block-end: 1px solid #b8c9c0;
+  padding-block-end: 1rem;
+}
+
+h1 {
+  margin: 0;
+  font-size: clamp(2rem, 6vw, 3.5rem);
+}
+
+h2,
+h3,
+p {
+  margin-block: 0.5rem;
+}
+
+.brand,
+.sku {
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.inventory {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+  gap: 1rem;
+  padding: 0;
+  list-style: none;
+}
+
+.inventory li {
+  padding: 1rem;
+  border: 1px solid #b8c9c0;
+  border-radius: 0.5rem;
+  background: white;
+}
+
+footer {
+  margin-block-start: 2rem;
+  font-size: 0.875rem;
+}

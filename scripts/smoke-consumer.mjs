@@ -6,6 +6,7 @@ import {
   copyFileSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -13,14 +14,16 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, join, relative } from "node:path";
 import process from "node:process";
 import { fileURLToPath, URL } from "node:url";
 
 const core = fileURLToPath(new URL("../packages/core/", import.meta.url));
 const cli = fileURLToPath(new URL("../packages/cli/", import.meta.url));
 const temp = mkdtempSync(join(realpathSync(tmpdir()), "frontspan-consumer-"));
-const cwd = join(temp, "core");
+const keep = process.env.FRONTSPAN_PACK_EVIDENCE_DIR;
+const license = readFileSync(new URL("../LICENSE", import.meta.url), "utf8");
+const schemas = ["root", "resource", "endpoint", "environment", "preset"];
 const cliMetadata = JSON.parse(readFileSync(join(cli, "package.json"), "utf8"));
 const { packageManager } = JSON.parse(
   readFileSync(new URL("../package.json", import.meta.url), "utf8"),
@@ -35,11 +38,38 @@ function run(command, args, dir) {
     cwd: dir,
     encoding: "utf8",
     timeout: 60_000,
+    env: { ...process.env, npm_config_cache: join(temp, "npm-cache") },
   });
 }
 
-function packWorkspace(dir, destination) {
-  return JSON.parse(
+function packNpm(dir) {
+  const [pack] = JSON.parse(
+    run(
+      "npm",
+      [
+        "pack",
+        "--offline",
+        "--ignore-scripts",
+        "--json",
+        "--pack-destination",
+        temp,
+      ],
+      dir,
+    ),
+  );
+  return basename(pack.filename);
+}
+
+function checkPnpmVersion(dir) {
+  const version = run("pnpm", ["--version"], dir).trim();
+  assert.equal(`pnpm@${version}`, packageManager);
+  return version;
+}
+
+function packCli() {
+  // pnpm rewrites the Core workspace dependency in the real packed manifest.
+  checkPnpmVersion(cli);
+  const pack = JSON.parse(
     run(
       "pnpm",
       [
@@ -47,23 +77,71 @@ function packWorkspace(dir, destination) {
         "pack",
         "--json",
         "--pack-destination",
-        destination,
+        temp,
       ],
-      dir,
+      cli,
     ),
   );
+  return basename(pack.filename);
 }
 
-function packCli(coreVersion) {
-  // Use pnpm's real workspace-to-published manifest conversion, not a patched copy.
-  const pack = packWorkspace(cli, temp);
-  assert.equal(pack.manifest.dependencies["@frontspan/core"], coreVersion);
+function inspectArchive(filename, licenseText, expectedFiles) {
+  const files = run("tar", ["-tf", filename], temp)
+    .trimEnd()
+    .split("\n")
+    .sort();
+  assert(files.includes("package/LICENSE"), `${filename}: missing LICENSE`);
+  const read = (file) =>
+    run("tar", ["-xOf", filename, `package/${file}`], temp);
   assert.equal(
-    pack.manifest.dependencies.commander,
-    cliMetadata.dependencies.commander,
+    read("LICENSE"),
+    licenseText,
+    `${filename}: LICENSE bytes differ`,
   );
-  assert(pack.files.some((f) => f.path === "bin/frontspan.mjs"));
-  return basename(pack.filename);
+  if (expectedFiles) {
+    assert.deepEqual(
+      files,
+      ["LICENSE", "README.md", "package.json", ...expectedFiles]
+        .map((file) => `package/${file}`)
+        .sort(),
+      `${filename}: unexpected payload`,
+    );
+  }
+  const manifest = JSON.parse(read("package.json"));
+  for (const field of [
+    "optionalDependencies",
+    "peerDependencies",
+    "bundleDependencies",
+    "bundledDependencies",
+  ]) {
+    assert.deepEqual(
+      manifest[field],
+      undefined,
+      `${filename}: unexpected ${field}`,
+    );
+  }
+  return {
+    filename,
+    sha256: sha256(readFileSync(join(temp, filename))),
+    manifest,
+    files,
+  };
+}
+
+function compiledFiles(dir, declarations) {
+  const src = join(dir, "src");
+  return readdirSync(src, { recursive: true, withFileTypes: true }).flatMap(
+    (entry) => {
+      if (!entry.isFile() || !/\.(ts|mjs)$/.test(entry.name)) return [];
+      const file = `dist/${relative(src, join(entry.parentPath, entry.name))}`;
+      return [
+        file.replace(/\.ts$/, ".js"),
+        ...(declarations
+          ? [file.replace(/\.ts$/, ".d.ts").replace(/\.mjs$/, ".d.mts")]
+          : []),
+      ];
+    },
+  );
 }
 
 function checkCli(bin, args, dir, exitCode = 0) {
@@ -229,7 +307,51 @@ function smokeWriter(dir) {
   );
 }
 
-function smokeCli(manager, tarballs) {
+function checkInstalled(manager, tool, archives) {
+  const [cliPack, corePack, commanderPack] = archives;
+  for (const { manifest } of archives) {
+    const installed = join(tool, "node_modules", manifest.name, "package.json");
+    assert.deepEqual(JSON.parse(readFileSync(installed, "utf8")), manifest);
+    if (manifest.name !== "commander") {
+      assert.equal(
+        readFileSync(join(installed, "../LICENSE"), "utf8"),
+        license,
+      );
+    }
+  }
+  // Verify the two runtime edges lead to the same local copies we just checked.
+  const cliDir = realpathSync(join(tool, "node_modules/@frontspan/cli"));
+  for (const { manifest } of [corePack, commanderPack]) {
+    assert.equal(
+      realpathSync(join(cliDir, "../..", manifest.name)),
+      realpathSync(join(tool, "node_modules", manifest.name)),
+    );
+  }
+  const tree = JSON.parse(
+    run(
+      manager,
+      manager === "npm"
+        ? ["ls", "--all", "--json", "--offline"]
+        : ["list", "--depth=99", "--json"],
+      tool,
+    ),
+  );
+  const { dependencies } = manager === "npm" ? tree : tree[0];
+  const all = [cliPack, corePack, commanderPack].map(
+    ({ manifest }) => manifest.name,
+  );
+  assert.deepEqual(Object.keys(dependencies).sort(), all.sort());
+  const edges = dependencies[cliPack.manifest.name].dependencies;
+  const leaves = [corePack.manifest.name, commanderPack.manifest.name];
+  assert.deepEqual(Object.keys(edges).sort(), leaves);
+  for (const name of leaves) {
+    assert.deepEqual(Object.keys(dependencies[name].dependencies ?? {}), []);
+    assert.deepEqual(Object.keys(edges[name].dependencies ?? {}), []);
+  }
+  return tree;
+}
+
+function smokeCli(manager, tarballs, archives) {
   const tool = join(temp, `${manager}-tool`);
   mkdirSync(tool);
   jsonFile(tool, "package.json", {
@@ -239,6 +361,7 @@ function smokeCli(manager, tarballs) {
     dependencies: tarballs,
   });
   if (manager === "pnpm") {
+    checkPnpmVersion(tool);
     // Local mappings are only for this disposable, unpublished consumer.
     writeFileSync(
       join(tool, "pnpm-workspace.yaml"),
@@ -246,7 +369,15 @@ function smokeCli(manager, tarballs) {
     );
     run(
       manager,
-      ["install", "--offline", "--ignore-scripts", "--no-frozen-lockfile"],
+      [
+        "--config.engine-strict=true",
+        "install",
+        "--offline",
+        "--ignore-scripts",
+        "--no-frozen-lockfile",
+        "--store-dir",
+        join(temp, "pnpm-store"),
+      ],
       tool,
     );
   } else {
@@ -263,6 +394,9 @@ function smokeCli(manager, tarballs) {
       tool,
     );
   }
+  const tree = checkInstalled(manager, tool, archives);
+  smokeCore(tool);
+  smokeWriter(tool);
   // Exercise the manager-installed bin. Use a separate synthetic app: file:
   // paths/overrides used to install the tool aren't valid app dependency pins.
   const bin = join(tool, "node_modules/.bin/frontspan");
@@ -289,68 +423,17 @@ function smokeCli(manager, tarballs) {
     checkCli(bin, ["--version"], project).data.version,
     cliMetadata.version,
   );
+  assert.equal(checkCli(bin, ["--help"], project).command, "help");
   assert.equal(checkCli(bin, ["validate"], project).command, "validate");
   const doctor = checkCli(bin, ["doctor"], project);
   assert.equal(doctor.data.project.packageManager, manager);
   assert.equal(doctor.data.nodeVersion, process.versions.node);
   smokePresetEvidence(bin, project, manager, config);
   console.log(`Packed CLI smoke passed: ${manager}, Node ${process.version}`);
+  return tree;
 }
 
-try {
-  mkdirSync(cwd);
-  // pnpm carries the workspace LICENSE into the real archive; direct npm
-  // pack from packages/core does not. Consumers still install with npm/pnpm.
-  const pack = packWorkspace(core, cwd);
-  const coreArchive = basename(pack.filename);
-  const files = pack.files.map(({ path }) => path);
-  assert(files.includes("LICENSE"), "packed Core license is missing");
-  assert(files.includes("dist/index.js"), "packed JS entry point is missing");
-  assert(files.includes("dist/index.d.ts"), "packed declarations are missing");
-  for (const file of [
-    "dist/writer-api.js",
-    "dist/writer-api.d.ts",
-    "dist/sync-transaction-api.js",
-    "dist/sync-transaction-api.d.ts",
-  ]) {
-    assert(files.includes(file), `missing packed writer file: ${file}`);
-  }
-  assert(!files.some((file) => file.startsWith("src/")), "source was packed");
-  for (const kind of [
-    "root",
-    "resource",
-    "endpoint",
-    "environment",
-    "preset",
-  ]) {
-    assert(
-      files.includes(`dist/schemas/${kind}.schema.json`),
-      "configuration schema was not packed",
-    );
-  }
-
-  writeFileSync(
-    join(cwd, "package.json"),
-    JSON.stringify({ name: "synthetic-frontspan-consumer", private: true }),
-  );
-  execFileSync(
-    "npm",
-    [
-      "install",
-      "--offline",
-      "--ignore-scripts",
-      "--no-audit",
-      "--no-fund",
-      "--engine-strict",
-      join(cwd, coreArchive),
-    ],
-    { cwd, stdio: "inherit" },
-  );
-  assert.deepEqual(
-    readFileSync(join(cwd, "node_modules/@frontspan/core/LICENSE")),
-    readFileSync(new URL("../LICENSE", import.meta.url)),
-    "installed Core license must match the repository LICENSE byte-for-byte",
-  );
+function smokeCore(cwd) {
   writeFileSync(
     join(cwd, "frontspan.config.json"),
     JSON.stringify({
@@ -364,14 +447,19 @@ try {
     import * as sync from "@frontspan/core/sync-transaction";
     import { createRequire } from "node:module";
     import { loadConfig, loadEffectiveConfig } from "@frontspan/core/config";
-    import schema from "@frontspan/core/schemas/root.schema.json" with { type: "json" };
+    import { parseStrictJson } from "@frontspan/core/strict-json";
+    assert.equal(parseStrictJson('{"ok":true}').ok, true);
+    await assert.rejects(import("@frontspan/cli"), { code: "ERR_PACKAGE_PATH_NOT_EXPORTED" });
+    for (const kind of ${JSON.stringify(schemas)}) {
+      const { default: schema } = await import("@frontspan/core/schemas/" + kind + ".schema.json", { with: { type: "json" } });
+      assert.equal(schema.properties.schemaVersion.const, 1);
+    }
     assert.deepEqual(Object.keys(core), []);
     assert.deepEqual(Object.keys(sync), ["applySyncPlan", "applySyncRecovery", "prepareSyncApply", "previewSyncRecovery"]);
     assert.throws(() => createRequire(import.meta.url)("@frontspan/core/sync-transaction"), {code:"ERR_PACKAGE_PATH_NOT_EXPORTED"});
     for (const file of ["config-writer.js", "config-transaction.mjs", "config-io.mjs", "sync-transaction-api.js", "sync-journal.mjs"]) {
       await assert.rejects(import("@frontspan/core/dist/" + file), { code: "ERR_PACKAGE_PATH_NOT_EXPORTED" });
     }
-    assert.equal(schema.properties.schemaVersion.const, 1);
     const result = await loadConfig(".");
     assert.equal(result.ok, true);
     assert.equal(result.config.root.value.project.name, "synthetic-consumer");
@@ -384,32 +472,84 @@ try {
     stdio: "inherit",
   });
   console.log(`Packed ESM consumer smoke passed on Node ${process.version}`);
-  smokeWriter(cwd);
-  // Repack the exact Commander installed by the frozen workspace. This checks
-  // its runtime contents in an offline consumer, not registry tarball provenance.
+}
+
+try {
+  // Direct npm pack must include LICENSE with lifecycle scripts disabled.
+  const corePack = inspectArchive(packNpm(core), license, [
+    ...compiledFiles(core, true),
+    ...schemas.map((kind) => `dist/schemas/${kind}.schema.json`),
+  ]);
+  for (const kind of schemas) {
+    const file = `schemas/${kind}.schema.json`;
+    assert.deepEqual(
+      JSON.parse(
+        run("tar", ["-xOf", corePack.filename, `package/dist/${file}`], temp),
+      ),
+      JSON.parse(readFileSync(join(core, "src", file), "utf8")),
+      `packed schema differs: ${file}`,
+    );
+  }
+  const cliPack = inspectArchive(packCli(), license, [
+    "bin/frontspan.mjs",
+    ...compiledFiles(cli, false),
+  ]);
+  // Local re-pack of the exact frozen runtime dependency, not registry provenance.
   const commander = realpathSync(join(cli, "node_modules/commander"));
-  const [dep] = JSON.parse(
-    run(
-      "npm",
-      [
-        "pack",
-        "--offline",
-        "--ignore-scripts",
-        "--json",
-        "--pack-destination",
-        temp,
-      ],
-      commander,
-    ),
+  const commanderPack = inspectArchive(
+    packNpm(commander),
+    readFileSync(join(commander, "LICENSE"), "utf8"),
   );
-  assert.equal(dep.name, "commander");
-  assert.equal(dep.version, cliMetadata.dependencies.commander);
-  const tarballs = {
-    "@frontspan/cli": `file:../${packCli(pack.manifest.version)}`,
-    "@frontspan/core": `file:../core/${coreArchive}`,
-    commander: `file:../${dep.filename}`,
-  };
-  for (const manager of ["npm", "pnpm"]) smokeCli(manager, tarballs);
+  for (const [pack, name] of [
+    [corePack, "@frontspan/core"],
+    [cliPack, "@frontspan/cli"],
+    [commanderPack, "commander"],
+  ]) {
+    assert.equal(pack.manifest.name, name);
+    assert.equal(
+      pack.manifest.license,
+      name === "commander" ? "MIT" : "Apache-2.0",
+    );
+    if (name !== "commander") assert.equal(pack.manifest.private, true);
+    console.log(`${pack.filename} ${pack.sha256} (${pack.files.length} files)`);
+  }
+  assert.equal(corePack.manifest.dependencies, undefined);
+  assert.equal(commanderPack.manifest.dependencies, undefined);
+  assert.equal(
+    commanderPack.manifest.version,
+    cliMetadata.dependencies.commander,
+  );
+  assert.deepEqual(cliPack.manifest.dependencies, {
+    "@frontspan/core": corePack.manifest.version,
+    commander: commanderPack.manifest.version,
+  });
+  assert.deepEqual(cliPack.manifest.bin, { frontspan: "./bin/frontspan.mjs" });
+  assert.deepEqual(cliPack.manifest.exports, {});
+
+  const archives = [cliPack, corePack, commanderPack];
+  const tarballs = Object.fromEntries(
+    archives.map(({ filename, manifest }) => [
+      manifest.name,
+      `file:../${filename}`,
+    ]),
+  );
+  const trees = {};
+  for (const manager of ["npm", "pnpm"])
+    trees[manager] = smokeCli(manager, tarballs, archives);
+  if (keep) {
+    mkdirSync(keep);
+    for (const { filename } of archives)
+      copyFileSync(join(temp, filename), join(keep, filename));
+    jsonFile(keep, "evidence.json", {
+      node: process.version,
+      platform: process.platform,
+      arch: process.arch,
+      npm: run("npm", ["--version"], temp).trim(),
+      pnpm: checkPnpmVersion(join(temp, "pnpm-tool")),
+      archives,
+      trees,
+    });
+  }
 } finally {
   rmSync(temp, { recursive: true, force: true });
 }

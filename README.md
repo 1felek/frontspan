@@ -39,7 +39,7 @@ pnpm test
 pnpm build
 ```
 
-After building, run `node scripts/smoke-consumer.mjs` on Node 24.22.3 and 26.13.1 for the packed Core and CLI offline npm/pnpm consumer checks. These do not certify registry provenance, a Next.js/React application, or a generated-code matrix. The separate [Sprint 3 generated-consumer matrix](docs/testing/SPRINT-03-EXIT.md) requires the reviewed macOS profile for positive real-import execution. It does not certify mounted React hooks. Changesets and Playwright remain deferred until release and application fixtures exist.
+After building, run `node scripts/smoke-consumer.mjs` on Node 24.22.3 and 26.13.1 for the packed Core and CLI offline npm/pnpm consumer checks. See the [Sprint 6 package verification](docs/testing/SPRINT-06-PACKAGES.md) for the supported local producer commands, artifact hashes and limits. These checks do not certify registry provenance, a Next.js/React application, or a generated-code matrix. The separate [Sprint 3 generated-consumer matrix](docs/testing/SPRINT-03-EXIT.md) requires the reviewed macOS profile for positive real-import execution. It does not certify mounted React hooks. Changesets and Playwright remain deferred until release and application fixtures exist.
 
 ## Project documentation
 
