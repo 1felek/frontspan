@@ -192,6 +192,30 @@ try:
 finally:
     missing.rename(worker)
 
+# Hold a foreign lock from receipt retention through the initial idle guard.
+# The separate Core test exercises this with a live config transaction.
+foreign_lock = RUN / "foreign-lock.mjs"
+foreign_lock.write_text(f'''import fs from "node:fs/promises";
+import {{ constants }} from "node:fs";
+import {{ dirname }} from "node:path";
+import {{ syncBuiltinESMExports }} from "node:module";
+const open = fs.open;
+fs.open = async (path, flags, ...args) => {{
+  if (typeof path === "string" && path.endsWith(".receipt") && (flags & constants.O_EXCL)) {{
+    const lock = {json.dumps(str(A / WRITER_LOCK))};
+    await fs.mkdir(dirname(lock), {{ recursive: true, mode: 0o700 }});
+    await fs.writeFile(lock, "foreign writer", {{ flag: "wx", mode: 0o600 }});
+  }}
+  return open(path, flags, ...args);
+}};
+syncBuiltinESMExports();
+''')
+busy = terminal(A, "--apply", fault=foreign_lock, code=2)
+assert b"TX_BUSY" in busy and b"private custody cleared" in busy
+assert (A / WRITER_LOCK).read_bytes() == b"foreign writer"
+assert tree(A) == {**pre, WRITER_LOCK: b"foreign writer"} and not list(custody.iterdir())
+(A / WRITER_LOCK).unlink()
+
 locked_drift = RUN / "locked-drift.mjs"
 locked_drift.write_text(f'''import fs from "node:fs/promises";
 import {{ constants }} from "node:fs";

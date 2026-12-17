@@ -797,7 +797,16 @@ function applyTransaction(root, receipt, kind, onSafeAbort) {
     check(plan.root === c.binding);
     active.add(r.id);
     try {
-      if (kind === first) await idleWriter(c);
+      if (kind === first) {
+        try {
+          await idleWriter(c);
+        } catch (error) {
+          // The read-only guard refused before storage or lock creation was
+          // attempted. The phase, not the diagnostic, proves no write by us.
+          onSafeAbort?.();
+          throw error;
+        }
+      }
       const existingStore = await inspect(c, store);
       if (existingStore) await requireRootMount(c, store, existingStore);
       const cache = await inspect(c, ".cache");

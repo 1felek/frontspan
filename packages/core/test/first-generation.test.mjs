@@ -423,7 +423,7 @@ test("unrecognized private store evidence takes precedence over preview", () =>
 test.each([false, true])(
   "shares the config mutex (first-generation owns it: %s)",
   (firstOwns) =>
-    fixture(async ({ root, cfg, grant, prepare, preview }) => {
+    fixture(async ({ root, at, put, cfg, grant, prepare, preview }) => {
       const changes = [{ file: rootConfig, before: cfg, after: cfg + "\n" }];
       const entered = Promise.withResolvers(),
         release = Promise.withResolvers();
@@ -456,14 +456,34 @@ test.each([false, true])(
           await expect(
             applyTransaction(root, config, changes, () => true),
           ).rejects.toMatchObject({ code: "TX_BUSY" });
-        else
-          expect(await applyFirstGeneration(root, receipt)).toEqual({
-            ok: false,
-            code: "TX_BUSY",
+        else {
+          const lockPath = at(mutex);
+          const before = await lstat(lockPath, { bigint: true });
+          const bytes = await readFile(lockPath);
+          const refused = await applyFirstGenerationWithAbort(root, receipt);
+          expect(refused).toEqual({ ok: false, code: "TX_BUSY" });
+          expect(isVerifiedFirstGenerationAbort(refused, receipt)).toBe(true);
+          expect(await readFile(lockPath)).toEqual(bytes);
+          expect(await lstat(lockPath, { bigint: true })).toMatchObject({
+            ino: before.ino,
+            ctimeNs: before.ctimeNs,
           });
+          for (const file of files) await absent(at(file));
+        }
       } finally {
         release.resolve();
         await pending;
+      }
+      if (!firstOwns) {
+        expect(await readFile(at(rootConfig), "utf8")).toBe(cfg + "\n");
+        await put(rootConfig, cfg);
+        const retry = await prepare();
+        expect(
+          await applyFirstGenerationWithAbort(root, retry.receipt),
+        ).toEqual({
+          ok: true,
+          status: "applied",
+        });
       }
     }),
 );

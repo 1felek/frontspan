@@ -486,17 +486,17 @@ export async function applyFirstGenerationWithAbort(
   root: string,
   receipt: FirstGenerationReceipt,
 ) {
-  let releasedBeforeStaging = false;
+  let verifiedAbort = false;
   try {
     return {
       ok: true as const,
       ...(await applyFirstGenerationTransaction(root, receipt, () => {
-        releasedBeforeStaging = true;
+        verifiedAbort = true;
       })),
     };
   } catch (error) {
     const result = Object.freeze(refusal(error));
-    if (releasedBeforeStaging) safeAborts.set(result, receipt);
+    if (verifiedAbort) safeAborts.set(result, receipt);
     return result;
   }
 }
