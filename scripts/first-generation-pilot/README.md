@@ -1,6 +1,6 @@
 # #107 private pilot candidate — not write authorization
 
-This is an unpublished, local pilot for the synthetic `widgets.read` Swagger 2.0 GET and types/barrels only. The archived installed composition uses the packed importer from `ad9ad5a`, the unmodified #105 public Core archive, and a private co-emission of the `07b22f5` Core transaction and Codegen snapshot replay. The application consumes only generated TypeScript. There are no new package exports, CI changes, production contracts or changes to either checked-in Next fixture. Positive Swagger import requires the reviewed macOS sandbox. See the [Core handoff](../../docs/planning/S6-107-CORE-HANDOFF.md) and the [feasibility design](https://github.com/1felek/frontspan/blob/5fc1d939dbae4a773999ac12acb6923e087cde2b/docs/planning/S6-107-FIRST-GENERATION-DESIGN.md).
+This is an unpublished, local successor to the archived #113 pilot, for the synthetic `widgets.read` Swagger 2.0 GET and types/barrels only. The carrier keeps the packed importer and unmodified #105 public Core archive. It privately co-emits the types-only-compatible Core reader with the existing transaction and Codegen replay. Only the pilot copy of Sync’s workflow resolves its config and revision reads through that co-emitted Core. The application consumes only generated TypeScript. There are no new package exports, CI changes, production contracts or changes to either checked-in Next fixture. Positive Swagger import requires the reviewed macOS sandbox. See the [Core handoff](../../docs/planning/S6-107-CORE-HANDOFF.md) and the [feasibility design](https://github.com/1felek/frontspan/blob/5fc1d939dbae4a773999ac12acb6923e087cde2b/docs/planning/S6-107-FIRST-GENERATION-DESIGN.md).
 
 ## Reproduce the candidate without custody
 
@@ -23,7 +23,7 @@ In `$RUN/consumer/package.json`, use `private: true` and these dependencies:
 }
 ```
 
-Install and verify on application Node 24.22.3/npm 11.19.1. Disable npm bin-link creation so the verifier can reject **all** links inside the carrier; use its installed executable directly. Never install the standalone carrier and the pilot variant together: they deliberately use the same private npm name and reviewed worker layout.
+Install and verify on application Node 24.22.3/npm 11.19.1. Repeat in a fresh run directory and installation on Node 26.13.1/npm 11.20.0 for the second pin. Use a physical absolute path for `RUN`. Disable npm bin-link creation so the verifier can reject **all** links inside the carrier; use its installed executable directly. Never install the standalone carrier and the pilot variant together: they deliberately use the same private npm name and reviewed worker layout.
 
 ```sh
 npm --prefix "$RUN/consumer" install --offline --ignore-scripts --bin-links=false \
@@ -35,6 +35,8 @@ cp scripts/installed-producer/probe.mjs "$RUN/consumer/worker-probe.mjs"
 cp scripts/first-generation-pilot/probe.mjs "$RUN/consumer/pilot-probe.mjs"
 node "$RUN/consumer/worker-probe.mjs"
 node "$RUN/consumer/pilot-probe.mjs" "$RUN" > "$RUN/proposal.json"
+"$RUN/consumer/node_modules/@frontspan/first-generation-producer/dist/pilot-cli.mjs" \
+  generate --cwd "$RUN/app-a" --endpoint widgets.read --unsigned-proposal
 ```
 
 `stage.py` copies the tracked Next app, preserves the design’s exact root and Swagger bytes, and stages the two authored documents below. The endpoint has no HTTP destination, eligibility, proxy route, query helper or authored runtime policy. The local importer still requires original Swagger 2.0 and the existing bounded worker; this mode does not support URL imports.
@@ -65,9 +67,17 @@ node "$RUN/consumer/pilot-probe.mjs" "$RUN" > "$RUN/proposal.json"
 }
 ```
 
-The stock archived reader refuses these documents (missing `/upstream`; with a legacy resource, unsupported `/execution/mode`). To verify offline, build Core from archived `5207432c2703c0ed37efe030dd05350def727b7e`, stage its direct fixture with its original `stage.py`, and stage the successor fixture with this script. Run `node scripts/first-generation-pilot/verify-config-compat.mjs <archived-core-dist/load-config.js> <archived-stage/app-a> <successor-stage/app-a>` from this built workspace. The existing installed `--check` composition still uses the public Core reader, so it requires a compatible reader before it can check this configuration. Do not substitute the direct fixture or reuse its pins or authorization.
+The stock archived reader refuses these documents (missing `/upstream`; with a legacy resource, unsupported `/execution/mode`). To verify offline, build Core from archived `5207432c2703c0ed37efe030dd05350def727b7e`, stage its direct fixture with its original `stage.py`, and stage the successor fixture with this script. Run `node scripts/first-generation-pilot/verify-config-compat.mjs <archived-core-dist/load-config.js> <archived-stage/app-a> <successor-stage/app-a>` from this built workspace. The packed pilot probe also tests #105 refusal and the successor’s effective types-only configuration, and verifies that installed `--check` reaches a baseline callback that explicitly refuses. No `clean` outcome is tested or claimed. Do not substitute the direct fixture or reuse its pins or authorization.
 
-The probe manually places an **unsigned** canonical snapshot in each fresh fixture, runs pinned replay, checks target absence and before/after tree equality, and reports unsigned pins and refusal results. The lock is never written. The three proposed artifacts are also copied to sibling `rendered-evidence/` for compile-only verification. To repeat the Next proof, copy `fixtures/projects/existing-next/` to a **third** root beside that evidence. There, add a handwritten `app/widget-input.ts` importing `ReadWidgetInput` from `../../rendered-evidence/src/generated/widgets/index.js` and returning `{ path: { id } }`. Use it for the inventory row key in `app/page.tsx`. Run the existing locked `npm ci --offline --ignore-scripts --engine-strict --strict-peer-deps --no-audit --no-fund`, `npm run typecheck`, and `NEXT_TELEMETRY_DISABLED=1 npm run build` with the previously populated cache. This only proves consumption of proposal bytes, not Core apply or adoption of an accepted baseline.
+The installed `--unsigned-proposal` mode accepts only the exact staged synthetic authored files (bound by Core’s authored revision) and exact original Swagger bytes (pinned inside the bounded importer capture before decode/worker dispatch). It replays a canonical snapshot in memory and reports `status: "unsigned-proposal"`, `authorized: false`, and snapshot/artifact digests. It does not read or produce custody, issue a plan/approval digest, or write a snapshot, lock, receipt, or generated file. It cannot be combined with apply or check. Normal preview, apply and check still refuse without their respective authority.
+
+The probe verifies the installed summary across two roots against pinned in-memory replay, checks target absence and before/after tree equality, and reports unsigned pins and refusals. The three proposed artifacts are also copied to sibling `rendered-evidence/` for compile-only verification. To repeat the Next proof, copy `fixtures/projects/existing-next/` to a **third** root beside that evidence. There, add a handwritten `app/widget-input.ts` importing `ReadWidgetInput` from `../../rendered-evidence/src/generated/widgets/index.js` and returning `{ path: { id } }`. Use it for the inventory row key in `app/page.tsx`. Run the existing locked `npm ci --offline --ignore-scripts --engine-strict --strict-peer-deps --no-audit --no-fund`, `npm run typecheck`, and `NEXT_TELEMETRY_DISABLED=1 npm run build` with the previously populated cache. This only proves consumption of proposal bytes, not Core apply or adoption of an accepted baseline.
+
+## Local integration evidence
+
+On macOS 27.2.1 arm64, the Node 26.13.1/pnpm 11.29.0 offline build and deterministic repack produced pilot SHA-256 `b3ad339c65f66026c4e5d7ee437b1d683a4a59aef2bd05d11672e78a57084691` and used unchanged #105 Core SHA-256 `5a1de2ac6bba12f55dd004ae5c5013fb6cb4a7765d7fae0eaba3d1d7ca2aab75`. The commands above passed with retained dependency archives (no `fetch`), on fresh offline npm installs on both Node pins, using the locally observed pilot hash for byte comparison, **not** independent custody. The worker probes verified five denied reads, Node and OS write denial, and OS loopback-bind denial. Both installs returned the same unsigned snapshot digest `sha256:2ae468de0203da76966f441185c76ed3b0466e06780847b0cc7ccac77e1209ef` and the same three types/barrel hashes across two roots each. No Next build, authorized write, accepted baseline, independent head review, or hosted CI was exercised in this run.
+
+Node 26 workspace checks: `pnpm lint`, `pnpm format:check`, `pnpm typecheck --force`, `pnpm build --force`, `pnpm test --force`, and `git diff --check`.
 
 ## Handoff to distinct non-author witnesses
 

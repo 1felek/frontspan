@@ -1,5 +1,9 @@
 import { join } from "node:path";
-import { prepareFirstGeneration } from "./codegen/sync/first-generation.js";
+import {
+  prepareFirstGeneration,
+  projectFirstGenerationSnapshot,
+} from "./codegen/sync/first-generation.js";
+import { byteDigest } from "./codegen/sync/snapshot-bytes.mjs";
 import { offlineReplayPins } from "./codegen/sync/workflow.js";
 import { captureSelectedSwagger } from "./producer.mjs";
 
@@ -18,9 +22,8 @@ export const toolchain = Object.freeze({
 });
 
 // Inputs are Core's checked captures, not an alternate source of authority.
-export function replayProposal({ rawDigest, snapshotDigest }, inputs) {
-  const { root, config, effective, rawPath, snapshotBytes, generatedRoot } =
-    inputs;
+function capturePilot(rawDigest, inputs) {
+  const { root, config, effective, rawPath, generatedRoot } = inputs;
   const endpoint = config.endpoints[0]?.value;
   if (
     config.endpoints.length !== 1 ||
@@ -53,25 +56,41 @@ export function replayProposal({ rawDigest, snapshotDigest }, inputs) {
 
   const { catalog, operationFindings, ir, basePath } = captured.value;
   const pins = offlineReplayPins(config, effective, options);
+  return {
+    ok: true,
+    input: {
+      resourceId: endpoint.resourceId,
+      endpoint,
+      catalog,
+      operationFindings,
+      selectedIR: ir,
+      basePath,
+      contractPath: rawPath,
+      rawDigest,
+      settings: {
+        ...pins,
+        generatedRoot,
+        toolchain,
+        profile: { mode: "types" },
+      },
+    },
+  };
+}
+
+export function replayProposal({ rawDigest, snapshotDigest }, inputs) {
+  const captured = capturePilot(rawDigest, inputs);
+  if (!captured.ok) return captured;
   const prepared = prepareFirstGeneration({
-    resourceId: endpoint.resourceId,
-    endpoint,
-    catalog,
-    operationFindings,
-    selectedIR: ir,
-    basePath,
-    contractPath: rawPath,
-    rawDigest,
+    ...captured.input,
     snapshotDigest,
-    snapshotBytes,
-    settings: { ...pins, generatedRoot, toolchain, profile: { mode: "types" } },
+    snapshotBytes: inputs.snapshotBytes,
   });
   if (!prepared.ok) return { ok: false, code: prepared.diagnostics[0].code };
 
   return {
     ok: true,
     evidence: {
-      configDigest: pins.configDigest,
+      configDigest: captured.input.settings.configDigest,
       nextLockText: prepared.value.lockText,
       nextArtifacts: Object.fromEntries(
         prepared.value.artifacts.map(({ path, content }) => [path, content]),
@@ -84,4 +103,30 @@ export function recapture(grant, inputs) {
   const proposal = replayProposal(grant, inputs);
   if (!proposal.ok) throw new Error(proposal.code);
   return proposal.evidence;
+}
+
+// Only the unsigned fixture summary uses an in-memory snapshot. The writer
+// callback above still requires Core's captured, independently pinned bytes.
+export function replayUnsignedFixture(rawDigest, inputs) {
+  const captured = capturePilot(rawDigest, inputs);
+  if (!captured.ok) return captured;
+  const snapshot = projectFirstGenerationSnapshot(captured.input);
+  if (!snapshot.ok) return { ok: false, code: snapshot.diagnostics[0].code };
+  const snapshotDigest = byteDigest(snapshot.value);
+  const prepared = prepareFirstGeneration({
+    ...captured.input,
+    snapshotDigest,
+    snapshotBytes: snapshot.value,
+  });
+  if (!prepared.ok) return { ok: false, code: prepared.diagnostics[0].code };
+  return {
+    ok: true,
+    status: "unsigned-proposal",
+    authorized: false,
+    snapshotDigest,
+    artifacts: prepared.value.artifacts.map(({ path, digest }) => ({
+      path,
+      digest,
+    })),
+  };
 }

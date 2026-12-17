@@ -5,6 +5,8 @@ import { spawnSync } from "node:child_process";
 import console from "node:console";
 import { createHash } from "node:crypto";
 import {
+  appendFile,
+  cp,
   lstat,
   mkdir,
   readFile,
@@ -14,6 +16,8 @@ import {
 } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import process from "node:process";
+import { loadConfig as loadArchivedConfig } from "@frontspan/core/config";
+import { loadEffectiveConfig } from "./node_modules/@frontspan/first-generation-producer/dist/core/load-config.js";
 import { captureFirstGenerationConfig } from "./node_modules/@frontspan/first-generation-producer/dist/core/config-plan.js";
 import {
   captureFirstGenerationInput,
@@ -37,6 +41,7 @@ const generatedRoot = "src/generated";
 const controls = [];
 const observations = [];
 let verified;
+let unsigned;
 
 async function digestTree(root, path = "") {
   const rows = [];
@@ -56,6 +61,23 @@ async function digestTree(root, path = "") {
 
 for (const name of ["app-a", "app-b"]) {
   const root = join(output, name);
+  const before = await digestTree(root);
+  const archived = await loadArchivedConfig(root);
+  assert.equal(archived.ok, false);
+  assert.deepEqual(
+    archived.diagnostics.map(({ code, document, pointer }) => [
+      code,
+      document,
+      pointer,
+    ]),
+    [["CFG_SCHEMA_INVALID", "resource", "/upstream"]],
+  );
+  const loaded = await loadEffectiveConfig(root, options);
+  assert(loaded.ok, JSON.stringify(loaded));
+  assert.equal(loaded.config.endpoints[0].executionMode, "types-only");
+  assert.deepEqual(loaded.config.resources, [
+    { id: "widgets", provenance: {} },
+  ]);
   const { config, effective, revision } = await captureFirstGenerationConfig(
     root,
     options,
@@ -85,23 +107,12 @@ for (const name of ["app-a", "app-b"]) {
   });
   assert(snapshot.ok, JSON.stringify(snapshot.diagnostics));
   const snapshotDigest = hash(snapshot.value);
-  const snapshotPath = `frontspan/contracts/.snapshots/widgets/${snapshotDigest.slice(7)}.json`;
-  // Manual fixture setup for separate review, never inside preview/apply.
-  await mkdir(dirname(join(root, snapshotPath)), { recursive: true });
-  await writeFile(join(root, snapshotPath), snapshot.value, { flag: "wx" });
-  const before = await digestTree(root);
-  const captured = await captureFirstGenerationInput(
-    root,
-    projectBinding,
-    snapshotPath,
-  );
-  assert.equal(snapshotDigest, captured.digest);
   const inputs = {
     root,
     config,
     effective,
     rawPath,
-    snapshotBytes: captured.bytes,
+    snapshotBytes: snapshot.value,
     generatedRoot,
   };
   const pins = { rawDigest, snapshotDigest };
@@ -155,6 +166,41 @@ for (const name of ["app-a", "app-b"]) {
   );
   const args = ["generate", "--cwd", root, "--endpoint", "widgets.read"];
   const receipt = join(output, "must-not-exist.json");
+  const result = spawnSync(bin, [...args, "--unsigned-proposal"], {
+    encoding: "utf8",
+    timeout: 15_000,
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stderr, "");
+  const summary = JSON.parse(result.stdout);
+  assert.deepEqual(summary, {
+    ok: true,
+    status: "unsigned-proposal",
+    authorized: false,
+    snapshotDigest,
+    artifacts: summary.artifacts,
+  });
+  assert.deepEqual(summary.artifacts.map(({ path }) => path).sort(), files);
+  for (const { path, digest } of summary.artifacts)
+    assert.equal(digest, hash(nextArtifacts[path]));
+  if (unsigned) assert.deepEqual(summary, unsigned);
+  else unsigned = summary;
+
+  // An explicitly unavailable capture is not evidence. Reaching the callback
+  // proves that the installed check passed the compatible current-config read.
+  let checks = 0;
+  assert.deepEqual(
+    await runPilot([...args, "--check"], {
+      captureBaseline(request) {
+        assert.deepEqual(request, { root, endpointId: "widgets.read" });
+        checks++;
+        return null;
+      },
+    }),
+    { ok: false, code: "baseline-authority-unavailable" },
+  );
+  assert.equal(checks, 1);
+
   for (const [label, extra, code] of [
     ["no-preview-authority", [], "first-generation-authority-unavailable"],
     ["approval-without-apply", ["--approve", wrong], "PILOT_USAGE"],
@@ -174,6 +220,23 @@ for (const name of ["app-a", "app-b"]) {
       "first-generation-authority-unavailable",
     ],
     ["unsupported-selection", ["--endpoint", "widgets.other"], "PILOT_USAGE"],
+    [
+      "proposal-check-conflict",
+      ["--unsigned-proposal", "--check"],
+      "PILOT_USAGE",
+    ],
+    [
+      "proposal-apply-conflict",
+      [
+        "--unsigned-proposal",
+        "--apply",
+        "--approve",
+        wrong,
+        "--receipt-file",
+        receipt,
+      ],
+      "PILOT_USAGE",
+    ],
     ["no-baseline-authority", ["--check"], "baseline-authority-unavailable"],
   ]) {
     const result = spawnSync(bin, [...args, ...extra], {
@@ -201,13 +264,53 @@ for (const name of ["app-a", "app-b"]) {
   await assert.rejects(lstat(receipt), { code: "ENOENT" });
   assert.deepEqual(before, await digestTree(root));
   assert.deepEqual(initial, await observeFirstGenerationWriter(root));
+  if (name === "app-a") {
+    for (const [label, path, code] of [
+      [
+        "different-authored-bytes",
+        "frontspan.config.json",
+        "PILOT_SCOPE_MISMATCH",
+      ],
+      ["different-raw-bytes", rawPath, "OAS_RAW_PIN_MISMATCH"],
+    ]) {
+      const changed = join(output, label);
+      await cp(root, changed, {
+        recursive: true,
+        errorOnExist: true,
+        force: false,
+      });
+      const input = join(changed, path);
+      await appendFile(input, "\n");
+      const changedBefore = await digestTree(changed);
+      const refused = spawnSync(
+        bin,
+        [
+          "generate",
+          "--cwd",
+          changed,
+          "--endpoint",
+          "widgets.read",
+          "--unsigned-proposal",
+        ],
+        {
+          encoding: "utf8",
+          timeout: 15_000,
+        },
+      );
+      assert.equal(refused.status, 2, refused.stderr);
+      assert.equal(refused.stdout, "");
+      assert.deepEqual(JSON.parse(refused.stderr), { ok: false, code });
+      assert.deepEqual(await digestTree(changed), changedBefore);
+      controls.push(label);
+    }
+  }
   observations.push({
     name,
     projectBinding,
     revision,
     rawDigest,
     snapshotDigest,
-    lockDigest: hash(nextLockText),
+    proposedLockDigest: hash(nextLockText),
     configDigest: proposal.evidence.configDigest,
     policyDigest: JSON.parse(nextLockText).policyDigest,
     artifacts: Object.fromEntries(
@@ -223,5 +326,9 @@ for (const [file, content] of Object.entries(verified.evidence.nextArtifacts)) {
   await writeFile(dest, content, { flag: "wx" });
 }
 console.log(
-  JSON.stringify({ authorized: false, observations, controls }, null, 2),
+  JSON.stringify(
+    { authorized: false, unsigned, observations, controls },
+    null,
+    2,
+  ),
 );
