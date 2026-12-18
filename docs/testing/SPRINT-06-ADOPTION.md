@@ -1,6 +1,6 @@
 # Sprint 6 adoption guide — PARTIAL
 
-For [#109](https://github.com/1felek/frontspan/issues/109). This guide covers landed private package and app adoption evidence, an independent project-local types-only replay, and landed offline HTTP preparation for the synthetic North Quay Supply Next.js 16 App Router app. It is not a release, a production public contract, or an end-to-end pilot.
+For [#109](https://github.com/1felek/frontspan/issues/109). The [approved reduced Sprint 6 scope](https://github.com/1felek/frontspan/issues/104#issuecomment-7831614134) is private macOS standalone types-only adoption in an existing Next.js app. This guide distinguishes landed package and app adoption, the independently replayed but unmerged types-only candidate, and landed offline HTTP preparation. It is not a public contract, a release, or an end-to-end runtime pilot.
 
 ## Follow the pinned recipes
 
@@ -28,15 +28,83 @@ Use the linked fixture verifier in a disposable copy. These controls returned ex
 
 ## #107 project-local npm — independent types-only replay
 
-Use the [standalone runbook at final #113 head `118b513fc4d601ded27bce73749f3e2a48ed4de5`](https://github.com/1felek/frontspan/blob/118b513fc4d601ded27bce73749f3e2a48ed4de5/scripts/first-generation-local/README.md) from that exact source (tree `146b52db049a414e844ad80c7d2815342fbbf029`). Use the reviewed `frontspan-cli-local-0.0.0.tgz` (SHA-256 `5393014a944815ce237cf5093079007706390577b988f8c730d3c2773817c868`) and unchanged #105 `frontspan-core-0.0.0.tgz` (SHA-256 `5a1de2ac6bba12f55dd004ae5c5013fb6cb4a7765d7fae0eaba3d1d7ca2aab75`). Do not substitute the stock #105 CLI or the organizational pilot. This unpublished variant runs as a non-elevated user with the reviewed macOS `sandbox-exec` Swagger worker. Linux, Windows, OpenAPI 3.x, and remote inputs are not supported by this recipe.
+**Pending landmark — [#113](https://github.com/1felek/frontspan/pull/113) has not landed.** The pre-merge licensing check found a blocker. The [standalone runbook at `118b513fc4d601ded27bce73749f3e2a48ed4de5`](https://github.com/1felek/frontspan/blob/118b513fc4d601ded27bce73749f3e2a48ed4de5/scripts/first-generation-local/README.md) (tree `146b52db049a414e844ad80c7d2815342fbbf029`) and the hashes below identify the exact functionality replayed, not licensing clearance or distribution approval. Do not substitute another head or call this landed. Reconcile the guide with the exact artifact and landed commit after licensing is resolved and the new candidate is verified and approved.
 
-### Install, generate, and build
+### Prepare the private app and its inputs
 
-1. **Build the exact verifier source even if both archives are already packed.** From the clean source on Node `26.13.1` and pnpm `11.29.0`, run `pnpm install --offline --frozen-lockfile --ignore-scripts` and then `pnpm build --force`. The verifier compares the packs against first-party build outputs and pinned registry archives. Without the build, the clean export failed with `Missing build: openapi/internal`. Copy the two reviewed archives into the private external run directory without repacking; use `verify_frontspan` from the pinned runbook and stop on any mismatch before running `stage.py`.
-2. **Stage a new app, not an overlay.** `stage.py` creates the synthetic app with Codegen enabled, one destination-free local Swagger 2.0 resource under `frontspan/contracts/`, one explicit `types-only` selection (`widgets.read`), and empty generated parents. For a disposable checkout of your own app, author the equivalent inputs and create empty, ordinary, owned `src/generated/` and `src/generated/<domain>/` directories (no symlinks). Start without a baseline lock or generated files, presets, or a selected profile. Historical pilot wording about `ResourceConfig.upstream` is superseded by the [final Configuration v1 compatibility notes](https://github.com/1felek/frontspan/blob/118b513fc4d601ded27bce73749f3e2a48ed4de5/docs/specifications/CONFIGURATION-V1.md#compatibility-and-versioning): runtime `ResourceConfig` still requires `upstream`; authored loader results are `AuthoredResourceConfig`, which also includes `OfflineResourceConfig`. Narrow before using `upstream`; omit it for this offline fixture rather than adding a placeholder destination.
-3. **Keep the app npm-managed.** In the physical app root on Node `24.22.3` and npm `11.19.1`, follow the runbook's offline, scripts-disabled `npm install` to record the two sibling tarballs as exact `file:` dev pins, then offline `npm ci` and `verify_frontspan --consumer "$PROJECT"`. Keep the archives at the same relative paths and review the manifest and lock diff. No override, separate tools install, or pnpm install in the app is needed. Run `./node_modules/.bin/frontspan validate` and use that same direct bin for generation. Do not use plain `pnpm exec` in the npm app: it can refuse the manager mismatch, and bypassing just the manager check can trigger an implicit install. The stock #106 `doctor` success does not cover this `file:`-pinned variant: `doctor` expects exact version pins. Use installed-byte verification plus `validate` for this path; do not reconcile these pins to silence `doctor`.
-4. **Export, review, and stage the snapshot separately.** Allocate a scratch file with `mktemp` in the external run directory. Use the direct bin with `generate --endpoint widgets.read --snapshot` and redirect only stdout to that file. Review the exact bytes; a snapshot can contain unselected operations and should not be shared without review. Run the pinned `stage_snapshot.py` with the physical project root, the resource ID `widgets` (not `widgets.read`), and the scratch file. The helper derives the digest filename, does not follow symlinks in staging parents, and creates the file exclusively; it never replaces an occupied path. Match the helper's path to the CLI's stderr destination (`frontspan/contracts/.snapshots/widgets/<sha256>.json`). Export does not stage the snapshot, and staging does not approve apply.
-5. **Preview, apply, and consume the types.** Run `generate --endpoint widgets.read` to preview, then the same command with `--apply` on a real terminal. Compare the live plan to the preview and type `yes` only if they match; do not pipe consent. Apply creates the types file, domain and root barrels, and `frontspan/frontspan.lock.json` (last). The private ignored writer directory scaffold may remain. A repeat apply is not an update. Run `generate --endpoint widgets.read --check`, use `ReadWidgetInput` from the generated domain barrel in the app as shown in the runbook, then run `npm run typecheck`, `npm run build`, and the same check again. `clean` means local consistency, not organizational acceptance. If recovery is pending, do not retry apply: follow the pinned interactive `--recover` procedure and stop for inspection if the journal, target state, or custody cannot be verified.
+Use only already authorized artifacts: `frontspan-cli-local-0.0.0.tgz` (SHA-256 `5393014a944815ce237cf5093079007706390577b988f8c730d3c2773817c868`) and the unchanged #105 `frontspan-core-0.0.0.tgz` (SHA-256 `5a1de2ac6bba12f55dd004ae5c5013fb6cb4a7765d7fae0eaba3d1d7ca2aab75`). Do not substitute the stock #105 CLI or the organizational pilot. Use a non-elevated account on reviewed macOS with the `sandbox-exec` worker. Use the pinned runbook to set `REPO` (physical exact-source checkout), `DEPS` (absolute directory of pinned registry archives), `RUN` (private physical run directory outside the workspace), and `EXPECTED_SHA256` (the CLI digest above). With Node `26.13.1` and pnpm `11.29.0`, run `pnpm install --offline --frozen-lockfile --ignore-scripts` and `pnpm build --force` in `REPO` even if the archives are prepacked; without first-party build outputs the verifier reported `Missing build: openapi/internal`. Copy the two archives into `RUN` without repacking, define `verify_frontspan` as in the runbook, and stop on any checksum or verifier mismatch.
+
+Run `python3 "$REPO/scripts/first-generation-local/stage.py" "$RUN" app` to create a new synthetic app at `"$RUN/app"`, not to overlay an existing app. For your own clean disposable checkout, author the equivalent three config files:
+
+| File                                                                                                                                                                                                      | Required input in this recipe                                                                                                                                                                                                            |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`frontspan.config.json`](https://github.com/1felek/frontspan/blob/118b513fc4d601ded27bce73749f3e2a48ed4de5/scripts/first-generation-local/fixture/frontspan.config.json)                                 | `schemaVersion: 1`, project name, `modules.codegen: true`; no presets or selected profile.                                                                                                                                               |
+| [`frontspan/resources/widgets.json`](https://github.com/1felek/frontspan/blob/118b513fc4d601ded27bce73749f3e2a48ed4de5/scripts/first-generation-local/fixture/frontspan/resources/widgets.json)           | Resource `widgets`, `kind: "http"`, local `contract.kind: "file"`; omit `upstream` and runtime defaults.                                                                                                                                 |
+| [`frontspan/endpoints/widgets/read.json`](https://github.com/1felek/frontspan/blob/118b513fc4d601ded27bce73749f3e2a48ed4de5/scripts/first-generation-local/fixture/frontspan/endpoints/widgets/read.json) | Select `widgets.read` on `widgets`: `GET /widgets/{id}`, domain `widgets`, name `readWidget`, `execution.mode: "types-only"`, data response, no query helper. This selects an operation for generation; it does not authorize a request. |
+
+Use the [synthetic original Swagger 2.0 fixture](https://github.com/1felek/frontspan/blob/118b513fc4d601ded27bce73749f3e2a48ed4de5/scripts/first-generation-local/fixture/frontspan/contracts/widgets.swagger.json), or a local original Swagger 2.0 JSON/YAML file you are authorized to import and store, under `frontspan/contracts/`. Use the self-contained projection supported by this recipe; no remote inputs, OpenAPI 3.x, or conversion fallback. Keep the checkout and its input, snapshot and output parents ordinary, owned and free of symlinks. Start with empty `src/generated/` and `src/generated/widgets/` parents and no baseline `frontspan/frontspan.lock.json`. Keep handwritten code outside generated ownership.
+
+### Install and validate from the physical app root
+
+With Node `24.22.3`, npm `11.19.1` and a populated npm cache, use the project's own npm install. The commands below assume the app and both archives are siblings in `RUN` and that `verify_frontspan` is defined as above.
+
+```sh
+cd "$RUN/app"
+PROJECT=$(pwd -P)
+npm install --offline --ignore-scripts --engine-strict --strict-peer-deps --no-audit --no-fund \
+  --save-dev --save-exact ../frontspan-cli-local-0.0.0.tgz ../frontspan-core-0.0.0.tgz
+npm ci --offline --ignore-scripts --engine-strict --strict-peer-deps --no-audit --no-fund
+verify_frontspan --consumer "$PROJECT"
+./node_modules/.bin/frontspan validate
+```
+
+Stop on failure. Review the manifest and npm lock diff; keep both archives at the same relative paths. No override, separate tools install or pnpm install in the app is needed. Use the direct bin, not plain `pnpm exec`, which can refuse the manager mismatch; bypassing only the manager check can trigger an implicit install. The stock #106 `doctor` result does not cover this variant: `doctor` expects exact version pins, not these `file:` pins, and does not attest installed bytes, generation readiness or runtime admission. Do not change the pins to silence it; use installed-byte verification and `validate`.
+
+### Export, stage, preview and apply
+
+Export to a private scratch file outside the app. Redirect only stdout so the CLI's expected destination remains visible on stderr.
+
+```sh
+SNAPSHOT_TMP=$(mktemp "$RUN/widgets-snapshot.XXXXXXXX")
+./node_modules/.bin/frontspan generate --endpoint widgets.read --snapshot > "$SNAPSHOT_TMP"
+```
+
+Review the exact bytes before staging: snapshots can include unselected operations and must not be shared or committed without authorization. Export does not stage a snapshot. Pass the resource ID `widgets`, not the endpoint ID `widgets.read`, to the staging helper.
+
+```sh
+python3 "$REPO/scripts/first-generation-local/stage_snapshot.py" "$PROJECT" widgets "$SNAPSHOT_TMP"
+```
+
+Match the helper's result to the CLI's stderr destination (`frontspan/contracts/.snapshots/widgets/<sha256>.json`). The helper derives the digest filename, refuses links in staging parents, and creates the snapshot exclusively; it does not replace an occupied path or authorize apply. Preview is read-only:
+
+```sh
+./node_modules/.bin/frontspan generate --endpoint widgets.read
+```
+
+Review the preview, then run apply on a real terminal (PTY):
+
+```sh
+./node_modules/.bin/frontspan generate --endpoint widgets.read --apply
+```
+
+Compare the displayed plan digest with the reviewed preview and type `yes` only if they match. Stop if they differ; do not pipe consent. There is no `--yes`, digest-entry or noninteractive mode. Apply revalidates the exact plan under the writer lock. Core creates `src/generated/widgets/types.ts`, `src/generated/widgets/index.ts` and `src/generated/index.ts`, with `frontspan/frontspan.lock.json` written last. It does not edit authored files, adopt occupied output, or update an existing baseline. The private ignored writer directory scaffold may remain. Do not remove a lock or generated files to force a retry.
+
+If apply succeeds, run the local check. Add `app/widget-input.ts` and edit `app/page.tsx` as in the pinned runbook to consume `ReadWidgetInput` via an `import type` from the generated domain barrel. Build with the app's unchanged scripts and check again:
+
+```sh
+./node_modules/.bin/frontspan generate --endpoint widgets.read --check
+# Add the handwritten type usage before running the build checks.
+export NEXT_TELEMETRY_DISABLED=1
+npm run typecheck
+npm run build
+./node_modules/.bin/frontspan generate --endpoint widgets.read --check
+```
+
+`clean` means the pinned local inputs, lock and generated bytes agree. It is not organizational approval, protected-base enforcement, or proof of runtime behavior.
+
+### Recover only a verified attempt
+
+On pending recovery or cleanup, do not retry apply. From the same physical app root on a terminal, run `./node_modules/.bin/frontspan generate --endpoint widgets.read --recover`. Review the exact discard, rollback or cleanup offered by Core and consent only if it matches the expected state. Keep the private receipt and claim under `~/.frontspan-first-generation-v1` outside Git; they are recovery custody, not permission to apply. If the journal is missing or ambiguous, the target diverged, custody is unverified, or cleanup still fails, leave the checkout and custody intact for inspection. `TX_BUSY` or a missing lock alone does not prove safe abort. If the CLI explicitly reports that it cleared its own refused attempt, let any competing writer finish and review a fresh plan before retrying. This coordinates cooperative writers; it is not multi-file atomicity or a power-loss guarantee.
 
 ### Independent clean-room result — types only
 
@@ -60,13 +128,19 @@ This is partial #109 evidence on one app Node pin, not an active-effort or produ
 The [earlier runbook at `4dd4f61c22b886cd0eb1dcbdebdda45c3a4a44c3`](https://github.com/1felek/frontspan/blob/4dd4f61c22b886cd0eb1dcbdebdda45c3a4a44c3/scripts/first-generation-local/README.md) used a separate pnpm tools install and npm app. Its independently rebuilt standalone archive matched SHA-256 `3925491bc0d4daa2ed390bad1c5b9b5478fb96c4de9e9229f3ee56881631e8dc`.
 
 - **Author-local:** The pinned runbook records the installed `pipeline.py --next` checks after the P1 fixes on macOS 27.2.1 arm64 with Node `24.22.3` and `26.13.1`, pnpm `11.29.0`, and Next.js `16.5.1`. The author also tested a real competing Core transaction and verified that its lock bytes and inode were unchanged. These are not hosted CI results.
-- **Earlier independent external replay:** The retained external evidence at `/private/tmp/frontspan-113-recheck.trhEqc3X` (local evidence, not a required path) includes the installed-byte verification, CLI transcript and successful `pipeline.py --next` log on Node `24.22.3`. The installed CLI previewed and applied the exact plan with terminal consent, then `generate --check` reported local consistency. Two app roots produced identical generated TypeScript and lock bytes (lock `sha256:f8db4bc0557afade7396b423ed8d985c12ef0da9d7aa2d219b4a58a3e94b8072`). The disposable app used the generated `ReadWidgetInput` and passed Next.js typecheck and production build.
+- **Earlier independent external replay:** The retained external evidence includes the installed-byte verification, CLI transcript and successful `pipeline.py --next` log on Node `24.22.3`. The installed CLI previewed and applied the exact plan with terminal consent, then `generate --check` reported local consistency. Two app roots produced identical generated TypeScript and lock bytes (lock `sha256:f8db4bc0557afade7396b423ed8d985c12ef0da9d7aa2d219b4a58a3e94b8072`). The disposable app used the generated `ReadWidgetInput` and passed Next.js typecheck and production build.
 - **Recovery and competition rechecked:** An interrupted apply was recovered by discarding the staged attempt, followed by a successful reapply and local check. The installed competition control returned `TX_BUSY`, cleared only the refused attempt’s private custody, and left the competing writer lock intact. This evidence covers those paths; it is not a clean review verdict, organizational baseline acceptance, a runtime handoff to #108, or the final #109 clean-room exercise.
 
-## Runtime and final clean-room remain blocked
+## Private compatibility and public release gates
+
+The [pinned Configuration v1 notes](https://github.com/1felek/frontspan/blob/118b513fc4d601ded27bce73749f3e2a48ed4de5/docs/specifications/CONFIGURATION-V1.md#compatibility-and-versioning) apply only to this private candidate. Runtime `ResourceConfig` still requires `upstream`; authored loaders now return `AuthoredResourceConfig` (including `OfflineResourceConfig`), so narrow before dereferencing `upstream` or passing the value to runtime code. Handle `types-only` explicitly in exhaustive execution-mode switches. Old v1 readers reject the new documents; the unchanged `schemaVersion: 1` does not imply compatibility. Do not introduce schema v2 or change package versions now.
+
+Before any supported public release, resolve applicable first- and third-party license/notice obligations for the exact packed bytes. Treat the widened loader and execution-mode unions as breaking TypeScript API changes (major for a stable package); approve the public package/version strategy and either an explicit reader compatibility policy or, if the version must distinguish the full document language, a new schema version with a documented migration. Verify the supported host and consumer matrix, package inventory and provenance and obtain separate release approval under [ADR-015](../decisions/ADR-015-toolchain-compatibility.md). This is private macOS evidence only; [Linux #57](https://github.com/1felek/frontspan/issues/57) and [Windows #58](https://github.com/1felek/frontspan/issues/58) remain general MVP prerequisites.
+
+## Runtime-enabled clean-room is separately deferred
 
 - **#108 offline preparation — landed in [#114](https://github.com/1felek/frontspan/pull/114).** The [HTTP evidence at `da3ed5415e6e58a1413f09b5710ad96bfdc9280e`](https://github.com/1felek/frontspan/blob/da3ed5415e6e58a1413f09b5710ad96bfdc9280e/docs/testing/SPRINT-06-HTTP-PREP.md) records the private HTTP license fix, eight offline external package installs across the two Node pins, and earlier injected-Fetch controls. [#108](https://github.com/1felek/frontspan/issues/108) still needs the reviewed runtime handoff and independent admission. No target or browser origin was authorized and no production validated GET, malformed-response, cancellation, or normalized-error behavior was demonstrated in the app. The #106 inventory page is local data; the #107 build verifies types, not an API call.
-- **Final independent clean-room (#109): pending.** A separate non-author must start from a clean external app and use only the finalized guide and approved, pinned artifacts after the #107 and #108 gates are satisfied. Record undocumented steps and blockers rather than silently using author assistance; rerun affected steps after fixes. [#110](https://github.com/1felek/frontspan/issues/110) remains gated.
+- **Runtime-enabled independent clean-room ([#109](https://github.com/1felek/frontspan/issues/109)): deferred, not satisfied by the accepted private types-only replay.** After the reviewed types-to-runtime ownership handoff and #108 admission, a non-author must start from a clean external app and use only the finalized guide and approved, pinned artifacts. Build and run the production app, verify the admitted validated GET and failure controls, and record undocumented steps and blockers rather than using author assistance. Rerun affected steps after fixes. The runtime-enabled exit in [#110](https://github.com/1felek/frontspan/issues/110) remains gated.
 
 ## Runtime measurement plan — no comparison yet
 
