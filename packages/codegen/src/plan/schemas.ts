@@ -47,6 +47,17 @@ export function addSchemaArtifacts(
     return { ok: true, value: { plan: base, bindings: [] }, diagnostics: [] };
 
   const problems = new Problems();
+  if (
+    Object.values(input.ir.endpoints).some(
+      ({ execution }) => execution.mode === "types-only",
+    )
+  ) {
+    problems.report(
+      "GEN_SCHEMA_UNSUPPORTED",
+      "Types-only endpoints cannot generate runtime validators.",
+    );
+    return problems.failure();
+  }
   const graph = reachableSchemas(
     Object.values(input.ir.endpoints),
     input.ir.schemas,

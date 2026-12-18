@@ -9,7 +9,8 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, expect, test } from "vitest";
-import { loadConfig } from "../src/load-config.ts";
+import { validateShape } from "../src/config-schema.ts";
+import { loadConfig, loadEffectiveConfig } from "../src/load-config.ts";
 
 const rootFile = "frontspan.config.json";
 const resourceFile = "frontspan/resources/z-orders.json";
@@ -547,3 +548,177 @@ test("requires codegen for query and validation, and bff for proxy", async () =>
   await put(dir, rootFile, { ...root, modules: { codegen: true } });
   await fails(dir, "CFG_MODULE_REQUIRED", "endpoint", "/execution");
 });
+
+const localContract = {
+  schemaVersion: 1,
+  id: orders.id,
+  kind: "http",
+  contract: orders.contract,
+};
+const typesOnly = {
+  ...list,
+  execution: { mode: "types-only" },
+  query: { kind: "none" },
+};
+
+test("types-only config has no destination and does not decode the contract", async () => {
+  const dir = await project([
+    [resourceFile, localContract],
+    [endpointFile, typesOnly],
+    [orders.contract.path, "not parsed by Core"],
+  ]);
+  await put(dir, rootFile, { ...root, modules: { codegen: true } });
+  expect(validateShape("resource", localContract)).toBeUndefined();
+  expect(validateShape("endpoint", typesOnly)).toBeUndefined();
+  const authored = await loadConfig(dir);
+  expect(authored.config.resources[0].value).toEqual(localContract);
+  expect(authored.config.endpoints[0].value).toEqual(typesOnly);
+  const effective = await loadEffectiveConfig(dir, { evidence: [] });
+  expect(effective.ok).toBe(true);
+  expect(effective.config.resources).toEqual([
+    { id: orders.id, provenance: {} },
+  ]);
+  expect(effective.config.endpoints[0].executionMode).toBe("types-only");
+});
+
+test("a mixed profile can tune runtime entries without adding a types-only destination", async () => {
+  const dir = await project([
+    [resourceFile, localContract],
+    [endpointFile, typesOnly],
+    ["frontspan/resources/catalog.json", catalog],
+    ["frontspan/endpoints/catalog/detail.json", detail],
+    [
+      "frontspan/endpoints/catalog/list.json",
+      {
+        ...list,
+        id: "catalog.list",
+        resourceId: "catalog",
+        domain: "catalog",
+      },
+    ],
+    [
+      environmentFile,
+      {
+        schemaVersion: 1,
+        name: "development",
+        resources: { catalog: { upstream: { baseUrl: env("DEV_UPSTREAM") } } },
+        endpoints: { "catalog.detail": { policies: { timeoutMs: 6000 } } },
+      },
+    ],
+  ]);
+  const effective = await loadEffectiveConfig(dir, {
+    evidence: [],
+    profile: "development",
+  });
+  expect(effective.ok).toBe(true);
+  expect(effective.config.policy.allowedExecutionModes).toEqual([
+    "direct",
+    "proxy",
+    "types-only",
+  ]);
+  expect(
+    effective.config.endpoints.map(({ executionMode }) => executionMode).sort(),
+  ).toEqual(["direct", "proxy", "types-only"]);
+  expect(effective.config.resources).toContainEqual({
+    id: orders.id,
+    provenance: {},
+  });
+  expect(
+    effective.config.resources.find(({ id }) => id === catalog.id)
+      ?.upstreamBaseUrl,
+  ).toEqual(env("DEV_UPSTREAM"));
+  expect(
+    effective.config.endpoints.find(({ id }) => id === detail.id)?.policies
+      .timeoutMs,
+  ).toBe(6000);
+});
+
+test.each([
+  ["a resource upstream", orders, typesOnly, "endpoint", "/resourceId", false],
+  [
+    "a remote contract",
+    { ...localContract, contract: catalog.contract },
+    typesOnly,
+    "resource",
+    "/contract/kind",
+  ],
+  [
+    "direct options",
+    { ...localContract, direct: catalog.direct },
+    typesOnly,
+    "resource",
+    "/direct",
+  ],
+  [
+    "resource runtime defaults",
+    { ...localContract, defaults: { timeoutMs: 500 } },
+    typesOnly,
+    "resource",
+    "/defaults",
+  ],
+  [
+    "query helpers",
+    localContract,
+    { ...typesOnly, query: { kind: "query" } },
+    "endpoint",
+    "/query/kind",
+  ],
+  [
+    "runtime policies",
+    localContract,
+    { ...typesOnly, policies: { timeoutMs: 500 } },
+    "endpoint",
+    "/policies",
+  ],
+  [
+    "proxy route fields",
+    localContract,
+    { ...typesOnly, execution: { ...list.execution, mode: "types-only" } },
+    "endpoint",
+    "/execution",
+  ],
+  [
+    "proxy on a destination-free resource",
+    localContract,
+    list,
+    "endpoint",
+    "/resourceId",
+    false,
+  ],
+  [
+    "direct on a destination-free resource",
+    localContract,
+    { ...list, execution: { mode: "direct" } },
+    "endpoint",
+    "/resourceId",
+    false,
+  ],
+])(
+  "rejects %s",
+  async (_, resource, endpoint, document, pointer, shape = true) => {
+    expect(
+      validateShape(document, document === "resource" ? resource : endpoint)
+        ?.pointer,
+    ).toBe(shape ? pointer : undefined);
+    const dir = await project([
+      [resourceFile, resource],
+      [endpointFile, endpoint],
+    ]);
+    await fails(dir, "CFG_SCHEMA_INVALID", document, pointer);
+  },
+);
+
+test.each([
+  [{ resources: development.resources }, "/resources"],
+  [{ endpoints: development.endpoints }, "/endpoints"],
+])(
+  "profiles cannot attach runtime settings to types-only config: %j",
+  async (override, pointer) => {
+    const dir = await project([
+      [resourceFile, localContract],
+      [endpointFile, typesOnly],
+      [environmentFile, { schemaVersion: 1, name: "development", ...override }],
+    ]);
+    await fails(dir, "CFG_SCHEMA_INVALID", "environment", pointer);
+  },
+);

@@ -53,8 +53,9 @@ export class SwaggerValidationError extends Error {
 }
 
 function launchArguments() {
-  const openapi = realpathSync(
-    fileURLToPath(new URL("../../", import.meta.url)),
+  const openapi = fileURLToPath(new URL("../../", import.meta.url)).replace(
+    /\/$/u,
+    "",
   );
   const localModules = join(openapi, "node_modules");
   const store = join(openapi, "../../node_modules/.pnpm");
@@ -75,24 +76,55 @@ function launchArguments() {
       throw new SwaggerValidationError("OAS_VALIDATOR_UNAVAILABLE");
     }
   }
-  if (realpathSync(join(localModules, "@frontspan/core")) !== core) {
+  const { name } = JSON.parse(
+    readFileSync(join(openapi, "package.json"), "utf8"),
+  );
+  const installed = name === "@frontspan/first-generation-producer";
+  if (installed) {
+    const coreManifest = JSON.parse(
+      readFileSync(join(core, "package.json"), "utf8"),
+    );
+    if (
+      !openapi.endsWith(
+        `${sep}node_modules${sep}@frontspan${sep}first-generation-producer`,
+      ) ||
+      coreManifest.name !== "@frontspan/core" ||
+      coreManifest.version !== "0.0.0"
+    ) {
+      throw new SwaggerValidationError("OAS_VALIDATOR_UNAVAILABLE");
+    }
+  } else if (
+    name !== "@frontspan/openapi" ||
+    realpathSync(join(localModules, "@frontspan/core")) !== core
+  ) {
     throw new SwaggerValidationError("OAS_VALIDATOR_UNAVAILABLE");
   }
 
   // Grant individual installed package roots and the symlink spellings Node
   // uses to resolve them, never a workspace or virtual-store directory.
   /** @param {string} modules @param {string} name @param {string} version */
-  function addPackage(modules, name, version) {
-    const link = join(modules, name);
+  function addPackage(
+    modules,
+    name,
+    version,
+    installedModules = localModules,
+    grant = true,
+  ) {
+    const link = join(installed ? installedModules : modules, name);
     const root = realpathSync(link);
     const [bucket, directory, ...installedName] = relative(store, root).split(
       sep,
     );
     const key = `${name.replace("/", "+")}@${version}`;
     if (
-      directory !== "node_modules" ||
-      installedName.join("/") !== name ||
-      (bucket !== key && !bucket.startsWith(`${key}_`))
+      installed
+        ? root !== link ||
+          !statSync(root).isDirectory() ||
+          realpathSync(join(root, "package.json")) !==
+            join(root, "package.json")
+        : directory !== "node_modules" ||
+          installedName.join("/") !== name ||
+          (bucket !== key && !bucket.startsWith(`${key}_`))
     ) {
       throw new SwaggerValidationError("OAS_VALIDATOR_UNAVAILABLE");
     }
@@ -102,8 +134,10 @@ function launchArguments() {
     if (manifest.name !== name || manifest.version !== version) {
       throw new SwaggerValidationError("OAS_VALIDATOR_UNAVAILABLE");
     }
-    reads.add(link);
-    reads.add(root);
+    if (grant) {
+      reads.add(link);
+      reads.add(root);
+    }
     return { root, modules: join(store, bucket, "node_modules") };
   }
 
@@ -128,10 +162,18 @@ function launchArguments() {
     "@hyperjump/json-schema-formats",
     "1.2.0",
   );
-  addPackage(formats.modules, "@hyperjump/uri", "2.0.2");
+  addPackage(
+    formats.modules,
+    "@hyperjump/uri",
+    "2.0.2",
+    join(formats.root, "node_modules"),
+  );
   const hostname = addPackage(formats.modules, "idn-hostname", "16.0.4");
   addPackage(hostname.modules, "punycode", "2.3.1");
   addPackage(localModules, "js-yaml", "5.5.0");
+  // Verify the installed copy but do not grant reads to js-yaml's CLI dependency.
+  if (installed)
+    addPackage(localModules, "argparse", "3.0.4", localModules, false);
 
   // Node interprets a wildcard in a permission path as a pattern.
   const readFlags = [...reads].map((path) => {

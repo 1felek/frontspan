@@ -1,0 +1,295 @@
+"""Build or externally verify the isolated #107 npm carrier; no authority inputs."""
+
+import argparse
+import base64
+import gzip
+import hashlib
+import io
+import json
+import re
+import tarfile
+from pathlib import Path, PurePosixPath
+from urllib.request import urlopen
+
+REPO = Path(__file__).resolve().parents[2]
+NAME = "@frontspan/first-generation-producer"
+ARCHIVE = "frontspan-first-generation-producer-0.0.0.tgz"
+PILOT_ARCHIVE = "frontspan-first-generation-pilot-0.0.0.tgz"
+PILOT_BIN = "dist/pilot-cli.mjs"
+PILOT_SOURCES = REPO / "scripts/first-generation-pilot"
+LOCAL_NAME = "@frontspan/cli"
+LOCAL_ARCHIVE = "frontspan-cli-local-0.0.0.tgz"
+LOCAL_BIN = "bin/frontspan.mjs"
+LOCAL_SOURCES = REPO / "scripts/first-generation-local"
+LOCAL_DEPS = {"commander": "15.1.0", "typescript": "6.0.3"}
+LOCAL_BINS = {
+    "node_modules/.bin/js-yaml": "../js-yaml/bin/js-yaml.mjs",
+    "node_modules/.bin/tsc": "../typescript/bin/tsc",
+    "node_modules/.bin/tsserver": "../typescript/bin/tsserver",
+    "node_modules/.bin/uuid": "../uuid/dist-node/bin/uuid",
+}
+PILOT_DEPS = {"typescript": "6.0.3"}
+CORE_SHA256 = "5a1de2ac6bba12f55dd004ae5c5013fb6cb4a7765d7fae0eaba3d1d7ca2aab75"
+PINS = {
+    "@hyperjump/browser": "1.6.0",
+    "@hyperjump/json-pointer": "1.1.4",
+    "@hyperjump/json-schema": "1.18.1",
+    "@hyperjump/json-schema-formats": "1.2.0",
+    "@hyperjump/pact": "1.5.1",
+    "@hyperjump/uri": "1.4.1",
+    "argparse": "3.0.4",
+    "content-type": "1.0.5",
+    "idn-hostname": "16.0.4",
+    "js-yaml": "5.5.0",
+    "just-curry-it": "5.3.0",
+    "punycode": "2.3.1",
+    "uuid": "14.0.3",
+}
+CLOSURE = [(f"node_modules/{name}", name, version) for name, version in PINS.items()] + [
+    ("node_modules/@hyperjump/json-schema-formats/node_modules/@hyperjump/uri", "@hyperjump/uri", "2.0.2"),
+]
+MANIFEST = {
+    "name": NAME,
+    "version": "0.0.0",
+    "private": True,
+    "type": "module",
+    "license": "Apache-2.0",
+    "engines": {"node": "^24.22.3 || ^26.13.1"},
+    "exports": {},
+    "dependencies": {"@frontspan/core": "0.0.0", **PINS},
+    "bundledDependencies": sorted(PINS),
+}
+
+
+def sha256(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def read_tar(data):
+    """Read regular files without extracting paths or following archive links."""
+    files, seen = {}, set()
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as archive:
+        for member in archive:
+            parts = member.name.split("/")
+            require(parts[0] == "package" and not {"", ".", ".."}.intersection(parts), "Invalid archive path")
+            require(member.name not in seen, f"Duplicate archive path: {member.name}")
+            seen.add(member.name)
+            if member.isdir():
+                continue
+            require(len(parts) > 1 and member.isfile(), f"Nonregular archive member: {member.name}")
+            files["/".join(parts[1:])] = archive.extractfile(member).read()
+    return files
+
+
+def lock_integrity(lock, name, version):
+    key = re.escape(f"{name}@{version}")
+    matches = re.findall(rf"^  (?:'{key}'|{key}):\n    resolution: \{{integrity: (sha512-[^}}]+)\}}$", lock, re.M)
+    require(len(matches) == 1, f"Missing or ambiguous lock integrity: {name}@{version}")
+    return matches[0]
+
+
+def dependencies(directory, fetch=False, pilot=False, standalone=False):
+    lock = (REPO / "pnpm-lock.yaml").read_text()
+    files, report = {}, []
+    extra = LOCAL_DEPS if standalone else PILOT_DEPS if pilot else {}
+    closure = CLOSURE + [(f"node_modules/{name}", name, version) for name, version in extra.items()]
+    for target, name, version in closure:
+        leaf = name.split("/")[-1]
+        filename = f"{leaf}-{version}.tgz"
+        source = f"https://registry.npmjs.org/{name}/-/{filename}"
+        local = directory / f"{name.replace('/', '-')}-{version}.tgz"
+        expected = lock_integrity(lock, name, version)
+        if fetch and not local.exists():
+            with urlopen(source, timeout=20) as response:
+                raw = response.read(16 * 1024**2 + 1)
+            require(len(raw) <= 16 * 1024**2, f"Oversized registry response: {name}")
+        else:
+            raw = local.read_bytes()
+        actual = "sha512-" + base64.b64encode(hashlib.sha512(raw).digest()).decode("ascii")
+        require(actual == expected, f"Registry tarball integrity mismatch: {name}@{version}")
+        if fetch and not local.exists():
+            with local.open("xb") as output:
+                output.write(raw)
+        content = read_tar(raw)
+        manifest = json.loads(content["package.json"])
+        require((manifest["name"], manifest["version"]) == (name, version), f"Unexpected manifest: {name}")
+        require(not any("node_modules" in PurePosixPath(path).parts for path in content), f"Unexpected bundled dependencies: {name}")
+        licenses = {path: sha256(data) for path, data in content.items() if PurePosixPath(path).name.lower().startswith(("license", "licence", "copying", "notice"))}
+        require(licenses and manifest.get("license"), f"Missing license: {name}")
+        files.update({f"{target}/{path}": data for path, data in content.items()})
+        report.append({"path": target, "name": name, "version": version, "source": source, "integrity": expected,
+                       "sha256": sha256(raw), "files": len(content), "license": manifest["license"], "notices": licenses})
+    return files, report
+
+
+def replace_once(files, path, old, new):
+    require(files[path].count(old) == 1, f"Unexpected composition seam: {path}")
+    files[path] = files[path].replace(old, new)
+
+
+def own_files(pilot=False, standalone=False):
+    manifest = MANIFEST
+    if pilot:
+        manifest = {**MANIFEST, "bin": {"frontspan-pilot": PILOT_BIN},
+                    "dependencies": {**MANIFEST["dependencies"], **PILOT_DEPS},
+                    "bundledDependencies": sorted(PINS | PILOT_DEPS)}
+    if standalone:
+        manifest = {**MANIFEST, "name": LOCAL_NAME, "bin": {"frontspan": LOCAL_BIN},
+                    "dependencies": {**MANIFEST["dependencies"], **LOCAL_DEPS},
+                    "bundledDependencies": sorted(PINS | LOCAL_DEPS)}
+    files = {"LICENSE": (REPO / "LICENSE").read_bytes(), "package.json": (json.dumps(manifest, indent=2) + "\n").encode(),
+             "dist/producer.mjs": (Path(__file__).with_name("producer.mjs")).read_bytes()}
+    for package, directories, destination in [
+        ("openapi", ["internal", "resolve", "normalize", "select"], "dist"),
+        ("codegen", ["artifacts", "barrels", "internal", "plan", "types"], "dist/codegen"),
+    ]:
+        dist = REPO / "packages" / package / "dist"
+        for directory in directories:
+            modules = sorted((dist / directory).glob("*"))
+            runtime = [p for p in modules if p.name.endswith((".js", ".mjs"))]
+            require(runtime, f"Missing build: {package}/{directory}")
+            for path in runtime:
+                files[f"{destination}/{path.relative_to(dist).as_posix()}"] = path.read_bytes()
+    schema = "resolve/swagger-2.0.schema.json"
+    files[f"dist/{schema}"] = (REPO / "packages/openapi/dist" / schema).read_bytes()
+    files["dist/codegen/services/admission.js"] = (REPO / "packages/codegen/dist/services/admission.js").read_bytes()
+    if pilot or standalone:
+        # Co-emit Core privately; public Core stays the separately pinned #105 archive.
+        for package, prefix in [("core", "dist/core"), ("codegen", "dist/codegen")]:
+            dist = REPO / "packages" / package / "dist"
+            for path in sorted(dist.rglob("*")):
+                if path.is_file() and path.suffix in (".js", ".mjs", ".json") and not path.name.endswith(".d.json"):
+                    files[f"{prefix}/{path.relative_to(dist).as_posix()}"] = path.read_bytes()
+        require("dist/core/first-generation-api.js" in files and "dist/codegen/sync/first-generation.js" in files,
+                "Missing first-generation build")
+    if pilot:
+        # Adapt only the installed pilot check reader. Do not change
+        # the separately installed #105 Core or the Swagger worker layout.
+        workflow = "dist/codegen/sync/workflow.js"
+        for specifier, target in [
+            (b"@frontspan/core/config", b"../../check-config-reader.mjs"),
+            (b"@frontspan/core/config-writer", b"../../core/config-plan.js"),
+        ]:
+            original = b'from "' + specifier + b'"'
+            require(files[workflow].count(original) == 1, "Unexpected Sync reader import")
+            files[workflow] = files[workflow].replace(original, b'from "' + target + b'"')
+        for source, dest in [("cli.mjs", PILOT_BIN), ("check-config-reader.mjs", "dist/check-config-reader.mjs"), ("recapture.mjs", "dist/recapture.mjs"), ("receipt.mjs", "dist/receipt.mjs")]:
+            files[dest] = (PILOT_SOURCES / source).read_bytes()
+    if standalone:
+        cli = REPO / "packages/cli"
+        dist = cli / "dist"
+        for path in sorted(dist.rglob("*")):
+            if path.is_file() and path.suffix in (".js", ".mjs"):
+                target = f"dist/{path.relative_to(dist).as_posix()}"
+                require(target not in files, f"CLI build collision: {target}")
+                files[target] = path.read_bytes()
+        files[LOCAL_BIN] = (cli / LOCAL_BIN).read_bytes()
+        replace_once(files, LOCAL_BIN, b"  writeOut:",
+                     b'  runGenerate: (request) => import("../dist/local-generate.mjs").then(({ runGenerate }) => runGenerate(request)),\n  writeOut:')
+        for source, target in [("generate.mjs", "local-generate.mjs"), ("custody.mjs", "local-custody.mjs")]:
+            files[f"dist/{target}"] = (LOCAL_SOURCES / source).read_bytes()
+        files["dist/receipt.mjs"] = (PILOT_SOURCES / "receipt.mjs").read_bytes()
+        # Keep the worker's exact physical layout and individual grants. Only
+        # the standalone archive's package identity differs from the pilot.
+        validator = "dist/resolve/swagger-validator.mjs"
+        replace_once(files, validator, b'"@frontspan/first-generation-producer"', b'"@frontspan/cli"')
+        replace_once(files, validator, b'first-generation-producer`', b'cli`')
+        for path, specifier, target in [
+            ("dist/validation.js", "config", "./core/load-config.js"),
+            ("dist/scaffold/service.js", "config-writer", "../core/writer-api.js"),
+            ("dist/codegen/sync/workflow.js", "config", "../../core/load-config.js"),
+            ("dist/codegen/sync/workflow.js", "config-writer", "../../core/config-plan.js"),
+        ]:
+            replace_once(files, path, f'from "@frontspan/core/{specifier}"'.encode(), f'from "{target}"'.encode())
+    return files
+
+
+def pack(path, files):
+    with path.open("xb") as output, gzip.GzipFile(filename="", mode="wb", fileobj=output, mtime=0) as compressed:
+        with tarfile.open(fileobj=compressed, mode="w|") as archive:
+            for name, data in sorted(files.items()):
+                member = tarfile.TarInfo(f"package/{name}")
+                member.size = len(data)
+                if name in (PILOT_BIN, LOCAL_BIN):
+                    member.mode = 0o755
+                archive.addfile(member, io.BytesIO(data))
+
+
+def install_bytes(root, bin_links=None):
+    require(root.is_dir() and root.resolve() == root, f"Not a physical installed directory: {root.name}")
+    result = {}
+    for path in sorted(root.rglob("*")):
+        relative = path.relative_to(root).as_posix()
+        if path.is_symlink():
+            require(bin_links is not None and bin_links.get(relative) == path.readlink().as_posix(),
+                    f"Unexpected symlink: {relative}")
+            continue
+        if not path.is_dir():
+            require(path.is_file(), f"Nonregular installed member: {path.relative_to(root)}")
+            result[path.relative_to(root).as_posix()] = path.read_bytes()
+    return result
+
+
+def compare(actual, expected, label):
+    changed = sorted(key for key in actual.keys() | expected.keys() if actual.get(key) != expected.get(key))
+    require(not changed, f"{label} byte inventory differs: {', '.join(changed[:12])}")
+
+
+def verify(args, vendored):
+    raw = args.archive.read_bytes()
+    require(sha256(raw) == args.producer_sha256, "Producer archive SHA-256 mismatch")
+    files = read_tar(raw)
+    compare({key: data for key, data in files.items() if key.startswith("node_modules/")}, vendored, "Registry to bundled dependency")
+    compare({key: data for key, data in files.items() if not key.startswith("node_modules/")}, own_files(args.pilot, args.standalone), "Build to archive")
+    core = args.core.read_bytes()
+    require(sha256(core) == CORE_SHA256, "Core archive does not match the #105 handoff")
+    if args.consumer:
+        modules = args.consumer.absolute() / "node_modules"
+        name = LOCAL_NAME if args.standalone else NAME
+        compare(install_bytes(modules / name, LOCAL_BINS if args.standalone else None), files,
+                "Producer archive to installation")
+        if args.standalone:
+            bin_link = modules / ".bin/frontspan"
+            require(bin_link.is_symlink() and bin_link.readlink().as_posix() == f"../{LOCAL_NAME}/{LOCAL_BIN}"
+                    and bin_link.resolve() == modules / LOCAL_NAME / LOCAL_BIN, "Unexpected pnpm frontspan bin link")
+        compare(install_bytes(modules / "@frontspan/core"), read_tar(core), "Core archive to installation")
+        if args.pilot or args.standalone:
+            bin_path = LOCAL_BIN if args.standalone else PILOT_BIN
+            require((modules / name / bin_path).stat().st_mode & 0o111, "Non-executable installed bin")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="action", required=True)
+    for action in ["fetch", "pack", "verify"]:
+        command = sub.add_parser(action)
+        command.add_argument("registry_archives", type=Path)
+        mode = command.add_mutually_exclusive_group()
+        mode.add_argument("--pilot", action="store_true")
+        mode.add_argument("--standalone", action="store_true")
+        if action == "pack":
+            command.add_argument("destination", type=Path)
+        if action == "verify":
+            command.add_argument("archive", type=Path)
+            command.add_argument("core", type=Path)
+            command.add_argument("--producer-sha256", required=True)
+            command.add_argument("--consumer", type=Path)
+    args = parser.parse_args()
+    vendored, report = dependencies(args.registry_archives, fetch=args.action == "fetch", pilot=args.pilot, standalone=args.standalone)
+    if args.action == "pack":
+        path = args.destination / (LOCAL_ARCHIVE if args.standalone else PILOT_ARCHIVE if args.pilot else ARCHIVE)
+        pack(path, {**own_files(args.pilot, args.standalone), **vendored})
+        print(json.dumps({"archive": path.name, "sha256": sha256(path.read_bytes())}, indent=2))
+    elif args.action == "verify":
+        verify(args, vendored)
+        print(json.dumps({"producerSha256": args.producer_sha256, "coreSha256": CORE_SHA256,
+                          "installationChecked": args.consumer is not None, "dependencies": report}, indent=2))
+
+
+if __name__ == "__main__":
+    main()

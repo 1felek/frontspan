@@ -227,8 +227,9 @@ async function create(c, path, bytes, permissions, gid) {
       throw new TransactionError(path === lock ? "TX_BUSY" : "TX_MANUAL");
     throw e;
   }
+  let s;
   try {
-    const s = await h.stat({ bigint: true });
+    s = await h.stat({ bigint: true });
     if (gid !== undefined && Number(s.gid) !== gid)
       await h.chown(Number(s.uid), gid);
     await h.chmod(permissions);
@@ -238,6 +239,7 @@ async function create(c, path, bytes, permissions, gid) {
     await h.close();
   }
   await syncDir(c, dirname(path));
+  return s;
 }
 
 function pathAllowed(path) {

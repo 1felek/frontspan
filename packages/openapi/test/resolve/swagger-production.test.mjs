@@ -13,7 +13,11 @@ import { join, resolve } from "node:path";
 import process from "node:process";
 import { fileURLToPath, URL } from "node:url";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { ceilings, importSwaggerOffline } from "../../src/resolve/index.js";
+import {
+  ceilings,
+  importPinnedSwaggerOffline,
+  importSwaggerOffline,
+} from "../../src/resolve/index.js";
 
 const { touches, launches, injected } = vi.hoisted(() => ({
   touches: [],
@@ -174,6 +178,48 @@ test.skipIf(hasSandbox)(
 describe.skipIf(!hasSandbox)(
   "production Swagger validation in a real macOS child",
   () => {
+    test("requires a pin before I/O, and checks the captured bytes before decode and worker dispatch", () => {
+      writeFileSync(rootFile, "{");
+      const wrongPin = digest("{}");
+      terminal(
+        importPinnedSwaggerOffline(request(), undefined),
+        "OAS_RAW_PIN_REQUIRED",
+        "load",
+      );
+      expect(touches).toEqual([]);
+      expect(launches).toEqual([]);
+      terminal(
+        importPinnedSwaggerOffline(request(), wrongPin),
+        "OAS_RAW_PIN_MISMATCH",
+        "load",
+      );
+      expect(workerLaunches()).toEqual([]);
+
+      const bytes = Buffer.from(JSON.stringify(original()));
+      writeFileSync(rootFile, bytes);
+      expect(
+        importPinnedSwaggerOffline(request(), digest(bytes)),
+      ).toMatchObject({ ok: true });
+      expect(workerLaunches()).toHaveLength(1);
+      expect(sentToValidator(bytes)).toBe(true);
+    });
+
+    test("never grants a second document, even with extra reference-root fields", () => {
+      const target = join(directory, "other.json");
+      writeJson(target, { type: "string" });
+      const bytes = Buffer.from(JSON.stringify(withRef("other.json")));
+      writeFileSync(rootFile, bytes);
+      terminal(
+        importPinnedSwaggerOffline(
+          request({ allowedRoots: grant() }),
+          digest(bytes),
+        ),
+        "REF_FORBIDDEN",
+      );
+      expect(touches).not.toContain(target);
+      expect(sentToValidator(bytes)).toBe(true);
+    });
+
     test("uses the sandbox and Node permissions for the real worker launch", async () => {
       writeJson(rootFile, original());
       expect(await importSwaggerOffline(request())).toMatchObject({ ok: true });
