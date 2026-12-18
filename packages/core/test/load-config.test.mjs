@@ -9,6 +9,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, expect, test } from "vitest";
+import { validateShape } from "../src/config-schema.ts";
 import { loadConfig, loadEffectiveConfig } from "../src/load-config.ts";
 
 const rootFile = "frontspan.config.json";
@@ -567,6 +568,8 @@ test("types-only config has no destination and does not decode the contract", as
     [orders.contract.path, "not parsed by Core"],
   ]);
   await put(dir, rootFile, { ...root, modules: { codegen: true } });
+  expect(validateShape("resource", localContract)).toBeUndefined();
+  expect(validateShape("endpoint", typesOnly)).toBeUndefined();
   const authored = await loadConfig(dir);
   expect(authored.config.resources[0].value).toEqual(localContract);
   expect(authored.config.endpoints[0].value).toEqual(typesOnly);
@@ -585,6 +588,15 @@ test("a mixed profile can tune runtime entries without adding a types-only desti
     ["frontspan/resources/catalog.json", catalog],
     ["frontspan/endpoints/catalog/detail.json", detail],
     [
+      "frontspan/endpoints/catalog/list.json",
+      {
+        ...list,
+        id: "catalog.list",
+        resourceId: "catalog",
+        domain: "catalog",
+      },
+    ],
+    [
       environmentFile,
       {
         schemaVersion: 1,
@@ -599,6 +611,14 @@ test("a mixed profile can tune runtime entries without adding a types-only desti
     profile: "development",
   });
   expect(effective.ok).toBe(true);
+  expect(effective.config.policy.allowedExecutionModes).toEqual([
+    "direct",
+    "proxy",
+    "types-only",
+  ]);
+  expect(
+    effective.config.endpoints.map(({ executionMode }) => executionMode).sort(),
+  ).toEqual(["direct", "proxy", "types-only"]);
   expect(effective.config.resources).toContainEqual({
     id: orders.id,
     provenance: {},
@@ -614,34 +634,34 @@ test("a mixed profile can tune runtime entries without adding a types-only desti
 });
 
 test.each([
-  ["a resource upstream", orders, typesOnly, "endpoint", "/resourceId"],
+  ["a resource upstream", orders, typesOnly, "endpoint", "/resourceId", false],
   [
     "a remote contract",
     { ...localContract, contract: catalog.contract },
     typesOnly,
     "resource",
-    "/upstream",
+    "/contract/kind",
   ],
   [
     "direct options",
     { ...localContract, direct: catalog.direct },
     typesOnly,
     "resource",
-    "/upstream",
+    "/direct",
   ],
   [
     "resource runtime defaults",
     { ...localContract, defaults: { timeoutMs: 500 } },
     typesOnly,
     "resource",
-    "/upstream",
+    "/defaults",
   ],
   [
     "query helpers",
     localContract,
     { ...typesOnly, query: { kind: "query" } },
     "endpoint",
-    "/query",
+    "/query/kind",
   ],
   [
     "runtime policies",
@@ -663,6 +683,7 @@ test.each([
     list,
     "endpoint",
     "/resourceId",
+    false,
   ],
   [
     "direct on a destination-free resource",
@@ -670,14 +691,22 @@ test.each([
     { ...list, execution: { mode: "direct" } },
     "endpoint",
     "/resourceId",
+    false,
   ],
-])("rejects %s", async (_, resource, endpoint, document, pointer) => {
-  const dir = await project([
-    [resourceFile, resource],
-    [endpointFile, endpoint],
-  ]);
-  await fails(dir, "CFG_SCHEMA_INVALID", document, pointer);
-});
+])(
+  "rejects %s",
+  async (_, resource, endpoint, document, pointer, shape = true) => {
+    expect(
+      validateShape(document, document === "resource" ? resource : endpoint)
+        ?.pointer,
+    ).toBe(shape ? pointer : undefined);
+    const dir = await project([
+      [resourceFile, resource],
+      [endpointFile, endpoint],
+    ]);
+    await fails(dir, "CFG_SCHEMA_INVALID", document, pointer);
+  },
+);
 
 test.each([
   [{ resources: development.resources }, "/resources"],

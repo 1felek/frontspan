@@ -130,6 +130,21 @@
       }
     }
   },
+  "if": {
+    "required": ["execution"],
+    "properties": {
+      "execution": {
+        "required": ["mode"],
+        "properties": { "mode": { "const": "types-only" } }
+      }
+    }
+  },
+  "then": {
+    "properties": {
+      "query": { "properties": { "kind": { "const": "none" } } },
+      "policies": false
+    }
+  },
   "$defs": {
     "slug": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,62}$" },
     "httpMethod": {

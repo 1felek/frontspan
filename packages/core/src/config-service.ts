@@ -318,20 +318,8 @@ async function validateConfig(project: Project, config: LoadedConfig) {
     if (resourcesById.has(value.id))
       fail(location, "CFG_DUPLICATE_ID", "Duplicate resource ID.", "/id");
     resourcesById.set(value.id, value);
-    if (value.upstream) {
+    if (value.upstream)
       checkUrl(value.upstream.baseUrl, location, "/upstream/baseUrl");
-    } else if (
-      value.contract.kind !== "file" ||
-      value.direct ||
-      value.defaults
-    ) {
-      fail(
-        location,
-        "CFG_SCHEMA_INVALID",
-        "A resource without an upstream requires a local contract and cannot declare runtime settings.",
-        "/upstream",
-      );
-    }
     const publicUrl = value.direct?.publicBaseUrl;
     if (publicUrl) {
       checkUrl(publicUrl, location, "/direct/publicBaseUrl");
@@ -414,26 +402,12 @@ async function validateConfig(project: Project, config: LoadedConfig) {
       "/source/path",
     );
     if (value.execution.mode === "types-only") {
-      if (resource.upstream || resource.contract.kind !== "file")
+      if (resource.upstream)
         fail(
           location,
           "CFG_SCHEMA_INVALID",
           "Types-only endpoints require a local contract resource without an upstream.",
           "/resourceId",
-        );
-      if (value.query && value.query.kind !== "none")
-        fail(
-          location,
-          "CFG_SCHEMA_INVALID",
-          "Types-only endpoints cannot declare query helpers.",
-          "/query",
-        );
-      if (value.policies)
-        fail(
-          location,
-          "CFG_SCHEMA_INVALID",
-          "Types-only endpoints cannot declare runtime policies.",
-          "/policies",
         );
       typesOnlyIds.add(value.id);
       continue;

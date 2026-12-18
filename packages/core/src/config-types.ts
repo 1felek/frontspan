@@ -30,13 +30,16 @@ export type RootConfig = Versioned & {
   };
 };
 
-export type ResourceConfig = Versioned & {
+type ResourceIdentity = Versioned & {
   readonly id: string;
   readonly kind: "http";
+};
+
+export type ResourceConfig = ResourceIdentity & {
   readonly contract:
     | { readonly kind: "file"; readonly path: string }
     | { readonly kind: "url"; readonly url: ValueRef };
-  readonly upstream?: {
+  readonly upstream: {
     readonly baseUrl: ValueRef;
     readonly auth?:
       | { readonly kind: "none" }
@@ -48,6 +51,15 @@ export type ResourceConfig = Versioned & {
   };
   readonly defaults?: OperationalPolicies;
 };
+
+export type OfflineResourceConfig = ResourceIdentity & {
+  readonly contract: { readonly kind: "file"; readonly path: string };
+  readonly upstream?: never;
+  readonly direct?: never;
+  readonly defaults?: never;
+};
+
+export type AuthoredResourceConfig = ResourceConfig | OfflineResourceConfig;
 
 type Route = { readonly method: HttpMethod; readonly path: string };
 type ResponseConfig =
@@ -66,14 +78,20 @@ export type EndpointConfig = Versioned & {
   readonly source: Route;
   readonly domain: string;
   readonly name: string;
-  readonly execution:
-    | { readonly mode: "direct" }
-    | { readonly mode: "types-only" }
-    | ({ readonly mode: "proxy" } & Route);
   readonly response: ResponseConfig;
-  readonly query?: { readonly kind: "query" | "mutation" | "none" };
-  readonly policies?: OperationalPolicies;
-};
+} & (
+    | {
+        readonly execution: { readonly mode: "types-only" };
+        readonly query?: { readonly kind: "none" };
+        readonly policies?: never;
+      }
+    | {
+        readonly execution:
+          { readonly mode: "direct" } | ({ readonly mode: "proxy" } & Route);
+        readonly query?: { readonly kind: "query" | "mutation" | "none" };
+        readonly policies?: OperationalPolicies;
+      }
+  );
 
 export type EnvironmentConfig = Versioned & {
   readonly name: string;
@@ -94,7 +112,7 @@ export type EnvironmentConfig = Versioned & {
 
 export type AuthoredDocuments = {
   readonly root: RootConfig;
-  readonly resource: ResourceConfig;
+  readonly resource: AuthoredResourceConfig;
   readonly endpoint: EndpointConfig;
   readonly environment: EnvironmentConfig;
 };
@@ -103,7 +121,7 @@ export type AuthoredFile<T> = { readonly file: string; readonly value: T };
 export type LoadedConfig = Readonly<{
   root: AuthoredFile<RootConfig>;
   paths: ConfigPaths;
-  resources: readonly AuthoredFile<ResourceConfig>[];
+  resources: readonly AuthoredFile<AuthoredResourceConfig>[];
   endpoints: readonly AuthoredFile<EndpointConfig>[];
   environments: readonly AuthoredFile<EnvironmentConfig>[];
 }>;

@@ -84,6 +84,14 @@
       }
     }
   },
+  "if": { "required": ["upstream"] },
+  "else": {
+    "properties": {
+      "contract": { "properties": { "kind": { "const": "file" } } },
+      "direct": false,
+      "defaults": false
+    }
+  },
   "$defs": {
     "text": { "type": "string", "minLength": 1 },
     "urlRef": {
