@@ -3,14 +3,38 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { createRequire } from "node:module";
+import { createRequire, registerHooks } from "node:module";
 import { isIP } from "node:net";
 import { resolve, join } from "node:path";
 import { performance } from "node:perf_hooks";
 import process from "node:process";
 import { TextEncoder } from "node:util";
 import { URL } from "node:url";
-import { parseStrictJson } from "../../packages/core/src/strict-json.ts";
+// Resolve the existing public Node-only export as a core package self-reference,
+// matching the production worker's resolution pattern. Build core first; no
+// raw TypeScript transform, duplicated parser, or private source import.
+const coreManifest = new URL(
+  "../../packages/core/package.json",
+  import.meta.url,
+).href;
+const hook = registerHooks({
+  resolve(specifier, context, next) {
+    return next(
+      specifier,
+      specifier === "@frontspan/core/strict-json" &&
+        context.parentURL === import.meta.url
+        ? { ...context, parentURL: coreManifest }
+        : context,
+    );
+  },
+});
+const { parseStrictJson } = await (async () => {
+  try {
+    return await import("@frontspan/core/strict-json");
+  } finally {
+    hook.deregister();
+  }
+})();
 
 const require = createRequire(import.meta.url);
 const log = (...xs) => process.stdout.write(xs.join(" ") + "\n");

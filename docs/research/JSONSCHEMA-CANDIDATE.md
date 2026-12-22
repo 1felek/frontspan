@@ -13,7 +13,7 @@ Status: experimental evidence, not a production adoption decision. Neither the e
 
 Outside the workspace, pre-stage the exact npm tarball without lifecycle scripts, unpack it into an isolated directory, download the official Draft 4 meta-schema from https://json-schema.org/draft-04/schema, and check out [JSON Schema Test Suite revision 245a45a](https://github.com/json-schema-org/JSON-Schema-Test-Suite/tree/245a45abc90190c0bff04d97e6d2b541b4bb9f12). The harness verifies the two format test files and all schema/engine bytes before import. Only synthetic, pinned fixtures may be used.
 
-From the root of the checkout, using absolute pre-staged paths:
+From the root of the checkout, build the existing core package with the repository-pinned Node and TypeScript toolchain (`pnpm --filter @frontspan/core build` after the frozen workspace install). The runner resolves its public Node-only `@frontspan/core/strict-json` export, rather than importing TypeScript source. Use absolute pre-staged paths:
 
 ```sh
 # Set PACKAGE to the extracted package directory, META to the local schema file,
@@ -21,7 +21,7 @@ From the root of the checkout, using absolute pre-staged paths:
 node --permission --no-addons --no-global-search-paths --max-old-space-size=128 \
   --allow-fs-read="$PWD" --allow-fs-read="$PACKAGE" \
   --allow-fs-read="$META" --allow-fs-read="$SUITE" \
-  --experimental-transform-types docs/research/jsonschema-candidate.mjs \
+  docs/research/jsonschema-candidate.mjs \
   "$PACKAGE" "$META" "$SUITE" cases
 ```
 
@@ -36,6 +36,16 @@ Initial Linux x86-64, Node 24.24.0 (not an approved production pin):
 - Additional isolated Draft 4 suite experiment with explicit absolute base matched 1432/1432 executions across ordinary and null-prototype records, excluding `refRemote.json`, infinite-loop tests, and optional formats outside URI/email. This experiment allowed the engine's other format validators for unrelated tests; the Swagger prototype does not allow unknown formats. It is not a general engine certification.
 - 3,200 valid operations (1,021,850 raw bytes) accepted in approximately 2.34 seconds; 1,200 malformed operations rejected in approximately 1.16 seconds; both 4,000-object uniqueness controls passed in approximately 0.14 seconds. Fresh Linux children, Node permissions and 128 MiB V8 old-space, 15-second timeout. Not a total RSS or CPU guarantee.
 
-Remaining gates: compare exact supported macOS/Node 24.22.3 and 26.13.1 with full real worker supervisor and decoder; independent review of correctness (including RFC edge cases and resource limits), actual bounded resolver and selected-IR integration; complete exact artifact license/provenance and notices; explicit approval of a separately reviewed ADR and implementation head. No release, CI change, package substitution, or closure of #107/#113 based on this research.
+Follow-up Linux x86-64 with exact Node 24.22.3 and 26.13.1 and the existing core built by TypeScript 6.0.3:
+
+- Compiled core strict JSON SHA-256 `75e4de70a4ccdb22ece59b35f9e60a9880fbfefee6fd1927f83c776faf561794`, matching the prior #45 research build. No change to the core parser.
+- Both runtimes: 856/856 assertions; two missing trusted schema refs rejected; all four workload controls matched expected verdicts with the same 15-second/128 MiB V8-old-space bounds. 3,200 valid operations took approximately 2.22 s on Node 24 and 1.96 s on Node 26. This is Linux replay, not real macOS worker composition.
+- Native Bootstrap CI for the initial #117 head `3bcc089244644189ed2ff69ad67f2d480979ca72` succeeded on all four jobs (workspace, both consumer pins, required aggregate; [run 51090261980](https://github.com/1felek/frontspan/actions/runs/51090261980)). The new candidate runner is not part of native CI.
+
+### Draft 4 artifact provenance
+
+The live downloaded Draft 4 meta-schema is byte-identical to the project’s [pinned 2017 source](https://github.com/json-schema-org/json-schema-spec/blob/dba92b702c94858162f653590230e7573c8b7dd0/schema.json), SHA-256 `e1489d0b4755f02793302591d3fcb8f07b6893a82a94f24895f8e4edf11b82e2`. The [website's pinned symlink](https://github.com/json-schema-org/website/blob/d5f25266df63323429260b704ce3c2ebd49ff1bc/public/draft-04/schema) points to the `_includes/draft-04` submodule at that commit. This establishes source identity, including the post-submission 2017 [bugfix delta](https://github.com/json-schema-org/json-schema-spec/commit/4be0cbff74081e4b9f8ab4a177e75d36ab789c2c); that historical tree itself has no LICENSE. Upstream [#1160](https://github.com/json-schema-org/json-schema-spec/issues/1160) records the foundation counsel's guidance and [merged #1255](https://github.com/json-schema-org/json-schema-spec/pull/1255) explicitly clarifies historical BSD/AFL contributions as BSD-3-Clause or AFL-3.0, following contributor outreach. The [website LICENSE](https://github.com/json-schema-org/website/blob/d5f25266df63323429260b704ce3c2ebd49ff1bc/LICENSE) contains the same project license text. This is strong provenance and historical-license evidence, not independent legal clearance of the exact historical submodule, nor resolution of Hyperjump's additional inherited/modified assets. Do not package the file pending exact review and notice disposition.
+
+Remaining gates: verify exact supported macOS/Node 24.22.3 and 26.13.1 with full real worker supervisor and decoder; independent review of correctness (including RFC edge cases and resource limits), actual bounded resolver and selected-IR integration; complete exact artifact license/provenance and notices; explicit approval of a separately reviewed ADR and implementation head. No release, CI change, package substitution, or closure of #107/#113 based on this research.
 
 Sources: [jsonschema](https://github.com/tdegrunt/jsonschema), [RFC 3986](https://www.rfc-editor.org/rfc/rfc3986.html), [RFC 5321](https://www.rfc-editor.org/rfc/rfc5321.html), [prior #51 evidence](https://github.com/1felek/frontspan/issues/51#issuecomment-7392561230).
