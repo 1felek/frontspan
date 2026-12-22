@@ -2,8 +2,12 @@
 // Only run with pre-staged pinned synthetic fixtures and the trusted schema artifacts.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
-import { createRequire, registerHooks } from "node:module";
+import fs, { readFileSync } from "node:fs";
+import {
+  createRequire,
+  registerHooks,
+  syncBuiltinESMExports,
+} from "node:module";
 import { isIP } from "node:net";
 import { resolve, join } from "node:path";
 import { performance } from "node:perf_hooks";
@@ -270,7 +274,183 @@ const freeze = (o) => {
   }
   return o;
 };
-if (mode === "cases") {
+if (mode === "compose") {
+  // Research-only entry; never call production importSwaggerOffline with a
+  // different validator or replace its macOS supervisor. Exercise the trusted
+  // test seam with the unmodified real resolver and decoder.
+  assert(
+    process.argv.length === 7,
+    "Expected prepared synthetic-fixture directory",
+  );
+  const directory = resolve(process.argv[6]);
+  const accessed = [];
+  const old = {
+    lstatSync: fs.lstatSync,
+    openSync: fs.openSync,
+    realpathSync: fs.realpathSync,
+  };
+  try {
+    fs.lstatSync = function (p, ...args) {
+      accessed.push(["stat", String(p)]);
+      return old.lstatSync(p, ...args);
+    };
+    fs.openSync = function (p, ...args) {
+      accessed.push(["open", String(p)]);
+      return old.openSync(p, ...args);
+    };
+    fs.realpathSync = function (p, ...args) {
+      accessed.push(["realpath", String(p)]);
+      return old.realpathSync(p, ...args);
+    };
+    fs.realpathSync.native = function (p, ...args) {
+      accessed.push(["realpath.native", String(p)]);
+      return old.realpathSync.native(p, ...args);
+    };
+    syncBuiltinESMExports();
+    const { resolveOffline, importSwaggerOffline } =
+      await import("../../packages/openapi/dist/resolve/index.js");
+    const cases = [
+      ["valid-fragment.json", null, true, 1],
+      ["valid-local.json", null, true, 1],
+      ["remote.json", "REF_FORBIDDEN", true, 1],
+      ["ungranted.json", "REF_FORBIDDEN", false, 1, "model.json"],
+      ["bad-escape.json", "REF_INVALID", true, 1],
+      ["bad-pointer.json", "REF_INVALID", true, 1],
+      ["raw-space.json", "REF_FORBIDDEN", true, 1, "bad file.json"],
+      ["dangling.json", "REF_UNRESOLVED", true, 1],
+      ["invalid-root.json", "OAS_ORIGINAL_INVALID", true, 1, "unread.json"],
+      ["valid-full-ref.json", null, true, 2],
+      ["invalid-full-ref.json", "REF_DOCUMENT_VALIDATION", true, 2],
+      ["unsupported.json", "OAS_UNSUPPORTED_DIALECT", true, 0],
+      ["valid.yaml", null, true, 1],
+      ["invalid.yaml", "OAS_ORIGINAL_INVALID", true, 1],
+    ];
+    for (const [name, expected, granted, expectedCalls, forbidden] of cases) {
+      accessed.length = 0;
+      let calls = 0;
+      const result = resolveOffline(
+        {
+          resourceId: "research",
+          rootFile: join(directory, name),
+          allowedRoots: granted ? [{ id: "contracts", directory }] : [],
+        },
+        ({ document, dialect }) => {
+          calls++;
+          assert.equal(dialect, "2.0");
+          assert(Object.isFrozen(document));
+          assert.equal(Object.getPrototypeOf(document), null);
+          return check(document);
+        },
+        true,
+      );
+      const actual = result.ok ? null : result.diagnostics[0]?.code;
+      log(
+        name,
+        "expected",
+        expected ?? "accepted",
+        "actual",
+        actual ?? "accepted",
+        "calls",
+        calls,
+      );
+      assert.equal(actual, expected);
+      assert.equal(calls, expectedCalls);
+      if (expected) assert(!Object.hasOwn(result, "value"));
+      if (forbidden)
+        assert(!accessed.some(([, p]) => p === join(directory, forbidden)));
+      if (result.ok) assert(result.value.dialect === "2.0");
+    }
+    const { normalize } =
+      await import("../../packages/openapi/dist/normalize/index.js");
+    const { select } =
+      await import("../../packages/openapi/dist/select/index.js");
+    const intents = [
+      {
+        id: "catalog.get-item",
+        domain: "catalog",
+        name: "getItem",
+        resourceId: "research",
+        source: { method: "GET", path: "/catalog/items/{itemId}" },
+        execution: { mode: "direct" },
+        response: { kind: "data" },
+        query: { kind: "none" },
+        policyRef: "catalog.get-item",
+      },
+      {
+        id: "orders.create",
+        domain: "orders",
+        name: "createOrder",
+        resourceId: "research",
+        source: { method: "POST", path: "/orders" },
+        execution: { mode: "direct" },
+        response: { kind: "data" },
+        query: { kind: "none" },
+        policyRef: "orders.create",
+      },
+    ];
+    const selection = (name, chosen) => {
+      const result = resolveOffline(
+        {
+          resourceId: "research",
+          rootFile: join(directory, name),
+          allowedRoots: [],
+        },
+        ({ document }) => check(document),
+        true,
+      );
+      assert(result.ok, JSON.stringify(result.diagnostics));
+      const normalized = normalize(result.value);
+      assert(normalized.ok, JSON.stringify(normalized.diagnostics));
+      return select(
+        normalized.value.catalog,
+        chosen,
+        normalized.value.operationFindings,
+      );
+    };
+    for (const f of ["catalog-swagger-2.0.json", "catalog-swagger-2.0.yaml"]) {
+      const a = selection(f, intents),
+        b = selection(f, intents);
+      assert(a.ok, JSON.stringify(a.diagnostics));
+      assert(b.ok);
+      assert.deepEqual(a, b);
+      assert.deepEqual(Object.keys(a.value.endpoints).sort(), [
+        "catalog.get-item",
+        "orders.create",
+      ]);
+      assert.equal(Object.keys(a.value.sources.research.operations).length, 2);
+      const missing = selection(f, [
+        { ...intents[0], source: { method: "GET", path: "/missing" } },
+      ]);
+      assert(!missing.ok);
+      assert.equal(missing.diagnostics[0].code, "IR_OPERATION_NOT_FOUND");
+      log(
+        "selection",
+        f,
+        "deterministic, exactly 2 endpoints; missing selection rejected",
+      );
+    }
+    // Linux production adapter must still fail closed, not substitute this
+    // research candidate. It cannot open a source before the platform gate.
+    if (process.platform !== "darwin") {
+      accessed.length = 0;
+      const outcome = importSwaggerOffline({
+        resourceId: "research",
+        rootFile: join(directory, "valid-fragment.json"),
+        allowedRoots: [],
+      });
+      assert(!outcome.ok);
+      assert.equal(outcome.diagnostics[0].code, "OAS_VALIDATOR_UNAVAILABLE");
+      assert(
+        !accessed.some(([, p]) => p === join(directory, "valid-fragment.json")),
+      );
+      log("production unsupported-host gate preserved");
+    }
+    log("RESOLVER", cases.length, "/", cases.length);
+  } finally {
+    Object.assign(fs, old);
+    syncBuiltinESMExports();
+  }
+} else if (mode === "cases") {
   const base = () => ({
     swagger: "2.0",
     info: { title: "Test", version: "1" },
