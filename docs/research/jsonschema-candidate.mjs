@@ -100,6 +100,48 @@ const swagger = readPinnedJson(
   ),
   "b36871c8016292c5e66dd3b203e69aeff98bfef97e0b3c67c1909036095586a5",
 );
+// jsonschema's additional-property check indexes schema.properties without an
+// own-key check. Use null-prototype *trusted schema maps* so inherited names
+// cannot be mistaken for declared properties. Do not modify authored input,
+// schema keywords/values, global prototypes, or the verified artifact bytes.
+function hardenTrustedPropertyMaps(schema) {
+  if (!schema || typeof schema !== "object" || Array.isArray(schema)) return;
+  for (const kind of ["properties", "patternProperties", "definitions"]) {
+    if (!Object.hasOwn(schema, kind)) continue;
+    const map = schema[kind];
+    assert(map && typeof map === "object" && !Array.isArray(map));
+    if (kind === "properties") Object.setPrototypeOf(map, null);
+    for (const child of Object.values(map)) hardenTrustedPropertyMaps(child);
+  }
+  for (const kind of [
+    "items",
+    "additionalItems",
+    "additionalProperties",
+    "not",
+  ]) {
+    if (!Object.hasOwn(schema, kind)) continue;
+    const child = schema[kind];
+    if (Array.isArray(child)) child.forEach(hardenTrustedPropertyMaps);
+    else hardenTrustedPropertyMaps(child);
+  }
+  for (const kind of ["allOf", "anyOf", "oneOf"]) {
+    if (Object.hasOwn(schema, kind))
+      schema[kind].forEach(hardenTrustedPropertyMaps);
+  }
+  if (Object.hasOwn(schema, "dependencies")) {
+    for (const child of Object.values(schema.dependencies))
+      hardenTrustedPropertyMaps(child);
+  }
+}
+for (const schema of [meta, swagger]) {
+  const original = JSON.stringify(schema);
+  hardenTrustedPropertyMaps(schema);
+  assert.equal(
+    JSON.stringify(schema),
+    original,
+    "Trusted schema content changed",
+  );
+}
 function readCases(kind) {
   const hashes = {
     uri: "852fa69ece584c1f63a81686ed4b42ebfeb7437132d5f92d01399b7303ec8ba9",
@@ -660,6 +702,75 @@ if (mode === "compose") {
     assert.throws(() => v2.validate({}, { $ref: ref }), /no such schema/);
   }
   log("Two unresolved trusted references rejected");
+} else if (mode === "own-property") {
+  const keys = [
+    "toString",
+    "valueOf",
+    "hasOwnProperty",
+    "isPrototypeOf",
+    "propertyIsEnumerable",
+    "__defineGetter__",
+    "__lookupGetter__",
+  ];
+  let total = 0;
+  for (const target of [
+    "root",
+    "info",
+    "contact",
+    "operation",
+    "property-map",
+  ]) {
+    for (const key of [...keys, "x-test", "constructor", "__proto__"]) {
+      const d = {
+        swagger: "2.0",
+        info: { title: "Synthetic", version: "1" },
+        paths: {},
+      };
+      let object = d;
+      if (target === "info") object = d.info;
+      if (target === "contact") object = d.info.contact = {};
+      if (target === "operation") {
+        d.paths["/x"] = { get: { responses: { 200: { description: "OK" } } } };
+        object = d.paths["/x"].get;
+      }
+      if (target === "property-map") {
+        d.definitions = { X: { type: "object", properties: {} } };
+        object = d.definitions.X.properties;
+      }
+      Object.defineProperty(object, key, {
+        value: target === "property-map" ? { type: "string" } : 123,
+        enumerable: true,
+      });
+      const text = JSON.stringify(d);
+      if (key === "constructor" || key === "__proto__") {
+        assert.throws(() => parseStrictJson(text), {
+          code: "CFG_FORBIDDEN_KEY",
+        });
+        total++;
+        continue;
+      }
+      const input = freeze(parseStrictJson(text));
+      const expected = target === "property-map" || key === "x-test";
+      assert.equal(check(input), expected, target + "/" + key);
+      assert.equal(JSON.stringify(input), text);
+      total++;
+      if (target === "property-map") {
+        const invalid = {
+          swagger: "2.0",
+          info: { title: "Synthetic", version: "1" },
+          paths: {},
+          definitions: { X: { type: "object", properties: { [key]: 123 } } },
+        };
+        assert.equal(
+          check(freeze(parseStrictJson(JSON.stringify(invalid)))),
+          false,
+          "invalid schema-valued property " + key,
+        );
+        total++;
+      }
+    }
+  }
+  log("OWN-PROPERTY", total, "/", total);
 } else {
   const original = (paths = {}) => ({
     swagger: "2.0",
