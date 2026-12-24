@@ -25,7 +25,7 @@ Accepted means previously agreed in product discovery; proposed means a recommen
 | [ADR-019](ADR-019-http-query-security-v1.md)  | HTTP, query, secure proxy and governance                                                   | Accepted; limited direct runtime verified, broader security verification pending                                                                                |
 | [ADR-020](ADR-020-cli-studio-v1.md)           | CLI and local Studio                                                                       | Accepted; CLI foundation delivered, Studio/security/packaging verification pending                                                                              |
 
-The register records design decisions, not release readiness. See [open decision follow-up](OPEN-DECISIONS.md), [Sprint 2 exit evidence](../testing/SPRINT-02-EXIT.md), the [Sprint 3 exit](../testing/SPRINT-03-EXIT.md), and the [Sprint 4 exit](../testing/SPRINT-04-EXIT.md) for the implemented subset and remaining gates. The approved Sprint 2 addendum supersedes the initial broader dialect scope; it does not certify OpenAPI 3.x.
+The register records design decisions, not release readiness. See [open decision follow-up](OPEN-DECISIONS.md), [Sprint 2 exit evidence](../testing/SPRINT-02-EXIT.md), the [Sprint 3 exit](../testing/SPRINT-03-EXIT.md), the [Sprint 4 exit](../testing/SPRINT-04-EXIT.md), and the [Sprint 6 exit](../testing/SPRINT-06-EXIT.md) for the implemented subset and remaining gates. The approved Sprint 2 addendum supersedes the initial broader dialect scope; it does not certify OpenAPI 3.x.
 
 ## ADR-001 to ADR-009 — rationale and implications
 

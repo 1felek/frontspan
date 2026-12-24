@@ -34,14 +34,19 @@ The workflow uses a **private standalone CLI archive** built from this repositor
 
 ### Prepare the private app and its inputs
 
-Use a non-elevated account on a reviewed macOS host with the `sandbox-exec` worker. Linux and Windows are refused. Follow the [standalone runbook at the landed commit](https://github.com/1felek/frontspan/blob/f57cfa87cd3d5c85e905e6bea05f12cd29c3790c/scripts/first-generation-local/README.md) to set `REPO` (a physical checkout of that commit), `DEPS` (an absolute directory of pinned registry archives), `RUN` (a private physical run directory outside the workspace) and `EXPECTED_SHA256`.
+Use a non-elevated account on a reviewed macOS host with the `sandbox-exec` worker. Linux and Windows are refused. Follow the [standalone runbook at the landed commit](https://github.com/1felek/frontspan/blob/f57cfa87cd3d5c85e905e6bea05f12cd29c3790c/scripts/first-generation-local/README.md) to set `REPO` (a physical checkout of that commit), `DEPS` (an absolute directory of pinned registry archives), `RUN` (a private physical run directory outside the workspace) and `EXPECTED_SHA256` (the CLI digest in the first row below; the digests printed in the runbook are historical).
 
 | Archive in `RUN`                                                                                    | SHA-256                                                            |
 | --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
 | `frontspan-cli-local-0.0.0.tgz`, built from the landed commit                                       | `56a96b4cf0a8aed259a432a80473fa179cc2ce5c5d2eea2ea9a79898c952dc30` |
 | `frontspan-core-0.0.0.tgz`, the unchanged [#105 archive](SPRINT-06-PACKAGES.md), not a fresh repack | `5a1de2ac6bba12f55dd004ae5c5013fb6cb4a7765d7fae0eaba3d1d7ca2aab75` |
 
-With Node `26.13.1` and pnpm `11.29.0`, run `pnpm install --offline --frozen-lockfile --ignore-scripts` and `pnpm build --force` in `REPO`, even if the archives are already packed: the verifier compares them with the build. Build the CLI archive as in the runbook or copy it into `RUN` without repacking. Define `verify_frontspan` from the runbook, run it, and stop on any mismatch.
+How to get the inputs:
+
+- **`DEPS`** holds five original npm registry archives: `argparse-3.0.4.tgz`, `commander-15.1.0.tgz`, `js-yaml-5.5.0.tgz`, `jsonschema-1.5.0.tgz` and `typescript-6.0.3.tgz`. Create the directory, then run the runbook's `package.py fetch --standalone "$DEPS"` from `REPO`. This step needs access to the npm registry; it checks each archive against the frozen lockfile. The repacked Commander archive from #105 is not a substitute.
+- **Core** can be copied from a retained set or rebuilt. To rebuild it, use a separate checkout of `71ef6fdb9e899876e5824f7fce588d3c2e8b57db` with the install, build and Core `npm pack` commands in the [package record](SPRINT-06-PACKAGES.md#local-producer-and-regression). A rebuild on macOS arm64 with Node `26.13.1` matched the digest above. Do not pack Core from `REPO`, and stop if the digest differs.
+
+With Node `26.13.1` and pnpm `11.29.0`, run `pnpm install --offline --frozen-lockfile --ignore-scripts` and `pnpm build --force` in `REPO`, even if the archives are already packed: the verifier compares them with the build. Build the CLI archive as in the runbook or copy it into `RUN` without repacking. Define `verify_frontspan` from the runbook, run it, and stop on any mismatch. After the build you can switch to either supported Node version for the app; keep the same shell variables and function.
 
 Run `python3 "$REPO/scripts/first-generation-local/stage.py" "$RUN" app` to create a new synthetic app at `"$RUN/app"`. It does not overlay an existing app. For your own clean disposable checkout, author the equivalent files:
 
@@ -55,7 +60,7 @@ Use the [synthetic Swagger 2.0 fixture](https://github.com/1felek/frontspan/blob
 
 ### Install and validate from the physical app root
 
-Use Node `24.22.3` with npm `11.19.1` or Node `26.13.1` with npm `11.20.0`, and a populated npm cache. The commands assume the app and both archives are siblings in `RUN`.
+Use Node `24.22.3` with npm `11.19.1` or Node `26.13.1` with npm `11.20.0`, and a populated npm cache. The fixture's `packageManager` field names npm `11.19.1`; the commands also passed unchanged with `11.20.0`. They assume the app and both archives are siblings in `RUN`.
 
 ```sh
 cd "$RUN/app"
@@ -67,7 +72,7 @@ verify_frontspan --consumer "$PROJECT"
 ./node_modules/.bin/frontspan validate
 ```
 
-Stop on failure. Review the manifest and npm lock diff; keep both archives at the same relative paths. No override, separate tools install or pnpm install in the app is needed. Use the direct bin. Plain `pnpm exec` refuses an npm-pinned project, and bypassing only the manager check can trigger an implicit install.
+Stop on failure. Review the manifest and npm lock diff. The staged app is not a Git repository, so copy `package.json` and `package-lock.json` outside the app before installing and compare against those copies. For the fixture, expect two added development dependencies, seven added lock entries and no changes to the 72 existing non-root entries. Keep both archives at the same relative paths. No override, separate tools install or pnpm install in the app is needed. Use the direct bin. Plain `pnpm exec` refuses an npm-pinned project, and bypassing only the manager check can trigger an implicit install.
 
 The stock #106 `doctor` result does not cover this variant: `doctor` expects exact version pins, not these `file:` pins, and does not attest installed bytes, generation readiness or runtime admission. Do not change the pins to silence it; use installed-byte verification and `validate`.
 
@@ -100,7 +105,7 @@ Review the preview, then run apply on a real terminal:
 
 Compare the displayed plan digest with the reviewed preview and type `yes` only if they match. Stop if they differ; do not pipe consent. There is no `--yes`, digest-entry or noninteractive mode. Apply revalidates the exact plan under the writer lock. Core creates `src/generated/widgets/types.ts`, `src/generated/widgets/index.ts` and `src/generated/index.ts`, with `frontspan/frontspan.lock.json` written last. A self-ignored `.cache/frontspan-transactions/.gitignore` also remains; the plan does not list it.
 
-Apply does not edit authored files, adopt occupied output or update an existing baseline. Repeating it is refused with only `local-state-unavailable`. Do not remove a lock or generated files to force a retry.
+Apply does not edit authored files, adopt occupied output or update an existing baseline. Once output exists, both preview and apply are refused with only `local-state-unavailable`. Do not remove a lock or generated files to force a retry.
 
 If apply succeeds, run the local check. Add `app/widget-input.ts` and edit `app/page.tsx` as in the runbook to consume `ReadWidgetInput` via an `import type` from the generated domain barrel. Build with the app's unchanged scripts and check again:
 
@@ -115,16 +120,49 @@ npm run build
 
 `clean` means the pinned local inputs, lock and generated bytes agree. It is not organizational approval, protected-base enforcement, or proof of runtime behavior. The lock's `toolchain` records the shipped validator (`parser`) and the built-in emitter and output normalization versions; see [Sync v1](../specifications/SYNC-V1.md#toolchain-versions).
 
-### Recover only a verified attempt
+### Refusals in this workflow
 
-On pending recovery or cleanup, do not retry apply. From the same physical app root on a terminal, with the same `HOME`, run `./node_modules/.bin/frontspan generate --endpoint widgets.read --recover`. Review the exact discard, rollback or cleanup offered by Core and consent only if it matches the expected state. Keep the private receipt and claim under `~/.frontspan-first-generation-v1` outside Git; they are recovery custody, not permission to apply.
+Refusals exit `2`. Some codes cover several causes, so do not guess from the code alone.
 
-If the journal is missing or ambiguous, the target diverged, custody is unverified, or cleanup still fails, leave the checkout and custody intact for inspection. `TX_BUSY` or a missing lock alone does not prove safe abort. If the CLI explicitly reports that it cleared its own refused attempt, let any competing writer finish and review a fresh plan before retrying. This coordinates cooperative writers; it is not multi-file atomicity or a power-loss guarantee.
+| Code                            | What it means here                                                                                                                                                             |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `interactive-terminal-required` | Apply or recovery was run without a terminal, for example with piped input. Nothing was changed.                                                                               |
+| `not-approved`                  | You did not type exactly `yes`. Nothing was changed by that command.                                                                                                           |
+| `local-state-unavailable`       | The checkout is not in the state this command needs. Output may already exist, an apply may have been interrupted, or an input may be missing or unsafe. See the next section. |
+| `no-matching-local-receipt`     | `--recover` found no retained attempt for this checkout and endpoint. This is expected after a successful apply or recovery.                                                   |
+| `TX_BUSY`                       | Another writer, or an earlier recovery that did not finish, may hold the project. Let any running command finish. This does not prove a safe abort.                            |
+| `TX_CONFLICT` from `--recover`  | The files do not match a state Core can undo safely. Someone may have edited them, or the process may have stopped while a file was being put in place.                        |
+| `TX_MANUAL` from `--recover`    | Recovery evidence is missing or ambiguous, for example because the process stopped before the project lock was created.                                                        |
+
+### Recover an interrupted apply
+
+An apply finished only if it printed `Local generation applied.` If it was interrupted, or its output was lost, do not run apply again. From the same physical app root, with the same `HOME`, first run `--check`: `clean` means the files were written. Any refusal means the result is unknown. The CLI does not say that recovery is pending ([#123](https://github.com/1felek/frontspan/issues/123)), so ask for it explicitly on a terminal:
+
+```sh
+./node_modules/.bin/frontspan generate --endpoint widgets.read --recover
+```
+
+The prompt shows only the checkout, the endpoint and one action, not a file list or digest. Nothing changes until you type `yes`; consent only if the action fits what happened:
+
+- **`discard`:** no generated file was put in place. Only the attempt's temporary files and lock are removed.
+- **`rollback`:** some or all files were put in place, but the attempt was not committed. Core removes the files that attempt created.
+- **`cleanup`:** the attempt was already committed or rolled back. Only its leftovers are removed; run `--check` afterwards to see which.
+
+After `Local recovery completed`, the staged snapshot is still in place. After a discard or rollback, start again with a fresh preview, then apply. If the CLI instead reports that it cleared its own refused attempt, let any competing writer finish and review a fresh plan.
+
+**Some interruptions cannot be recovered with the CLI.** Core creates each file with a temporary second link and refuses to guess if the process stops before that link is removed (`TX_CONFLICT`). It also refuses if the process stops before the project lock exists (`TX_MANUAL`). These refusals are deliberate: they change nothing. If recovery is refused, or reports that cleanup is incomplete:
+
+1. Leave that checkout and `~/.frontspan-first-generation-v1` as they are. Do not move, delete or edit files, links or locks to get past the refusal.
+2. To continue working, start from a clean checkout at a different path. Private recovery records are kept per checkout path.
+3. Ask a Frontspan maintainer to inspect the original. Share the exact command and refusal code, not contracts, snapshots or the private receipt.
+
+The receipt and claim in that directory are recovery custody, not permission to apply; keep them out of Git. This workflow coordinates cooperative writers. It is not multi-file atomicity or a power-loss guarantee.
 
 ### Current evidence
 
 - **Landed checks:** the installed recovery pipeline, Next.js `16.5.1` typecheck and production build, sandbox probes and the #86 workflow passed on both Node pins from a clean build of `f57cfa87cd3d5c85e905e6bea05f12cd29c3790c`.
 - **Independent clean-room:** a separate agent session, not the author, passed on both pins at `bbd9451d8ec5ed78cb056c3f094b0ece32bfe358`, whose tree is identical to the landed commit. It built its own archive, which matched the digest above. All 72 existing non-root npm lock entries were unchanged and 7 were added. Declined consent, noninteractive apply, duplicate staging and repeat apply were refused without changing the app. It did not exercise recovery; the installed pipeline does.
+- **Guide-only replay:** another separate agent session followed [this guide at `43cb8a5`](https://github.com/1felek/frontspan/blob/43cb8a562f9a081afe9e0956700f8a02a0fa627c/docs/testing/SPRINT-06-ADOPTION.md) and the landed runbook. It was given the registry and Core archives. The install, generation, check and Next.js build passed on both pins, and the refusals changed nothing. It then killed five applies on Node `24.22.3` at chosen points. One was recovered by rollback, followed by a successful new apply. Four were refused unchanged: three `TX_CONFLICT`, one `TX_MANUAL`. The kill points were deliberate, so this is not a failure rate. The input, refusal and recovery instructions above were rewritten from its findings.
 
 | Output, identical on both pins            | SHA-256                                                            |
 | ----------------------------------------- | ------------------------------------------------------------------ |
