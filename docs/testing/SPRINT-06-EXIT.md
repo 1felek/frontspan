@@ -25,7 +25,7 @@
 - **Private only.** Nothing is published, and there is no production admission or supported public installation.
 - **macOS only for import.** [Linux #57](https://github.com/1felek/frontspan/issues/57) and [Windows #58](https://github.com/1felek/frontspan/issues/58) remain prerequisites for general MVP availability. Refusal on those hosts is not support.
 - **First generation only.** The standalone CLI creates one endpoint's types and barrels. It does not update an existing baseline, generate services, schemas or query helpers, or make requests.
-- **Recovery is conservative.** Some interrupted applies are refused rather than recovered, including a stop while a file is being put in place. The CLI does not announce pending recovery. The [guide](SPRINT-06-ADOPTION.md#recover-an-interrupted-apply) explains what to do.
+- **Recovery is conservative.** Some interrupted applies are refused rather than recovered, including a stop while a file is being put in place. After a killed apply, later commands do not say that recovery is pending. The [guide](SPRINT-06-ADOPTION.md#recover-an-interrupted-apply) explains what to do.
 - **Local consent and checks.** They are not organizational approval or proof that an upstream contract is current.
 - **Local evidence.** Installed recovery, archive and sandbox checks do not run in CI.
 

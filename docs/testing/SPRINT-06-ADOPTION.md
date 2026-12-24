@@ -60,7 +60,7 @@ Use the [synthetic Swagger 2.0 fixture](https://github.com/1felek/frontspan/blob
 
 ### Install and validate from the physical app root
 
-Use Node `24.22.3` with npm `11.19.1` or Node `26.13.1` with npm `11.20.0`, and a populated npm cache. The fixture's `packageManager` field names npm `11.19.1`; the commands also passed unchanged with `11.20.0`. They assume the app and both archives are siblings in `RUN`.
+Use Node `24.22.3` with npm `11.19.1` or Node `26.13.1` with npm `11.20.0`, and a populated npm cache. The fixture's `packageManager` field names npm `11.19.1`; the commands also passed unchanged with `11.20.0`. They assume the app and both archives are siblings in `RUN`. The staged app is not a Git repository, so first copy its `package.json` and `package-lock.json` somewhere outside the app to compare against later.
 
 ```sh
 cd "$RUN/app"
@@ -72,7 +72,7 @@ verify_frontspan --consumer "$PROJECT"
 ./node_modules/.bin/frontspan validate
 ```
 
-Stop on failure. Review the manifest and npm lock diff. The staged app is not a Git repository, so copy `package.json` and `package-lock.json` outside the app before installing and compare against those copies. For the fixture, expect two added development dependencies, seven added lock entries and no changes to the 72 existing non-root entries. Keep both archives at the same relative paths. No override, separate tools install or pnpm install in the app is needed. Use the direct bin. Plain `pnpm exec` refuses an npm-pinned project, and bypassing only the manager check can trigger an implicit install.
+Stop on failure. Review the manifest and npm lock diff. Compare against the copies you made. For the fixture, expect two added development dependencies, seven added lock entries and no changes to the 72 existing non-root entries. Keep both archives at the same relative paths. No override, separate tools install or pnpm install in the app is needed. Use the direct bin. Plain `pnpm exec` refuses an npm-pinned project, and bypassing only the manager check can trigger an implicit install.
 
 The stock #106 `doctor` result does not cover this variant: `doctor` expects exact version pins, not these `file:` pins, and does not attest installed bytes, generation readiness or runtime admission. Do not change the pins to silence it; use installed-byte verification and `validate`.
 
@@ -124,15 +124,17 @@ npm run build
 
 Refusals exit `2`. Some codes cover several causes, so do not guess from the code alone.
 
-| Code                            | What it means here                                                                                                                                                             |
-| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `interactive-terminal-required` | Apply or recovery was run without a terminal, for example with piped input. Nothing was changed.                                                                               |
-| `not-approved`                  | You did not type exactly `yes`. Nothing was changed by that command.                                                                                                           |
-| `local-state-unavailable`       | The checkout is not in the state this command needs. Output may already exist, an apply may have been interrupted, or an input may be missing or unsafe. See the next section. |
-| `no-matching-local-receipt`     | `--recover` found no retained attempt for this checkout and endpoint. This is expected after a successful apply or recovery.                                                   |
-| `TX_BUSY`                       | Another writer, or an earlier recovery that did not finish, may hold the project. Let any running command finish. This does not prove a safe abort.                            |
-| `TX_CONFLICT` from `--recover`  | The files do not match a state Core can undo safely. Someone may have edited them, or the process may have stopped while a file was being put in place.                        |
-| `TX_MANUAL` from `--recover`    | Recovery evidence is missing or ambiguous, for example because the process stopped before the project lock was created.                                                        |
+| Code                            | What it means here                                                                                                                                                                                                                                                                                     |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `interactive-terminal-required` | Apply or recovery was run without a terminal, for example with piped input. Nothing was changed.                                                                                                                                                                                                       |
+| `not-approved`                  | You did not type exactly `yes`. Nothing was changed by that command.                                                                                                                                                                                                                                   |
+| `local-state-unavailable`       | The checkout is not in the state this command needs. Output may already exist, an apply may have been interrupted, or an input may be missing or unsafe. From `--recover`, the private recovery directory is missing or its contents are unusable; check `HOME`, then follow the numbered steps below. |
+| `no-matching-local-receipt`     | `--recover` found no retained attempt for this checkout, endpoint and `HOME`. This is expected after a successful apply or recovery. If an apply was interrupted, it does not mean nothing is pending: check that `HOME` and the endpoint are the same as before.                                      |
+| `TX_BUSY`                       | Another writer may be running; let it finish. If nothing is running, an earlier recovery was probably interrupted and waiting will not help: follow the numbered steps below. This code does not prove a safe abort.                                                                                   |
+| `TX_CONFLICT` from `--recover`  | The files do not match a state Core can undo safely. Someone may have edited them, or the process may have stopped while a file was being put in place.                                                                                                                                                |
+| `TX_MANUAL` from `--recover`    | Recovery evidence is missing or ambiguous, for example because the process stopped before the project lock was created or during staging.                                                                                                                                                              |
+| `TX_INVALID` from `--recover`   | The project lock cannot be authenticated, for example because the process stopped before it was fully written.                                                                                                                                                                                         |
+| `snapshot-not-readable`         | The snapshot is not staged, or cannot be read. Export, review and stage it as described above.                                                                                                                                                                                                         |
 
 ### Recover an interrupted apply
 
@@ -146,14 +148,16 @@ The prompt shows only the checkout, the endpoint and one action, not a file list
 
 - **`discard`:** no generated file was put in place. Only the attempt's temporary files and lock are removed.
 - **`rollback`:** some or all files were put in place, but the attempt was not committed. Core removes the files that attempt created.
-- **`cleanup`:** the attempt was already committed or rolled back. Only its leftovers are removed; run `--check` afterwards to see which.
+- **`cleanup`:** the attempt was already committed. Only its leftovers are removed and the generated files stay; run `--check` afterwards.
 
 After `Local recovery completed`, the staged snapshot is still in place. After a discard or rollback, start again with a fresh preview, then apply. If the CLI instead reports that it cleared its own refused attempt, let any competing writer finish and review a fresh plan.
 
-**Some interruptions cannot be recovered with the CLI.** Core creates each file with a temporary second link and refuses to guess if the process stops before that link is removed (`TX_CONFLICT`). It also refuses if the process stops before the project lock exists (`TX_MANUAL`). These refusals are deliberate: they change nothing. If recovery is refused, or reports that cleanup is incomplete:
+Do not interrupt `--recover`. A recovery stopped partway may already have removed generated files, and the CLI then refuses to continue it (`TX_BUSY`).
+
+**Some interruptions cannot be recovered with the CLI.** For example, Core creates each file with a temporary second link and refuses to guess if the process stops before that link is removed (`TX_CONFLICT`). It also refuses if the process stops before the project lock is complete (`TX_MANUAL` or `TX_INVALID`) or during staging (`TX_MANUAL`). These refusals are deliberate, and the refused command itself changes nothing. If recovery is refused, or reports that cleanup is incomplete:
 
 1. Leave that checkout and `~/.frontspan-first-generation-v1` as they are. Do not move, delete or edit files, links or locks to get past the refusal.
-2. To continue working, start from a clean checkout at a different path. Private recovery records are kept per checkout path.
+2. To continue working, start from a clean checkout at a different path and repeat the install, export, staging and preview steps. For the fixture, run `stage.py "$RUN" app2`, which keeps the archive paths valid. Private recovery records are kept per checkout path.
 3. Ask a Frontspan maintainer to inspect the original. Share the exact command and refusal code, not contracts, snapshots or the private receipt.
 
 The receipt and claim in that directory are recovery custody, not permission to apply; keep them out of Git. This workflow coordinates cooperative writers. It is not multi-file atomicity or a power-loss guarantee.
@@ -162,7 +166,8 @@ The receipt and claim in that directory are recovery custody, not permission to 
 
 - **Landed checks:** the installed recovery pipeline, Next.js `16.5.1` typecheck and production build, sandbox probes and the #86 workflow passed on both Node pins from a clean build of `f57cfa87cd3d5c85e905e6bea05f12cd29c3790c`.
 - **Independent clean-room:** a separate agent session, not the author, passed on both pins at `bbd9451d8ec5ed78cb056c3f094b0ece32bfe358`, whose tree is identical to the landed commit. It built its own archive, which matched the digest above. All 72 existing non-root npm lock entries were unchanged and 7 were added. Declined consent, noninteractive apply, duplicate staging and repeat apply were refused without changing the app. It did not exercise recovery; the installed pipeline does.
-- **Guide-only replay:** another separate agent session followed [this guide at `43cb8a5`](https://github.com/1felek/frontspan/blob/43cb8a562f9a081afe9e0956700f8a02a0fa627c/docs/testing/SPRINT-06-ADOPTION.md) and the landed runbook. It was given the registry and Core archives. The install, generation, check and Next.js build passed on both pins, and the refusals changed nothing. It then killed five applies on Node `24.22.3` at chosen points. One was recovered by rollback, followed by a successful new apply. Four were refused unchanged: three `TX_CONFLICT`, one `TX_MANUAL`. The kill points were deliberate, so this is not a failure rate. The input, refusal and recovery instructions above were rewritten from its findings.
+- **Guide-only replay:** another separate agent session followed [this guide at `43cb8a5`](https://github.com/1felek/frontspan/blob/43cb8a562f9a081afe9e0956700f8a02a0fa627c/docs/testing/SPRINT-06-ADOPTION.md) and the landed runbook. It was given the registry and Core archives. The install, generation, check and Next.js build passed on both pins, and the refusals changed nothing. It then killed five applies on Node `24.22.3` at chosen points. One was recovered by rollback, followed by a successful new apply. Four were refused unchanged: three `TX_CONFLICT`, one `TX_MANUAL`. The input, refusal and recovery instructions above were rewritten from its findings.
+- **Guide retest:** the same session followed the [rewritten text at `6fd71a2`](https://github.com/1felek/frontspan/blob/6fd71a295c72392b0242bdc3c38cd79389418880/docs/testing/SPRINT-06-ADOPTION.md) on Node `26.13.1`. It fetched the registry archives and rebuilt Core and the CLI itself, with matching digests. Discard, rollback and cleanup each succeeded, and it continued from a second clean checkout after a refusal. Its corrections to the refusal table are included above. Kill points in both runs were deliberate, so neither shows a failure rate.
 
 | Output, identical on both pins            | SHA-256                                                            |
 | ----------------------------------------- | ------------------------------------------------------------------ |
