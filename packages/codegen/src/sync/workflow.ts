@@ -1,3 +1,4 @@
+import type { EndpointConfig } from "@frontspan/core";
 import {
   loadConfig,
   loadEffectiveConfig,
@@ -8,6 +9,7 @@ import {
 import { inspectRevision } from "@frontspan/core/config-writer";
 import { sha256 } from "../internal/digest.mjs";
 import { canonicalJson } from "../plan/canonical.js";
+import { matchesAuthoredEndpoint } from "./authored-selection.js";
 import { baselineLockPath, snapshotPath } from "./baseline-lock.js";
 import {
   applyReviewedSync,
@@ -46,6 +48,11 @@ type Inputs = Readonly<{
   // Independently authorized offline sources, not inferred from lookup hashes.
   captureBaseline: () => ReplaySide | Promise<ReplaySide>;
 }>;
+type BaselineCheckInputs = Inputs &
+  Readonly<{
+    // Optional fixed scope for a private embedding, not an authority source.
+    expectedSelection?: Pick<EndpointConfig, "id" | "resourceId" | "source">;
+  }>;
 type PairInputs = Inputs &
   Readonly<{ captureCandidate: () => ReplaySide | Promise<ReplaySide> }>;
 type Intent = "compatible" | "reviewed";
@@ -171,27 +178,7 @@ function replayRole(
   if (Object.keys(selectedIR.endpoints).length !== config.endpoints.length)
     return;
   for (const { value } of config.endpoints) {
-    const { id, resourceId, source, name, domain, execution, response, query } =
-      value;
-    const exposed = selectedIR.endpoints[id];
-    if (
-      !exposed ||
-      exposed.source.resourceId !== resourceId ||
-      exposed.source.operationId !==
-        JSON.stringify([resourceId, source.method, source.path]) ||
-      exposed.id !== id ||
-      exposed.name !== name ||
-      exposed.domain !== domain ||
-      exposed.policyRef !== id ||
-      !same(exposed.execution, execution) ||
-      !same(exposed.query, query ?? { kind: "none" }) ||
-      exposed.responseKind !== response.kind ||
-      !same(
-        exposed.responseMapping ?? {},
-        "mapping" in response ? (response.mapping ?? {}) : {},
-      )
-    )
-      return;
+    if (!matchesAuthoredEndpoint(selectedIR.endpoints[value.id], value)) return;
   }
   return replay.value;
 }
@@ -231,12 +218,36 @@ async function consistent(project: Current, input: Inputs) {
 }
 
 /** Check only the existing offline baseline. Does not request a candidate. */
-export async function checkOfflineSync(input: Inputs) {
+export async function checkOfflineSync(input: BaselineCheckInputs) {
   try {
     const project = await current(input);
     if (!project) return failed("invalid-baseline");
     const verified = await captureReplay(input.captureBaseline(), project);
-    if (!verified || !(await observesRole(verified, project, "baseline")))
+    if (!verified) return failed("invalid-baseline");
+    const expected = input.expectedSelection;
+    if (expected) {
+      const { endpoints } = project.config;
+      const authored = endpoints[0]?.value;
+      const selected = verified.selectedIR.endpoints[expected.id];
+      if (
+        endpoints.length !== 1 ||
+        authored?.id !== expected.id ||
+        authored.resourceId !== expected.resourceId ||
+        authored.source.method !== expected.source.method ||
+        authored.source.path !== expected.source.path ||
+        Object.keys(verified.selectedIR.endpoints).length !== 1 ||
+        selected?.id !== expected.id ||
+        selected.source.resourceId !== expected.resourceId ||
+        selected.source.operationId !==
+          JSON.stringify([
+            expected.resourceId,
+            expected.source.method,
+            expected.source.path,
+          ])
+      )
+        return failed("invalid-baseline");
+    }
+    if (!(await observesRole(verified, project, "baseline")))
       return failed("invalid-baseline");
     for (const { path, digest } of verified.artifacts) {
       const observation = await project.reader.observe(path);

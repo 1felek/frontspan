@@ -1,5 +1,6 @@
 export type {
   AuthoredFile,
+  AuthoredResourceConfig,
   ConfigDiagnostic,
   ConfigErrorCode,
   ConfigPaths,
@@ -9,6 +10,7 @@ export type {
   HttpMethod,
   LoadedConfig,
   LoadConfigResult,
+  OfflineResourceConfig,
   OperationalPolicies,
   ResourceConfig,
   RootConfig,

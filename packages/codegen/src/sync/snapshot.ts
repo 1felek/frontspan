@@ -24,7 +24,7 @@ export type { ResourceSnapshot } from "./snapshot-shape.js";
 type SnapshotPin = BaselineLock["resources"][string];
 type EndpointPin = BaselineLock["endpoints"][string];
 // Match the existing Core revision reader's per-file ceiling.
-const maxSnapshotBytes = 256 * 1024;
+export const maxSnapshotBytes = 256 * 1024;
 const own = <T>(values: Record<string, T>, id: string): T | undefined =>
   Object.hasOwn(values, id) ? values[id] : undefined;
 const same = (a: unknown, b: unknown) =>

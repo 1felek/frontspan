@@ -24,7 +24,7 @@
         "requireStrictValidation": { "type": "boolean" },
         "allowedExecutionModes": {
           "type": "array",
-          "items": { "enum": ["proxy", "direct"] }
+          "items": { "enum": ["proxy", "direct", "types-only"] }
         },
         "deniedMethods": {
           "type": "array",

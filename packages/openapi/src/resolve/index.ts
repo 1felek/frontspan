@@ -44,9 +44,43 @@ type OriginalValidator = (
 export function importSwaggerOffline(
   request: LocalRequest,
 ): Result<ResolvedInput> {
+  return importOriginalSwagger(request);
+}
+
+// The caller authenticates the locator and pin; the producer supplies neither.
+export function importPinnedSwaggerOffline(
+  request: Pick<LocalRequest, "resourceId" | "rootFile">,
+  expectedRawDigest: string,
+): Result<ResolvedInput> {
+  if (
+    typeof expectedRawDigest !== "string" ||
+    !/^sha256:[0-9a-f]{64}$/u.test(expectedRawDigest)
+  ) {
+    return failure(
+      "OAS_RAW_PIN_REQUIRED",
+      "load",
+      "A valid raw input pin is required.",
+    );
+  }
+  const { resourceId, rootFile } = request;
+  return importOriginalSwagger(
+    { resourceId, rootFile, allowedRoots: [], limits: { documents: 1 } },
+    expectedRawDigest,
+  );
+}
+
+function importOriginalSwagger(
+  request: LocalRequest,
+  expectedRawDigest?: string,
+): Result<ResolvedInput> {
   try {
     const validate = createSwaggerValidator();
-    return resolveOffline(request, ({ raw }) => validate(raw), true);
+    return resolve(
+      request,
+      ({ raw }) => validate(raw),
+      true,
+      expectedRawDigest,
+    );
   } catch (error) {
     if (error instanceof SwaggerValidationError)
       return failure(error.code, "parse", error.message);
@@ -100,6 +134,15 @@ export function resolveOffline(
   validateOriginal: OriginalValidator | undefined,
   swaggerOnly = false,
 ): Result<ResolvedInput> {
+  return resolve(request, validateOriginal, swaggerOnly);
+}
+
+function resolve(
+  request: LocalRequest,
+  validateOriginal: OriginalValidator | undefined,
+  swaggerOnly: boolean,
+  expectedRawDigest?: string,
+): Result<ResolvedInput> {
   if (typeof validateOriginal !== "function") {
     return failure(
       "OAS_ORIGINAL_VALIDATION_REQUIRED",
@@ -149,6 +192,16 @@ export function resolveOffline(
       return { json, rawDigest: raw.rawDigest };
     }
     const rawRoot = reader.readRoot();
+    if (
+      expectedRawDigest !== undefined &&
+      rawRoot.rawDigest !== expectedRawDigest
+    ) {
+      return failure(
+        "OAS_RAW_PIN_MISMATCH",
+        "load",
+        "The captured input does not match the raw pin.",
+      );
+    }
     phase = "parse";
     const root = decode(rawRoot);
     if (swaggerOnly && rootDialect(root.json) !== "2.0") {
