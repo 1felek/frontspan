@@ -1,5 +1,7 @@
 # #107 private Core composition handoff
 
+**Landed in [#120](https://github.com/1felek/frontspan/pull/120)**, which superseded #113. The boundaries below still apply.
+
 This is implementation evidence for the Core lane of [#107](https://github.com/1felek/frontspan/issues/107), not an installed CLI contract, an acceptance of the draft [#113](https://github.com/1felek/frontspan/pull/113), or permission to ship. Compose `packages/core/src/first-generation-api.ts` at producer build time. There is no package export; the existing Sync and config entry points do not accept first-generation authority or receipts.
 
 ## Private calls
