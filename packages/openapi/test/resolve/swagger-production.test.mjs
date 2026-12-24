@@ -2,14 +2,18 @@ import { Buffer } from "node:buffer";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
+  copyFileSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   realpathSync,
   rmSync,
+  statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import process from "node:process";
 import { fileURLToPath, URL } from "node:url";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
@@ -18,7 +22,7 @@ import { ceilings, importSwaggerOffline } from "../../src/resolve/index.js";
 const { touches, launches, injected } = vi.hoisted(() => ({
   touches: [],
   launches: [],
-  injected: { current: undefined, missingDraft4: false },
+  injected: { current: undefined, missingDraft4: false, workerPaths: null },
 }));
 vi.mock("node:child_process", async (importOriginal) => {
   const child = await importOriginal();
@@ -40,6 +44,15 @@ vi.mock("node:child_process", async (importOriginal) => {
         );
         fault.runs.push({ result, options });
         return result;
+      }
+      const workerPaths = injected.workerPaths;
+      if (workerPaths && command === sandbox && isWorker(args.at(-2))) {
+        const readFlag = "--allow-fs-read=";
+        args = args.map((arg) => {
+          if (!arg.startsWith(readFlag)) return workerPaths.get(arg) ?? arg;
+          const replacement = workerPaths.get(arg.slice(readFlag.length));
+          return replacement ? readFlag + replacement : arg;
+        });
       }
       return child.spawnSync(command, args, options);
     },
@@ -295,6 +308,67 @@ describe.skipIf(!hasSandbox)(
         expect(workerLaunches()).toEqual([]);
       } finally {
         injected.missingDraft4 = false;
+      }
+    });
+
+    test("reports same-size corruption of either physical schema as a redacted worker error", async () => {
+      writeJson(rootFile, original());
+      expect(await importSwaggerOffline(request())).toMatchObject({ ok: true });
+
+      // Relocate only the worker's workspace paths into disposable fixtures.
+      // Never modify the staged schemas shared by other test processes.
+      const { args } = workerLaunches().at(-1);
+      const worker = args.at(-2);
+      const packages = resolve(dirname(worker), "../../..");
+      const readFlag = "--allow-fs-read=";
+      const workerPaths = new Map();
+      for (const arg of args.filter((value) => value.startsWith(readFlag))) {
+        const source = arg.slice(readFlag.length);
+        if (!source.startsWith(`${packages}/`)) continue;
+        const target = join(
+          directory,
+          "worker-fixture",
+          source.slice(packages.length + 1),
+        );
+        mkdirSync(dirname(target), { recursive: true });
+        if (statSync(source).isDirectory()) {
+          symlinkSync(realpathSync(source), target, "dir");
+        } else {
+          copyFileSync(source, target);
+        }
+        workerPaths.set(source, target);
+      }
+
+      injected.workerPaths = workerPaths;
+      try {
+        expect(await importSwaggerOffline(request())).toMatchObject({
+          ok: true,
+        });
+        for (const file of [
+          "draft-04.schema.json",
+          "swagger-2.0.schema.json",
+        ]) {
+          const target = workerPaths.get(join(dirname(worker), file));
+          const valid = readFileSync(target);
+          const corrupt = Buffer.from(valid);
+          // Replace one indentation space with a tab: valid JSON, wrong bytes.
+          const whitespace = corrupt.indexOf(0x20);
+          expect(whitespace).toBeGreaterThan(0);
+          corrupt[whitespace] = 0x09;
+          expect(JSON.parse(corrupt)).toEqual(JSON.parse(valid));
+          writeFileSync(target, corrupt);
+          terminal(
+            await importSwaggerOffline(request()),
+            "OAS_VALIDATOR_WORKER",
+            "parse",
+          );
+          writeFileSync(target, valid);
+        }
+        expect(await importSwaggerOffline(request())).toMatchObject({
+          ok: true,
+        });
+      } finally {
+        injected.workerPaths = null;
       }
     });
 
