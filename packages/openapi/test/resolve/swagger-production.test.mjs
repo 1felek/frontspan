@@ -357,11 +357,17 @@ describe.skipIf(!hasSandbox)(
           corrupt[whitespace] = 0x09;
           expect(JSON.parse(corrupt)).toEqual(JSON.parse(valid));
           writeFileSync(target, corrupt);
-          terminal(
-            await importSwaggerOffline(request()),
-            "OAS_VALIDATOR_WORKER",
-            "parse",
-          );
+          expect(await importSwaggerOffline(request())).toStrictEqual({
+            ok: false,
+            diagnostics: [
+              {
+                code: "OAS_VALIDATOR_WORKER",
+                phase: "parse",
+                severity: "error",
+                message: "The Swagger validator worker failed.",
+              },
+            ],
+          });
           writeFileSync(target, valid);
         }
         expect(await importSwaggerOffline(request())).toMatchObject({
