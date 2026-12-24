@@ -318,11 +318,12 @@ async function validateConfig(project: Project, config: LoadedConfig) {
     if (resourcesById.has(value.id))
       fail(location, "CFG_DUPLICATE_ID", "Duplicate resource ID.", "/id");
     resourcesById.set(value.id, value);
-    checkUrl(value.upstream.baseUrl, location, "/upstream/baseUrl");
+    if (value.upstream)
+      checkUrl(value.upstream.baseUrl, location, "/upstream/baseUrl");
     const publicUrl = value.direct?.publicBaseUrl;
     if (publicUrl) {
       checkUrl(publicUrl, location, "/direct/publicBaseUrl");
-      if (sameUrl(publicUrl, value.upstream.baseUrl))
+      if (value.upstream && sameUrl(publicUrl, value.upstream.baseUrl))
         fail(
           location,
           "CFG_DIRECT_NOT_ALLOWED",
@@ -355,6 +356,7 @@ async function validateConfig(project: Project, config: LoadedConfig) {
   }
 
   const endpointIds = new Set<string>();
+  const typesOnlyIds = new Set<string>();
   const generatedNames = new Set<string>();
   const routes: { method: string; segments: RouteSegment[] }[] = [];
   for (const [index, { value }] of endpoints.entries()) {
@@ -399,6 +401,24 @@ async function validateConfig(project: Project, config: LoadedConfig) {
       location,
       "/source/path",
     );
+    if (value.execution.mode === "types-only") {
+      if (resource.upstream)
+        fail(
+          location,
+          "CFG_SCHEMA_INVALID",
+          "Types-only endpoints require a local contract resource without an upstream.",
+          "/resourceId",
+        );
+      typesOnlyIds.add(value.id);
+      continue;
+    }
+    if (!resource.upstream)
+      fail(
+        location,
+        "CFG_SCHEMA_INVALID",
+        "Direct and proxy endpoints require a resource upstream.",
+        "/resourceId",
+      );
     if (value.query && value.query.kind !== "none" && !modules?.query)
       fail(
         location,
@@ -484,7 +504,15 @@ async function validateConfig(project: Project, config: LoadedConfig) {
           "Environment overrides an unknown resource ID.",
           "/resources",
         );
-      const ref = value.resources?.[id]?.upstream?.baseUrl;
+      const entry = value.resources?.[id];
+      if (!resource.upstream && (entry?.upstream || entry?.defaults))
+        fail(
+          location,
+          "CFG_SCHEMA_INVALID",
+          "Profiles cannot add runtime settings to a resource without an upstream.",
+          "/resources",
+        );
+      const ref = entry?.upstream?.baseUrl;
       if (ref) {
         checkUrl(ref, location, "/resources");
         if (
@@ -505,6 +533,13 @@ async function validateConfig(project: Project, config: LoadedConfig) {
           location,
           "CFG_MISSING_ENDPOINT",
           "Environment overrides an unknown endpoint ID.",
+          "/endpoints",
+        );
+      if (typesOnlyIds.has(id) && value.endpoints?.[id]?.policies)
+        fail(
+          location,
+          "CFG_SCHEMA_INVALID",
+          "Profiles cannot add runtime policies to types-only endpoints.",
           "/endpoints",
         );
     }

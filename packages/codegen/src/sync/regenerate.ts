@@ -156,6 +156,10 @@ function render(
     );
   if (profile.mode === "schemas") return renderSchemaGeneration(input);
   if (profile.mode !== "types") return failed("SYNC_GENERATION_INVALID");
+  return renderTypes(input);
+}
+
+export function renderTypes(input: GenerationInput): Outcome<Rendered> {
   const planned = planGeneration(input);
   if (!planned.ok) return planned;
   const plan = planned.value;

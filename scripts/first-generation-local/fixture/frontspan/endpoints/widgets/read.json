@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "id": "widgets.read",
+  "resourceId": "widgets",
+  "source": {
+    "method": "GET",
+    "path": "/widgets/{id}"
+  },
+  "domain": "widgets",
+  "name": "readWidget",
+  "execution": {
+    "mode": "types-only"
+  },
+  "response": {
+    "kind": "data"
+  },
+  "query": {
+    "kind": "none"
+  }
+}

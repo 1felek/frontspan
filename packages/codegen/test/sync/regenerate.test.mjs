@@ -226,10 +226,11 @@ it("refuses malformed or stale pins without returning partial regeneration", () 
     replay(lock, new Map([...snapshots, ["extra", Buffer.from("{}\n")]])),
     "SYNC_SNAPSHOT_SET_MISMATCH",
   );
-  fails(
-    replay({ ...lock, toolchain: { ...lock.toolchain, parser: "2.0.0" } }),
-    "SYNC_TOOLCHAIN_MISMATCH",
-  );
+  for (const field of ["frontspan", "parser", "emitter", "formatter"])
+    fails(
+      replay({ ...lock, toolchain: { ...lock.toolchain, [field]: "2.0.0" } }),
+      "SYNC_TOOLCHAIN_MISMATCH",
+    );
   fails(
     replay({ ...lock, policyDigest: digest("changed") }),
     "SYNC_POLICY_MISMATCH",

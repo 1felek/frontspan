@@ -84,7 +84,9 @@ export interface ExposedContract {
   name: string;
   source: { resourceId: Id; operationId: Id };
   execution:
-    { mode: "direct" } | { mode: "proxy"; method: HttpMethod; path: string };
+    | { mode: "direct" }
+    | { mode: "types-only" }
+    | { mode: "proxy"; method: HttpMethod; path: string };
   parameters: Parameter[];
   request?: { required: boolean; media: Media[] };
   success: Response[];

@@ -11,6 +11,12 @@ import {
   validateArtifactGraph,
 } from "../internal/validation.js";
 
+/**
+ * Recorded as `toolchain.formatter` in generated locks (docs/specifications/SYNC-V1.md).
+ * Change it whenever finalization would produce different bytes for the same drafts.
+ */
+export const outputNormalizationVersion = "0.0.0";
+
 export function finalizeArtifacts(
   plan: ResolvedPlan,
   drafts: readonly TextDraft[],

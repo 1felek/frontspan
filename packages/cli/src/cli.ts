@@ -10,6 +10,12 @@ import type {
 } from "./scaffold/service.js";
 import { validateProject, type LoadPresetEvidence } from "./validation.js";
 
+type GenerateRequest = Readonly<{
+  root: string;
+  endpoint: string;
+  mode: "preview" | "snapshot" | "apply" | "check" | "recover";
+}>;
+
 type CliContext = Readonly<{
   version: string;
   nodeVersion: string;
@@ -23,6 +29,7 @@ type CliContext = Readonly<{
     request: ScaffoldServiceRequest,
     loadPresetEvidence: LoadPresetEvidence,
   ) => Promise<ScaffoldOutcome>;
+  runGenerate?: (request: GenerateRequest) => Promise<0 | 2>;
   writeOut: (text: string) => void;
   writeErr: (text: string) => void;
 }>;
@@ -32,6 +39,7 @@ type GlobalOptions = {
   env?: string;
   json?: boolean;
   version?: boolean;
+  apply?: boolean;
   presetEvidence?: string;
 };
 type ReadOnlyCommand = "validate" | "doctor";
@@ -172,9 +180,11 @@ export async function runCli(
   context: CliContext,
 ): Promise<0 | 1 | 2> {
   let outcome: Outcome | undefined;
+  let generateExit: 0 | 2 | undefined;
   let helpText = "";
   let missingSelectionValue = false;
   let evidenceSelections = 0;
+  let rootSelections = 0;
   const selectionValue = (value: string) => {
     if (value.trim() === "") missingSelectionValue = true;
     return value;
@@ -188,7 +198,10 @@ export async function runCli(
         "select the project root or create parent (default: current directory)",
       )
         .preset("")
-        .argParser(selectionValue),
+        .argParser((value: string) => {
+          rootSelections++;
+          return selectionValue(value);
+        }),
     )
     .addOption(
       new Option("--env [profile]", "select a configuration profile")
@@ -318,8 +331,74 @@ export async function runCli(
     .command("doctor")
     .description("inspect the local Next.js project and configuration offline")
     .action(() => check("doctor"));
+  const runGenerate = context.runGenerate;
+  if (runGenerate) {
+    let selections = 0;
+    program
+      .command("generate")
+      .description(
+        "preview or create local Swagger types for one authored endpoint",
+      )
+      .requiredOption(
+        "--endpoint <id>",
+        "select the exact authored endpoint",
+        (id: string) => {
+          selections++;
+          return id;
+        },
+      )
+      .option(
+        "--snapshot",
+        "export canonical snapshot bytes without project writes",
+      )
+      .option(
+        "--check",
+        "verify local consistency, not organizational acceptance",
+      )
+      .option("--recover", "preview and request approval for pending recovery")
+      .action(
+        async ({
+          endpoint,
+          snapshot,
+          check,
+          recover,
+        }: {
+          endpoint: string;
+          snapshot?: boolean;
+          check?: boolean;
+          recover?: boolean;
+        }) => {
+          const { cwd, env, json, version, apply } = options();
+          if (
+            selections !== 1 ||
+            rootSelections > 1 ||
+            !/^[a-z][a-z0-9-]{0,62}\.[a-z][a-z0-9-]{0,62}$/u.test(endpoint) ||
+            [snapshot, apply, check, recover].filter(Boolean).length > 1 ||
+            env !== undefined ||
+            context.readEnvironmentProfile() !== undefined ||
+            json ||
+            version
+          )
+            program.error("Invalid local generation selection or options.");
+          generateExit = await runGenerate({
+            root: context.resolveRoot(cwd),
+            endpoint,
+            mode: snapshot
+              ? "snapshot"
+              : apply
+                ? "apply"
+                : check
+                  ? "check"
+                  : recover
+                    ? "recover"
+                    : "preview",
+          });
+        },
+      );
+  }
   registerScaffoldCommands(program, {
     resolveRoot: context.resolveRoot,
+    localGenerate: runGenerate !== undefined,
     readValidationSelection,
     loadPresetEvidence,
     showVersion: () => {
@@ -367,5 +446,6 @@ export async function runCli(
       outcome = unexpected();
     }
   }
+  if (generateExit !== undefined) return generateExit;
   return report(outcome ?? unexpected(), options().json === true, context);
 }

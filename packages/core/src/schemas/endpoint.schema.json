@@ -43,6 +43,12 @@
         {
           "type": "object",
           "additionalProperties": false,
+          "required": ["mode"],
+          "properties": { "mode": { "const": "types-only" } }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
           "required": ["mode", "method", "path"],
           "properties": {
             "mode": { "const": "proxy" },
@@ -122,6 +128,21 @@
           "maximum": 9007199254740991
         }
       }
+    }
+  },
+  "if": {
+    "required": ["execution"],
+    "properties": {
+      "execution": {
+        "required": ["mode"],
+        "properties": { "mode": { "const": "types-only" } }
+      }
+    }
+  },
+  "then": {
+    "properties": {
+      "query": { "properties": { "kind": { "const": "none" } } },
+      "policies": false
     }
   },
   "$defs": {
