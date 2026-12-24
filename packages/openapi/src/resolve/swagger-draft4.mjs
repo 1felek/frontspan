@@ -193,6 +193,9 @@ function createCandidate(meta) {
     if (!Object.hasOwn(formats, schema.format)) {
       throw Error("Unexpected trusted format.");
     }
+    // The existing Swagger gate treats authored pattern as a string; it does
+    // not compile it. Keep regex assertions when validating the trusted schema.
+    if (schema.format === "regex" && !options.frontspanTrustedSchema) return;
     if (typeof instance !== "string" || formats[schema.format](instance))
       return;
     return error(instance, schema, options, ctx, "format");
@@ -289,7 +292,12 @@ export function compileSchema() {
   verifyTrustedSchema(swagger, meta, swagger);
   const validator = createCandidate(meta);
   const options = { disableFormat: false, allowUnknownAttributes: false };
-  if (validator.validate(swagger, meta, options).valid !== true) {
+  if (
+    validator.validate(swagger, meta, {
+      ...options,
+      frontspanTrustedSchema: true,
+    }).valid !== true
+  ) {
     throw new Error("Invalid trusted Swagger schema.");
   }
   return (document) => {

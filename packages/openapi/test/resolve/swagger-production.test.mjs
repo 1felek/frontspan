@@ -18,7 +18,7 @@ import { ceilings, importSwaggerOffline } from "../../src/resolve/index.js";
 const { touches, launches, injected } = vi.hoisted(() => ({
   touches: [],
   launches: [],
-  injected: { current: undefined },
+  injected: { current: undefined, missingDraft4: false },
 }));
 vi.mock("node:child_process", async (importOriginal) => {
   const child = await importOriginal();
@@ -53,7 +53,17 @@ vi.mock("node:fs", async (importOriginal) => {
       touches.push(path);
       return method(path, ...args);
     };
-  const realpathSync = observe(fs.realpathSync);
+  const realpathSync = observe((path, ...args) => {
+    if (
+      injected.missingDraft4 &&
+      String(path).endsWith("/draft-04.schema.json")
+    ) {
+      throw Object.assign(new Error("Missing trusted test artifact"), {
+        code: "ENOENT",
+      });
+    }
+    return fs.realpathSync(path, ...args);
+  });
   realpathSync.native = observe(fs.realpathSync.native);
   // Observe parent-side source access; delegate all operations to the real filesystem.
   return {
@@ -219,6 +229,31 @@ describe.skipIf(!hasSandbox)(
         rootFile,
       );
       expect(blockedRead).toBe("ERR_ACCESS_DENIED FileSystemRead");
+      const blockedChild = runProbe(
+        launchPrefix,
+        `
+        import { spawnSync } from "node:child_process";
+        try {
+          spawnSync("/usr/bin/true");
+          console.log("unexpected child");
+        } catch (error) {
+          console.log(error.code, error.permission);
+        }
+      `,
+        rootFile,
+      );
+      expect(blockedChild).toBe("ERR_ACCESS_DENIED ChildProcess");
+
+      for (const frame of [
+        Buffer.from([0, 0, 0]),
+        Buffer.from([0, 0, 0, 1]),
+        Buffer.alloc(4 + 1024 ** 2 + 1),
+      ]) {
+        const result = spawnSync(command, args, { ...options, input: frame });
+        expect(result.status).toBe(1);
+        expect(result.stdout.byteLength).toBe(0);
+        expect(result.stderr.byteLength).toBe(0);
+      }
 
       // Reuse the launched profile without Node permissions, so only the OS
       // sandbox can deny the write and the loopback bind.
@@ -248,11 +283,29 @@ describe.skipIf(!hasSandbox)(
       ]);
     });
 
+    test("fails before accessing the source when the trusted Draft 4 asset is missing", async () => {
+      writeJson(rootFile, original());
+      injected.missingDraft4 = true;
+      try {
+        terminal(
+          await importSwaggerOffline(request()),
+          "OAS_VALIDATOR_UNAVAILABLE",
+        );
+        expect(touches).not.toContain(rootFile);
+        expect(workerLaunches()).toEqual([]);
+      } finally {
+        injected.missingDraft4 = false;
+      }
+    });
+
     test("keeps original Swagger format and JSON equality assertions", async () => {
       const schema = {
         ...original(),
         info: { ...original().info, contact: { email: "api@example.invalid" } },
-        definitions: { Model: { enum: [{}, []] } },
+        definitions: {
+          Model: { enum: [{}, []] },
+          Pattern: { type: "string", pattern: "[" },
+        },
       };
       writeJson(rootFile, schema);
       expect(await importSwaggerOffline(request())).toMatchObject({ ok: true });
