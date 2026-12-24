@@ -148,6 +148,28 @@ test("hard constraints accumulate independently of ordinary defaults", () => {
   fails(() => evaluatePolicy(c, presets));
 });
 
+test("types-only remains subject to explicit preset modes and denied methods", () => {
+  const c = fixture();
+  expect(evaluatePolicy(c, []).policy.allowedExecutionModes).toEqual([
+    "direct",
+    "proxy",
+  ]);
+  c.endpoints[0].value.execution = { mode: "types-only" };
+  delete c.resources[0].value.upstream;
+  expect(evaluatePolicy(c, []).policy.allowedExecutionModes).toEqual([
+    "direct",
+    "proxy",
+    "types-only",
+  ]);
+  const explicit = preset({ allowedExecutionModes: ["types-only", "proxy"] });
+  fails(() =>
+    evaluatePolicy(c, [explicit, preset({ allowedExecutionModes: ["proxy"] })]),
+  );
+  fails(() =>
+    evaluatePolicy(c, [explicit, preset({ deniedMethods: ["GET"] })]),
+  );
+});
+
 test("rejects disjoint modes even without endpoints, denied methods, and missing or disallowed persisted execution", () => {
   const c = fixture();
   const withModes = (modes) => preset({ allowedExecutionModes: modes });

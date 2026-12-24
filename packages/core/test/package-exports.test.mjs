@@ -67,6 +67,22 @@ test("Node ESM consumers get strict JSON only from the dedicated subpath", () =>
   });
 });
 
+test("first generation is not a package subpath or part of Sync", () => {
+  const script = `
+    import assert from "node:assert/strict";
+    import * as sync from "@frontspan/core/sync-transaction";
+    assert.deepEqual(Object.keys(sync), [
+      "applySyncPlan", "applySyncRecovery", "prepareSyncApply", "previewSyncRecovery",
+    ]);
+    for (const subpath of ["first-generation", "dist/first-generation-api.js", "dist/sync-journal.mjs"]) {
+      await assert.rejects(import("@frontspan/core/" + subpath), { code: "ERR_PACKAGE_PATH_NOT_EXPORTED" });
+    }
+  `;
+  execFileSync(process.execPath, ["--input-type=module", "--eval", script], {
+    cwd: consumer,
+  });
+});
+
 test("NodeNext consumers can use the package's IR and strict JSON declarations", () => {
   const entry = join(consumer, "consumer.mts");
   writeFileSync(

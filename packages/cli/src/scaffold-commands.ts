@@ -14,6 +14,7 @@ type Controls = {
 };
 
 type CommandServices = Readonly<{
+  localGenerate?: boolean;
   resolveRoot: (root: string | undefined) => string;
   readValidationSelection: () => {
     profile?: string;
@@ -47,7 +48,12 @@ export function registerScaffoldCommands(
   // Parse shared options together: a missing value must not consume --json or
   // borrow a later positional argument after the root removes that flag.
   program
-    .option("--apply", "apply a reviewed scaffold plan (init, create or add)")
+    .option(
+      "--apply",
+      services.localGenerate
+        ? "apply with terminal consent (generate) or an exact digest (init, create, add)"
+        : "apply a reviewed scaffold plan (init, create or add)",
+    )
     .on("option:apply", () => {
       applyCount++;
     });
@@ -75,6 +81,11 @@ export function registerScaffoldCommands(
   const options = () => program.opts<Controls>();
   program.hook("preAction", (_root, action) => {
     const { apply, approve, env, packageManager, version } = options();
+    if (services.localGenerate && action.name() === "generate") {
+      if (applyCount > 1 || approvalCount || managerCount)
+        program.error("Local generation uses terminal consent only.");
+      return;
+    }
     if (
       (applyCount || approvalCount || managerCount) &&
       (version || !isScaffoldOperation(action.name()))

@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { finalizeArtifacts } from "../src/artifacts/index.js";
+import {
+  finalizeArtifacts,
+  outputNormalizationVersion,
+} from "../src/artifacts/index.js";
 import type { ResolvedPlan } from "../src/internal/contracts.js";
 
 const types = "src/generated/items/types.ts";
@@ -30,6 +33,45 @@ const drafts = [
 ];
 
 describe("finalizeArtifacts", () => {
+  it("pins the exact normalized bytes to the recorded normalization version", () => {
+    const normalize = (content: string) => {
+      const result = finalizeArtifacts(
+        { ...plan, artifacts: [plan.artifacts[1]] },
+        [{ path: types, content }],
+      );
+      if (!result.ok) throw new Error("Expected valid synthetic drafts");
+      return result.value[0].content;
+    };
+    // If an expected output changes, choose a new version; do not reuse this one.
+    expect({
+      version: outputNormalizationVersion,
+      outputs: [
+        "",
+        "a",
+        "a\n",
+        "a\n\n",
+        "\ufeff\ufeffa\ufeffb",
+        "a\r\nb\rc\n\r",
+        "a  \n\tb;;\n",
+        "const x = {a:1,b:'2'}",
+        "e\u0301\u2028\u00a0",
+      ].map(normalize),
+    }).toEqual({
+      version: "0.0.0",
+      outputs: [
+        "\n",
+        "a\n",
+        "a\n",
+        "a\n\n",
+        "a\ufeffb\n",
+        "a\nb\nc\n\n",
+        "a  \n\tb;;\n",
+        "const x = {a:1,b:'2'}\n",
+        "e\u0301\u2028\u00a0\n",
+      ],
+    });
+  });
+
   it("matches one draft per artifact, normalizes bytes and hashes in sorted order", () => {
     const result = finalizeArtifacts(plan, drafts);
     expect(result).toEqual(finalizeArtifacts(plan, [...drafts].reverse()));

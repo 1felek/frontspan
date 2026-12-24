@@ -21,7 +21,7 @@ Tracked path frontspan/frontspan.lock.json. Strict JSON, versioned, no timestamp
     "frontspan": "0.1.0",
     "parser": "<exact installed version>",
     "emitter": "<exact implementation version>",
-    "formatter": "<exact installed version>"
+    "formatter": "<exact output normalization version>"
   },
   "generationInputDigest": "sha256:...",
   "policyDigest": "sha256:...",
@@ -50,6 +50,16 @@ Tracked path frontspan/frontspan.lock.json. Strict JSON, versioned, no timestamp
 ```
 
 Snapshot digest covers canonical snapshot bytes; source digest covers canonical relevant source graph; exposed digest covers endpoint plus reachable schema graph (cycles represented by IDs, canonical sorted nodes, not recursive hash expansion). Raw digest hashes original source bytes, may change without semantic changes. Include exact preset versions and generation-relevant config/policy fingerprint in generation input. Policy digest excludes resolved env/secret values; runtime environment validation independently required. Lock includes baseline pointer and ownership, not authentication or authorization. Unknown lock version fails; explicit migration uses preview and recoverable writer. No implicit lock regeneration when missing. Use canonical serialization/sha256 from generation spec. Lock written last in transaction, baseline changes only after successful apply. Git tracks lock and authorized snapshots and generated source together; do not commit one without applicable counterparts. Private snapshots require accessible pinned bytes.
+
+### Toolchain versions
+
+- `frontspan` and `parser` are exact installed versions. `parser` is the structural validator that admitted the source document.
+- `emitter` is the exact version of Frontspan's built-in emitter implementation.
+- `formatter` is the exact version of whatever produces the final artifact bytes from emitted drafts. No external formatter is installed today, so it records the version of Frontspan's built-in output normalization, currently `0.0.0`: remove leading byte-order marks, convert line endings to LF and ensure a terminal newline. It does not describe the repository's development formatter.
+
+Any change that makes output normalization produce different bytes for the same drafts requires a new `formatter` version in the same change. Never reuse a version for different behavior. Adopting an external formatter requires an amendment here that keeps its versions distinguishable from built-in ones.
+
+These rules define existing v1 values; they do not change the lock format. Check and apply still require an exact toolchain match, so a version change makes earlier locks mismatch. Moving a baseline to a new toolchain needs an explicit reviewed migration, never an automatic rewrite.
 
 ## Diff and classification
 

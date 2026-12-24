@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "widgets",
+  "kind": "http",
+  "contract": {
+    "kind": "file",
+    "path": "frontspan/contracts/widgets.swagger.json"
+  }
+}

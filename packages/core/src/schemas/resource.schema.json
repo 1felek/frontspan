@@ -3,7 +3,7 @@
   "title": "Frontspan HTTP resource v1",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schemaVersion", "id", "kind", "contract", "upstream"],
+  "required": ["schemaVersion", "id", "kind", "contract"],
   "properties": {
     "$schema": { "$ref": "#/$defs/text" },
     "schemaVersion": { "const": 1 },
@@ -82,6 +82,14 @@
           "maximum": 9007199254740991
         }
       }
+    }
+  },
+  "if": { "required": ["upstream"] },
+  "else": {
+    "properties": {
+      "contract": { "properties": { "kind": { "const": "file" } } },
+      "direct": false,
+      "defaults": false
     }
   },
   "$defs": {

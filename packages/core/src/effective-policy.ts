@@ -88,7 +88,10 @@ function intersection<T>(
 ): Set<T> {
   return new Set(previous ? next.filter((item) => previous.has(item)) : next);
 }
-function mergePresets(presets: readonly PresetDocument[]) {
+function mergePresets(
+  presets: readonly PresetDocument[],
+  usesTypesOnly: boolean,
+) {
   let defaults = builtin;
   let maxTimeoutMs: number | undefined;
   let maxRetries: number | undefined;
@@ -130,8 +133,12 @@ function mergePresets(presets: readonly PresetDocument[]) {
   const policy = {
     ...(maxTimeoutMs === undefined ? {} : { maxTimeoutMs }),
     ...(maxRetries === undefined ? {} : { maxRetries }),
+    // Keep the effective policy (and its digest) unchanged for existing projects.
     allowedExecutionModes: [
-      ...(modes ?? (["direct", "proxy"] as const)),
+      ...(modes ??
+        (usesTypesOnly
+          ? (["direct", "proxy", "types-only"] as const)
+          : (["direct", "proxy"] as const))),
     ].sort(),
     deniedMethods: [...denied].sort(),
     requireStrictValidation: strict,
@@ -221,9 +228,9 @@ type EffectivePolicy = Readonly<{
   policyProvenance: Readonly<Record<keyof Constraints, readonly Source[]>>;
   resources: readonly Readonly<{
     id: string;
-    upstreamBaseUrl: ValueRef;
+    upstreamBaseUrl?: ValueRef;
     publicBaseUrl?: ValueRef;
-    provenance: Readonly<{ upstreamBaseUrl: Source; publicBaseUrl?: Source }>;
+    provenance: Readonly<{ upstreamBaseUrl?: Source; publicBaseUrl?: Source }>;
   }>[];
   endpoints: readonly Readonly<{
     id: string;
@@ -246,7 +253,12 @@ export function evaluatePolicy(
       : config.environments.find(({ value }) => value.name === profile)?.value;
   if (profile !== undefined && !selected)
     throw new PolicyError("CFG_PROFILE_INVALID");
-  const { defaults, policy, policyProvenance } = mergePresets(presets);
+  const { defaults, policy, policyProvenance } = mergePresets(
+    presets,
+    config.endpoints.some(
+      ({ value }) => value.execution?.mode === "types-only",
+    ),
+  );
   if (policy.requireStrictValidation && !config.root.value.modules?.validation)
     violation();
   const root = overlay(defaults, config.root.value.defaults, "root");
@@ -255,17 +267,20 @@ export function evaluatePolicy(
   const resources = config.resources.map(({ value }) => {
     resourceDefaults.set(value.id, overlay(root, value.defaults, "resource"));
     const override = own(selected?.resources, value.id)?.upstream?.baseUrl;
+    const upstreamRef = override ?? value.upstream?.baseUrl;
     const publicRef = value.direct?.publicBaseUrl;
     if (publicRef?.kind === "env" && !publicNames.has(publicRef.name))
       violation();
     return {
       id: value.id,
-      upstreamBaseUrl: { ...(override ?? value.upstream.baseUrl) },
+      ...(upstreamRef && { upstreamBaseUrl: { ...upstreamRef } }),
       ...(publicRef && { publicBaseUrl: { ...publicRef } }),
       provenance: {
-        upstreamBaseUrl: override
-          ? ("profile.resource" as const)
-          : ("resource" as const),
+        ...(upstreamRef && {
+          upstreamBaseUrl: override
+            ? ("profile.resource" as const)
+            : ("resource" as const),
+        }),
         ...(publicRef && { publicBaseUrl: "resource" as const }),
       },
     };

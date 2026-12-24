@@ -165,3 +165,57 @@ test.each([
     expect(JSON.stringify(result)).not.toContain("synthetic-sensitive");
   },
 );
+
+test.each([
+  ["no explicit list", {}, ["direct", "proxy", "types-only"]],
+  ["legacy proxy list", { allowedExecutionModes: ["proxy"] }, null],
+  ["empty list", { allowedExecutionModes: [] }, null],
+  ["types-only list", { allowedExecutionModes: ["types-only"] }, null],
+  [
+    "explicit mixed list",
+    { allowedExecutionModes: ["proxy", "types-only"] },
+    ["proxy", "types-only"],
+  ],
+  ["denied offline method", { deniedMethods: ["POST"] }, null],
+  ["inherited defaults above cap", { maxTimeoutMs: 7000 }, null],
+])(
+  "keeps preset constraints in a mixed project: %s",
+  async (_, policy, modes) => {
+    await put("frontspan/resources/offline.json", {
+      schemaVersion: 1,
+      id: "offline",
+      kind: "http",
+      contract: { kind: "file", path: "contracts/offline.json" },
+    });
+    await put("frontspan/endpoints/catalog/offline.json", {
+      schemaVersion: 1,
+      id: "catalog.offline",
+      resourceId: "offline",
+      domain: "catalog",
+      name: "offlineCatalog",
+      source: { method: "POST", path: "/offline" },
+      execution: { mode: "types-only" },
+      response: { kind: "data" },
+    });
+    const document = { ...approved, policy };
+    await put(directory + "/" + file, document);
+    expect((await loadConfig(root)).ok).toBe(true);
+    const result = await loadEffectiveConfig(root, {
+      evidence: evidence(document),
+    });
+    if (!modes) {
+      error(result, "CFG_POLICY_VIOLATION");
+      return;
+    }
+    expect(result.ok).toBe(true);
+    expect(result.config.policy.allowedExecutionModes).toEqual(modes);
+    expect(result.config.endpoints).toContainEqual(
+      expect.objectContaining({
+        id: "catalog.offline",
+        executionMode: "types-only",
+        policies: expect.objectContaining({ timeoutMs: 8000 }),
+        provenance: expect.objectContaining({ timeoutMs: "preset:0" }),
+      }),
+    );
+  },
+);

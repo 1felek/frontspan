@@ -1,7 +1,7 @@
 import { Buffer } from "node:buffer";
 import { spawnSync } from "node:child_process";
 import { readFileSync, realpathSync, statSync } from "node:fs";
-import { join, relative, sep } from "node:path";
+import { join, sep } from "node:path";
 import { performance } from "node:perf_hooks";
 import process from "node:process";
 import { fileURLToPath, URL } from "node:url";
@@ -53,8 +53,9 @@ export class SwaggerValidationError extends Error {
 }
 
 function launchArguments() {
-  const openapi = realpathSync(
-    fileURLToPath(new URL("../../", import.meta.url)),
+  const openapi = fileURLToPath(new URL("../../", import.meta.url)).replace(
+    /\/$/u,
+    "",
   );
   const localModules = join(openapi, "node_modules");
   const store = join(openapi, "../../node_modules/.pnpm");
@@ -77,39 +78,60 @@ function launchArguments() {
       throw new SwaggerValidationError("OAS_VALIDATOR_UNAVAILABLE");
     }
   }
-  if (realpathSync(join(localModules, "@frontspan/core")) !== core) {
+  const { name } = JSON.parse(
+    readFileSync(join(openapi, "package.json"), "utf8"),
+  );
+  const installed = name === "@frontspan/first-generation-producer";
+  if (installed) {
+    const coreManifest = JSON.parse(
+      readFileSync(join(core, "package.json"), "utf8"),
+    );
+    if (
+      !openapi.endsWith(
+        `${sep}node_modules${sep}@frontspan${sep}first-generation-producer`,
+      ) ||
+      coreManifest.name !== "@frontspan/core" ||
+      coreManifest.version !== "0.0.0"
+    ) {
+      throw new SwaggerValidationError("OAS_VALIDATOR_UNAVAILABLE");
+    }
+  } else if (
+    name !== "@frontspan/openapi" ||
+    realpathSync(join(localModules, "@frontspan/core")) !== core
+  ) {
     throw new SwaggerValidationError("OAS_VALIDATOR_UNAVAILABLE");
   }
 
   // Grant individual installed package roots and the symlink spellings Node
   // uses to resolve them, never a workspace or virtual-store directory.
-  /** @param {string} modules @param {string} name @param {string} version */
-  function addPackage(modules, name, version) {
-    const link = join(modules, name);
+  /** @param {string} name @param {string} version */
+  function addPackage(name, version, grant = true) {
+    const link = join(localModules, name);
     const root = realpathSync(link);
-    const [bucket, directory, ...installedName] = relative(store, root).split(
-      sep,
-    );
-    const key = `${name.replace("/", "+")}@${version}`;
+    const manifestPath = join(root, "package.json");
     if (
-      directory !== "node_modules" ||
-      installedName.join("/") !== name ||
-      bucket !== key
+      installed
+        ? root !== link ||
+          !statSync(root).isDirectory() ||
+          realpathSync(manifestPath) !== manifestPath
+        : root !== join(store, `${name}@${version}`, "node_modules", name)
     ) {
       throw new SwaggerValidationError("OAS_VALIDATOR_UNAVAILABLE");
     }
-    const manifest = JSON.parse(
-      readFileSync(join(root, "package.json"), "utf8"),
-    );
+    const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
     if (manifest.name !== name || manifest.version !== version) {
       throw new SwaggerValidationError("OAS_VALIDATOR_UNAVAILABLE");
     }
-    reads.add(link);
-    reads.add(root);
+    if (grant) {
+      reads.add(link);
+      reads.add(root);
+    }
   }
 
-  addPackage(localModules, "jsonschema", "1.5.0");
-  addPackage(localModules, "js-yaml", "5.5.0");
+  addPackage("jsonschema", "1.5.0");
+  addPackage("js-yaml", "5.5.0");
+  // Verify the installed copy but do not grant reads to js-yaml's CLI dependency.
+  if (installed) addPackage("argparse", "3.0.4", false);
 
   // Node interprets a wildcard in a permission path as a pattern.
   const readFlags = [...reads].map((path) => {

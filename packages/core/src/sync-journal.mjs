@@ -1,4 +1,4 @@
-// Internal to the sync admission service. Receipts must be retained outside the
+// Internal to the Sync and first-generation admission services. Receipts must be retained outside the
 // checkout. This coordinates cooperating writers, not hostile filesystem races.
 import { Buffer } from "node:buffer";
 import { createHmac, randomUUID } from "node:crypto";
@@ -45,13 +45,14 @@ import {
   uuid,
 } from "./config-transaction.mjs";
 
-const kind = "sync";
-const version = 2;
+const sync = "sync";
+const first = "first-generation";
+const versionOf = (kind) => (kind === sync ? 2 : 1);
 const baseline = "frontspan/frontspan.lock.json";
 const maxEntries = 1024;
 const maxTail = 512 * 1024;
 const issued = new WeakMap();
-const work = (id) => `${store}/${id}.sync`;
+const work = ({ id, kind }) => `${store}/${id}.${kind}`;
 const identity = (s) => `${s.dev}:${s.ino}:${s.birthtimeNs}`;
 const stamp = (s) => `${identity(s)}:${s.mtimeNs}`;
 const isIdentity = (s) => typeof s === "string" && /^\d+:\d+:-?\d+$/u.test(s);
@@ -60,10 +61,13 @@ const isStamp = (s) =>
 const fold = (s) =>
   s.normalize("NFC").toUpperCase().toLowerCase().normalize("NFC");
 const changed = (e) => !e.before || !e.after || !e.before.equals(e.after);
-const privateFile = (id, i, slot) => `${work(id)}/${i}.${slot}`;
+const privateFile = (j, i, slot) => `${work(j)}/${i}.${slot}`;
 
 /** @typedef {Readonly<{file: string, beforeDigest: string | null, after: string | null}>} Entry */
 /** @typedef {Readonly<{kind: "sync", version: 2, id: string, digest: string, proof: string}>} Receipt */
+/** @typedef {Readonly<{kind: "first-generation", version: 1, id: string, digest: string, proof: string}>} FirstReceipt */
+/** @typedef {Receipt | FirstReceipt} JournalReceipt */
+/** @typedef {{projectBinding: string, planDigest: string, parents: Readonly<Record<string, string>>}} FirstPlan */
 /** @typedef {"rollback" | "discard" | "cleanup"} Action */
 
 function validatePaths(files) {
@@ -86,7 +90,23 @@ function validatePaths(files) {
     for (let i = key.indexOf("/"); i !== -1; i = key.indexOf("/", i + 1))
       check(!keys.has(key.slice(0, i)));
 }
-function capture(entries) {
+function validateFirstPaths(files) {
+  const paths = files.slice(0, -1);
+  check(paths.length === 3);
+  const types = paths.find((file) => file.endsWith("/types.ts"));
+  check(types);
+  const domain = dirname(types);
+  const generatedRoot = dirname(domain);
+  check(
+    generatedRoot !== "." &&
+      !fold(generatedRoot).split("/").includes("node_modules") &&
+      paths.includes(`${generatedRoot}/index.ts`) &&
+      paths.includes(`${domain}/index.ts`) &&
+      paths.every((path, i) => i === 0 || paths[i - 1] < path),
+  );
+  return generatedRoot;
+}
+function capture(entries, firstPlan) {
   check(Array.isArray(entries) && entries.length <= maxEntries);
   let total = 0;
   const captured = Array.from(entries, (e) => {
@@ -118,7 +138,15 @@ function capture(entries) {
     };
   });
   validatePaths(captured.map((e) => e.file));
-  check(captured.at(-1).beforeDigest && captured.at(-1).after);
+  if (firstPlan) {
+    validateFirstPaths(captured.map((e) => e.file));
+    check(
+      captured.length > 1 &&
+        captured.every((e) => e.beforeDigest === null && e.after),
+    );
+  } else {
+    check(captured.at(-1).beforeDigest && captured.at(-1).after);
+  }
   return { captured, total };
 }
 // st_dev alone does not distinguish Linux bind mounts. Compare the already
@@ -222,7 +250,7 @@ function encode(j) {
     }),
   );
 }
-function decode(raw) {
+function decode(raw, kind) {
   const j = JSON.parse(raw.toString("utf8"));
   check(Array.isArray(j?.entries) && j.entries.length <= maxEntries);
   let total = 0;
@@ -256,10 +284,20 @@ function decode(raw) {
     return { file, parent, old, mode, gid, before: image(b), after: image(a) };
   });
   validatePaths(j.entries.map((e) => e.file));
-  check(j.entries.at(-1).before && j.entries.at(-1).after);
+  if (kind === first) {
+    validateFirstPaths(j.entries.map((e) => e.file));
+    check(
+      digest(j.planDigest) &&
+        j.entries.length > 1 &&
+        j.entries.every((e) => e.before === null && e.after),
+    );
+  } else {
+    check(j.entries.at(-1).before && j.entries.at(-1).after);
+  }
   return j;
 }
-function credential(r) {
+function credential(r, kind) {
+  const version = versionOf(kind);
   const id = r?.id,
     proof = r?.proof,
     d = r?.digest;
@@ -274,7 +312,7 @@ function credential(r) {
 }
 function auth(r, label, text) {
   return createHmac("sha256", r.proof)
-    .update(`${kind}:${version}:${r.digest}:${label}:`)
+    .update(`${r.kind}:${r.version}:${r.digest}:${label}:`)
     .update(text)
     .digest("hex");
 }
@@ -290,6 +328,11 @@ function unseal(r, label, line) {
   );
   return JSON.parse(text);
 }
+function commitment(kind, proof, root, planDigest) {
+  return kind === sync
+    ? hash(proof)
+    : hash(JSON.stringify([first, 1, root, planDigest, proof]));
+}
 async function journal(c, r) {
   check(await inspect(c, lock), "TX_MANUAL");
   await requireRootMount(c, store, await inspect(c, store));
@@ -301,14 +344,15 @@ async function journal(c, r) {
       raw.length <= maxJournal &&
       sha256Digest(raw) === r.digest,
   );
-  const j = decode(raw);
+  const j = decode(raw, r.kind);
   check(
-    j.version === version &&
-      j.kind === kind &&
+    j.version === r.version &&
+      j.kind === r.kind &&
       j.id === r.id &&
       j.root === c.binding &&
       j.host === host &&
-      j.receiptCommitment === hash(r.proof) &&
+      j.receiptCommitment ===
+        commitment(r.kind, r.proof, c.binding, j.planDigest) &&
       uuid(j.session) &&
       Number.isSafeInteger(j.pid) &&
       j.pid > 0,
@@ -416,14 +460,16 @@ async function release(c, r, previous) {
  * @param {() => boolean | Promise<boolean>} revalidate
  * @param {() => boolean | Promise<boolean>} [verifyResult]
  * @param {() => boolean | Promise<boolean>} [beforeBaseline]
- * @returns {Promise<Receipt>}
+ * @param {FirstPlan} [firstPlan]
+ * @returns {Promise<JournalReceipt>}
  */
-export function prepareSyncTransaction(
+function prepareTransaction(
   root,
   entries,
   revalidate,
   verifyResult,
   beforeBaseline,
+  firstPlan,
 ) {
   return redact(async () => {
     check(
@@ -431,12 +477,25 @@ export function prepareSyncTransaction(
         (verifyResult === undefined || typeof verifyResult === "function") &&
         (beforeBaseline === undefined || typeof beforeBaseline === "function"),
     );
-    const input = capture(entries);
+    const input = capture(entries, firstPlan);
     const c = await context(root);
+    const kind = firstPlan ? first : sync;
+    const version = versionOf(kind);
+    if (firstPlan) {
+      check(
+        digest(firstPlan.planDigest) && c.binding === firstPlan.projectBinding,
+        "TX_CONFLICT",
+      );
+      await idleWriter(c);
+      const files = input.captured.map((e) => e.file);
+      await observeTargets(c, validateFirstPaths(files), files, 0);
+    }
     const images = [];
     for (const e of input.captured) {
       await checkSpelling(c, e.file);
       const p = await parent(c, e.file);
+      if (firstPlan)
+        check(firstPlan.parents[e.file] === hash(p), "TX_CONFLICT");
       const old = await optionalImage(c, e.file);
       check(
         e.beforeDigest === null
@@ -462,7 +521,13 @@ export function prepareSyncTransaction(
       version,
       kind,
       id,
-      receiptCommitment: hash(proof),
+      receiptCommitment: commitment(
+        kind,
+        proof,
+        c.binding,
+        firstPlan?.planDigest,
+      ),
+      ...(firstPlan ? { planDigest: firstPlan.planDigest } : {}),
       root: c.binding,
       host,
       pid: process.pid,
@@ -485,7 +550,7 @@ export function prepareSyncTransaction(
       verifyResult,
       beforeBaseline,
     });
-    return receipt;
+    return /** @type {JournalReceipt} */ (receipt);
   });
 }
 
@@ -498,8 +563,8 @@ async function validateCallback(fn) {
   }
   check(result === true, "TX_REVALIDATE");
 }
-async function workspace(c, id, expected, optional) {
-  const s = await inspect(c, work(id));
+async function workspace(c, journal, expected, optional) {
+  const s = await inspect(c, work(journal));
   if (expected === null || !s) {
     check(!s && (expected === null || optional), "TX_MANUAL");
     return undefined;
@@ -517,27 +582,21 @@ async function stage(c, j) {
   const images = [];
   let owner = null;
   if (j.entries.some(changed)) {
-    await mkdir(location(c, work(j.id)), { mode: 0o700 });
-    owner = identity(await workspace(c, j.id, undefined, false));
+    await mkdir(location(c, work(j)), { mode: 0o700 });
+    owner = identity(await workspace(c, j, undefined, false));
     await syncDir(c, store);
   }
   for (const [i, e] of j.entries.entries()) {
     const pair = [null, null];
     if (changed(e) && e.after) {
       pair[0] = stamp(
-        await stageImage(
-          c,
-          privateFile(j.id, i, "next"),
-          e.after,
-          e.mode,
-          e.gid,
-        ),
+        await stageImage(c, privateFile(j, i, "next"), e.after, e.mode, e.gid),
       );
       if (e.before)
         pair[1] = stamp(
           await stageImage(
             c,
-            privateFile(j.id, i, "undo"),
+            privateFile(j, i, "undo"),
             e.before,
             e.mode,
             e.gid,
@@ -556,7 +615,7 @@ async function scan(c, record, rollingBack = 0) {
   const { j, ready, decision } = record;
   const dir = await workspace(
     c,
-    j.id,
+    j,
     ready ? ready.workspace : null,
     Boolean(decision),
   );
@@ -566,7 +625,7 @@ async function scan(c, record, rollingBack = 0) {
     ordinal = 0,
     foundBefore = false;
   async function slot(i, name, e, bytes, expectedStamp) {
-    const path = privateFile(j.id, i, name);
+    const path = privateFile(j, i, name);
     const observed = dir && (await optionalImage(c, path));
     if (observed || (!decision && bytes !== null)) {
       check(matches(observed, e, bytes, expectedStamp), "TX_MANUAL");
@@ -610,12 +669,12 @@ async function scan(c, record, rollingBack = 0) {
     await slot(i, "deleted", e, after && !e.after ? e.before : null, e.old);
   }
   if (dir) {
-    const listing = await opendir(location(c, work(j.id)));
+    const listing = await opendir(location(c, work(j)));
     let count = 0;
     for await (const entry of listing)
       check(++count <= cleanup.size && cleanup.has(entry.name), "TX_MANUAL");
     check(count === cleanup.size, "TX_MANUAL");
-    const end = await workspace(c, j.id, ready.workspace, false);
+    const end = await workspace(c, j, ready.workspace, false);
     check(dir.ctimeNs === end.ctimeNs, "TX_MANUAL");
   }
   return { prefix, cleanup, evidence };
@@ -652,9 +711,9 @@ async function mutate(c, record, i, undoing) {
     check(matches(await target(c, e), e, e.before, e.old), "TX_CONFLICT");
     return;
   }
-  await workspace(c, j.id, ready.workspace, false);
+  await workspace(c, j, ready.workspace, false);
   const slot = e.before && !e.after ? "deleted" : undoing ? "undo" : "next";
-  const imagePath = privateFile(j.id, i, slot);
+  const imagePath = privateFile(j, i, slot);
   const remove = undoing ? !e.before : !e.after;
   const exclusive = undoing ? !e.after : !e.before;
   let source;
@@ -668,7 +727,7 @@ async function mutate(c, record, i, undoing) {
     );
   if (remove && !undoing) check(!(await inspect(c, imagePath)), "TX_MANUAL");
   if (!undoing && e.before && e.after) {
-    await checkedPrivate(c, privateFile(j.id, i, "undo"), e, e.before, undo);
+    await checkedPrivate(c, privateFile(j, i, "undo"), e, e.before, undo);
   }
   check(
     matches(
@@ -688,7 +747,7 @@ async function mutate(c, record, i, undoing) {
     await rename(location(c, imagePath), location(c, e.file));
   }
   await syncDir(c, dirname(e.file));
-  await syncDir(c, work(j.id));
+  await syncDir(c, work(j));
   check(
     matches(
       await target(c, e),
@@ -706,51 +765,89 @@ async function cleanupAndRelease(c, r, record) {
   const { cleanup } = await scan(c, record);
   if (
     record.ready?.workspace &&
-    (await workspace(c, r.id, record.ready.workspace, true))
+    (await workspace(c, r, record.ready.workspace, true))
   ) {
     for (const { path, e, bytes, expectedStamp } of cleanup.values()) {
-      await workspace(c, r.id, record.ready.workspace, false);
+      await workspace(c, r, record.ready.workspace, false);
       await checkedPrivate(c, path, e, bytes, expectedStamp);
       await unlink(location(c, path));
     }
-    await syncDir(c, work(r.id));
-    await workspace(c, r.id, record.ready.workspace, false);
-    await rmdir(location(c, work(r.id)));
+    await syncDir(c, work(r));
+    await workspace(c, r, record.ready.workspace, false);
+    await rmdir(location(c, work(r)));
     await syncDir(c, store);
   }
   await release(c, r, record);
 }
 
-/** @param {string} root @param {Receipt} receipt @returns {Promise<{status: "applied" | "committed-cleanup-required"}>} */
-export function applySyncTransaction(root, receipt) {
+/**
+ * @param {string} root
+ * @param {JournalReceipt} receipt
+ * @param {"sync" | "first-generation"} kind
+ * @param {() => void} [onSafeAbort]
+ * @returns {Promise<{status: "applied" | "committed-cleanup-required"}>}
+ */
+function applyTransaction(root, receipt, kind, onSafeAbort) {
   return redact(async () => {
+    const r = credential(receipt, kind);
     const plan = issued.get(receipt);
     check(plan);
     issued.delete(receipt);
-    const r = credential(receipt);
     const c = await context(root);
     check(plan.root === c.binding);
     active.add(r.id);
     try {
+      if (kind === first) {
+        try {
+          await idleWriter(c);
+        } catch (error) {
+          // The read-only guard refused before storage or lock creation was
+          // attempted. The phase, not the diagnostic, proves no write by us.
+          onSafeAbort?.();
+          throw error;
+        }
+      }
       const existingStore = await inspect(c, store);
       if (existingStore) await requireRootMount(c, store, existingStore);
       const cache = await inspect(c, ".cache");
       if (cache) await requireRootMount(c, ".cache", cache);
       await storage(c);
       await requireRootMount(c, store, await inspect(c, store));
-      await create(c, lock, plan.bytes, 0o600);
+      const created = await create(c, lock, plan.bytes, 0o600);
       let record = await journal(c, r);
-      check(!record.ready && !(await inspect(c, guard(r.id))), "TX_MANUAL");
-      await workspace(c, r.id, null, false);
+      if (kind === first) {
+        // Authenticate the pristine record and bind it to the descriptor from
+        // our exclusive create before using it as a cleanup credential.
+        check(
+          same(created, record.s) && record.bytes.equals(plan.bytes),
+          "TX_MANUAL",
+        );
+      } else {
+        check(!record.ready && !(await inspect(c, guard(r.id))), "TX_MANUAL");
+        await workspace(c, r, null, false);
+      }
+      const files = kind === first ? record.j.entries.map((e) => e.file) : null;
+      const generatedRoot = files && validateFirstPaths(files);
       try {
+        if (files) {
+          await observeTargets(c, generatedRoot, files, 0);
+          await checkLockedFirstWriter(c, r, record);
+        }
         await validateCallback(plan.revalidate);
+        if (files) await observeTargets(c, generatedRoot, files, 0);
         await scan(c, record);
+        if (files) await checkLockedFirstWriter(c, r, record);
       } catch (error) {
-        // No project mutation or staging has started. Even here only the
-        // exact lock we acquired can be removed.
-        await workspace(c, r.id, null, false);
-        check(!(await inspect(c, guard(r.id))), "TX_MANUAL");
+        // No mutation or staging has started. For first generation, leave
+        // every foreign marker alone and release only our unchanged lock.
+        if (!files) {
+          await workspace(c, r, null, false);
+          check(!(await inspect(c, guard(r.id))), "TX_MANUAL");
+        }
         await release(c, r, record);
+        // Do not signal this for acquire failures, failed release/fsync, or
+        // any failure after staging began, even when the lock is absent.
+        if (kind === first) onSafeAbort?.();
         throw error;
       }
       record = await recordPhase(
@@ -769,8 +866,10 @@ export function applySyncTransaction(root, receipt) {
           record.j.entries.slice(0, last).filter(changed).length,
         "TX_CONFLICT",
       );
+      if (files) await observeTargets(c, generatedRoot, files, last);
       await mutate(c, record, last, false);
       if (plan.verifyResult) await validateCallback(plan.verifyResult);
+      if (files) await observeTargets(c, generatedRoot, files, files.length);
       const { prefix } = await scan(c, record);
       check(prefix === record.j.entries.filter(changed).length, "TX_CONFLICT");
       // Publication of the verified terminal decision is irreversible from
@@ -812,10 +911,10 @@ async function recovery(c, r) {
   return { record, prefix, action, stateDigest };
 }
 
-/** @param {string} root @param {Receipt} receipt @returns {Promise<{action: Action, stateDigest: string}>} */
-export function previewSyncTransactionRecovery(root, receipt) {
+/** @param {string} root @param {JournalReceipt} receipt @param {"sync" | "first-generation"} kind @returns {Promise<{action: Action, stateDigest: string}>} */
+function previewRecovery(root, receipt, kind) {
   return redact(async () => {
-    const r = credential(receipt),
+    const r = credential(receipt, kind),
       c = await context(root);
     check(!(await inspect(c, guard(r.id))), "TX_BUSY");
     const { action, stateDigest } = await recovery(c, r);
@@ -824,11 +923,11 @@ export function previewSyncTransactionRecovery(root, receipt) {
   });
 }
 
-/** @param {string} root @param {Receipt} receipt @param {string} expectedStateDigest @returns {Promise<{action: Action}>} */
-export function recoverSyncTransaction(root, receipt, expectedStateDigest) {
+/** @param {string} root @param {JournalReceipt} receipt @param {string} expectedStateDigest @param {"sync" | "first-generation"} kind @returns {Promise<{action: Action}>} */
+function recoverTransaction(root, receipt, expectedStateDigest, kind) {
   return redact(async () => {
     check(digest(expectedStateDigest));
-    const r = credential(receipt),
+    const r = credential(receipt, kind),
       c = await context(root),
       claim = guard(r.id);
     check(!(await inspect(c, claim)), "TX_BUSY");
@@ -890,4 +989,247 @@ export function recoverSyncTransaction(root, receipt, expectedStateDigest) {
       }
     }
   });
+}
+
+/**
+ * @param {string} root
+ * @param {readonly Entry[]} entries
+ * @param {() => boolean | Promise<boolean>} revalidate
+ * @param {() => boolean | Promise<boolean>} [verifyResult]
+ * @param {() => boolean | Promise<boolean>} [beforeBaseline]
+ */
+export const prepareSyncTransaction = (
+  root,
+  entries,
+  revalidate,
+  verifyResult,
+  beforeBaseline,
+) =>
+  /** @type {Promise<Receipt>} */ (
+    prepareTransaction(root, entries, revalidate, verifyResult, beforeBaseline)
+  );
+/** @param {string} root @param {Receipt} receipt */
+export const applySyncTransaction = (root, receipt) =>
+  applyTransaction(root, receipt, sync);
+/** @param {string} root @param {Receipt} receipt */
+export const previewSyncTransactionRecovery = (root, receipt) =>
+  previewRecovery(root, receipt, sync);
+/** @param {string} root @param {Receipt} receipt @param {string} stateDigest */
+export const recoverSyncTransaction = (root, receipt, stateDigest) =>
+  recoverTransaction(root, receipt, stateDigest, sync);
+
+/**
+ * @param {string} root
+ * @param {readonly Entry[]} entries
+ * @param {() => boolean | Promise<boolean>} revalidate
+ * @param {() => boolean | Promise<boolean>} verifyResult
+ * @param {() => boolean | Promise<boolean>} beforeBaseline
+ * @param {FirstPlan} plan
+ */
+export function prepareFirstGenerationTransaction(
+  root,
+  entries,
+  revalidate,
+  verifyResult,
+  beforeBaseline,
+  plan,
+) {
+  return redact(() => {
+    check(
+      plan &&
+        typeof verifyResult === "function" &&
+        typeof beforeBaseline === "function",
+    );
+    return /** @type {Promise<FirstReceipt>} */ (
+      prepareTransaction(
+        root,
+        entries,
+        revalidate,
+        verifyResult,
+        beforeBaseline,
+        plan,
+      )
+    );
+  });
+}
+/** @param {string} root @param {FirstReceipt} receipt @param {() => void} [onSafeAbort] */
+export const applyFirstGenerationTransaction = (root, receipt, onSafeAbort) =>
+  applyTransaction(root, receipt, first, onSafeAbort);
+/** @param {string} root @param {FirstReceipt} receipt */
+export const previewFirstGenerationTransactionRecovery = (root, receipt) =>
+  previewRecovery(root, receipt, first);
+/** @param {string} root @param {FirstReceipt} receipt @param {string} stateDigest */
+export const recoverFirstGenerationTransaction = (root, receipt, stateDigest) =>
+  recoverTransaction(root, receipt, stateDigest, first);
+
+/**
+ * @param {AsyncIterable<Pick<import("node:fs").Dirent, "name" | "isFile">>} entries
+ * @param {"idle" | "locked"} state
+ */
+export async function validateFirstGenerationStoreListing(entries, state) {
+  let hasLock = false,
+    hasIgnore = false;
+  for await (const entry of entries) {
+    if (entry.name === "project.lock") {
+      check(state === "locked", "TX_BUSY");
+      check(!hasLock && entry.isFile(), "TX_MANUAL");
+      hasLock = true;
+    } else {
+      check(
+        entry.name === ".gitignore" && !hasIgnore && entry.isFile(),
+        "TX_MANUAL",
+      );
+      hasIgnore = true;
+    }
+  }
+  if (state === "locked") check(hasLock && hasIgnore, "TX_MANUAL");
+  return hasIgnore;
+}
+
+async function observeFirstWriterStore(c, state) {
+  await checkSpelling(c, ".cache");
+  const cache = await inspect(c, ".cache");
+  if (cache) {
+    check(cache.isDirectory(), "TX_MANUAL");
+    await requireRootMount(c, ".cache", cache);
+    await checkSpelling(c, store);
+  }
+  const directory = await inspect(c, store);
+  if (state === "locked") check(directory, "TX_MANUAL");
+  if (directory) {
+    await requireRootMount(c, store, directory);
+    await checkSpelling(c, lock);
+    if (state === "idle") check(!(await inspect(c, lock)), "TX_BUSY");
+    const listing = await opendir(location(c, store));
+    if (await validateFirstGenerationStoreListing(listing, state)) {
+      const { bytes } = await read(c, `${store}/.gitignore`, 2);
+      check(bytes.equals(Buffer.from("*\n")), "TX_MANUAL");
+    }
+  }
+  const end = await inspect(c, store);
+  check(
+    directory
+      ? end && same(directory, end) && directory.ctimeNs === end.ctimeNs
+      : !end,
+    "TX_BUSY",
+  );
+  return end;
+}
+
+async function checkLockedFirstWriter(c, r, record) {
+  await observeFirstWriterStore(c, "locked");
+  await unchangedLock(c, r, record);
+}
+
+async function idleWriter(c) {
+  const end = await observeFirstWriterStore(c, "idle");
+  return hash(
+    JSON.stringify([
+      c.binding,
+      end ? identity(end) : null,
+      String(end?.ctimeNs),
+    ]),
+  );
+}
+
+/** @param {string} root */
+export function observeFirstGenerationWriter(root) {
+  return redact(async () => {
+    const c = await context(root);
+    return {
+      root: c.root,
+      projectBinding: c.binding,
+      stateDigest: await idleWriter(c),
+    };
+  });
+}
+
+/** @param {string} root @param {string} binding @param {string} file */
+export function captureFirstGenerationInput(root, binding, file) {
+  return redact(async () => {
+    check(
+      isProjectPath(file) && !fold(file).split("/").includes("node_modules"),
+    );
+    const c = await context(root);
+    check(c.binding === binding, "TX_CONFLICT");
+    await checkSpelling(c, file);
+    const p = await parent(c, file);
+    const { bytes } = await read(c, file, maxFile);
+    check((await parent(c, file)) === p, "TX_CONFLICT");
+    return { bytes, size: bytes.length, digest: sha256Digest(bytes) };
+  });
+}
+
+/**
+ * Inspect the entire generated tree, not just the proposed destinations.
+ * At later phases exactly the declared prefix may exist. The journal separately
+ * checks the bytes and staged inode identity of every file in that prefix.
+ * @param {string} root
+ * @param {string} binding
+ * @param {string} generatedRoot
+ * @param {readonly string[]} files
+ * @param {number} prefix
+ * @returns {Promise<Record<string, string>>}
+ */
+export function observeFirstGenerationTargets(
+  root,
+  binding,
+  generatedRoot,
+  files,
+  prefix,
+) {
+  return redact(async () => {
+    validatePaths(files);
+    check(
+      generatedRoot === validateFirstPaths(files) &&
+        Number.isInteger(prefix) &&
+        prefix >= 0 &&
+        prefix <= files.length,
+    );
+    const c = await context(root);
+    check(c.binding === binding, "TX_CONFLICT");
+    return observeTargets(c, generatedRoot, files, prefix);
+  });
+}
+
+async function observeTargets(c, generatedRoot, files, prefix) {
+  const expected = new Set(files.slice(0, Math.min(files.length - 1, prefix)));
+  const directories = [generatedRoot];
+  let count = 0;
+  await checkSpelling(c, generatedRoot);
+  for (const path of directories) {
+    const before = await inspect(c, path);
+    check(before?.isDirectory(), "TX_CONFLICT");
+    await requireRootMount(c, path, before);
+    const names = new Set();
+    for await (const entry of await opendir(location(c, path))) {
+      const file = `${path}/${entry.name}`,
+        key = fold(entry.name);
+      check(
+        ++count <= maxEntries &&
+          isProjectPath(file) &&
+          !key.startsWith(".") &&
+          key !== "node_modules" &&
+          !names.has(key),
+        "TX_CONFLICT",
+      );
+      names.add(key);
+      if (entry.isDirectory()) directories.push(file);
+      else check(entry.isFile() && expected.delete(file), "TX_CONFLICT");
+    }
+    const after = await inspect(c, path);
+    check(
+      after && same(before, after) && before.ctimeNs === after.ctimeNs,
+      "TX_CONFLICT",
+    );
+  }
+  check(expected.size === 0, "TX_CONFLICT");
+  const parents = Object.create(null);
+  for (const [i, file] of files.entries()) {
+    await checkSpelling(c, file);
+    const observed = await inspect(c, file);
+    check(i < prefix ? observed?.isFile() : !observed, "TX_CONFLICT");
+    parents[file] = hash(await parent(c, file));
+  }
+  return parents;
 }

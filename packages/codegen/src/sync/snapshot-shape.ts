@@ -281,6 +281,7 @@ const endpoint = (value: unknown) =>
       source: (v) => row(v, { resourceId: slug, operationId: text }),
       execution: (v) =>
         row(v, { mode: one("direct") }) ||
+        row(v, { mode: one("types-only") }) ||
         row(v, { mode: one("proxy"), method, path: route }),
       parameters: list(parameter),
       success: list(response),

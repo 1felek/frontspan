@@ -12,7 +12,12 @@ interface ShapeSchema {
   readonly enum?: readonly string[];
   readonly oneOf?: readonly ShapeSchema[];
   readonly required?: readonly string[];
-  readonly properties?: SchemaMap;
+  readonly properties?: Readonly<
+    Record<string, ShapeSchema | boolean | undefined>
+  >;
+  readonly if?: ShapeSchema;
+  readonly then?: ShapeSchema;
+  readonly else?: ShapeSchema;
   readonly propertyNames?: ShapeSchema;
   readonly additionalProperties?: boolean | ShapeSchema;
   readonly items?: ShapeSchema;
@@ -89,6 +94,11 @@ function childPointer(pointer: string, key: string): string {
   return `${pointer}/${key.replaceAll("~", "~0").replaceAll("/", "~1")}`;
 }
 
+function tagSchema(branch: ShapeSchema, key: string) {
+  const property = branch.properties?.[key];
+  return typeof property === "object" ? property : undefined;
+}
+
 function checkUnion(
   alternatives: readonly ShapeSchema[],
   value: unknown,
@@ -102,7 +112,7 @@ function checkUnion(
   const tag = (["kind", "mode"] as const).find((key) =>
     branches.every(
       (branch) =>
-        typeof branch.properties?.[key]?.const === "string" &&
+        typeof tagSchema(branch, key)?.const === "string" &&
         branch.required?.includes(key),
     ),
   );
@@ -114,7 +124,7 @@ function checkUnion(
     return { pointer: tagPointer, message: "Required property is missing." };
   const tagValue = ownValue(value, tag);
   const matching = branches.filter(
-    (branch) => branch.properties?.[tag]?.const === tagValue,
+    (branch) => tagSchema(branch, tag)?.const === tagValue,
   );
   if (matching.length !== 1)
     return { pointer: tagPointer, message: "Unsupported discriminator." };
@@ -144,13 +154,16 @@ function checkObject(
     return { pointer, message: "Unknown property." };
   }
   for (const [key, property] of Object.entries(properties)) {
-    if (!property || !Object.hasOwn(value, key)) continue;
-    const issue = check(
-      property,
-      ownValue(value, key),
-      childPointer(pointer, key),
-      definitions,
-    );
+    if (
+      property === undefined ||
+      property === true ||
+      !Object.hasOwn(value, key)
+    )
+      continue;
+    const at = childPointer(pointer, key);
+    if (property === false)
+      return { pointer: at, message: "Property is not allowed here." };
+    const issue = check(property, ownValue(value, key), at, definitions);
     if (issue) return issue;
   }
 
@@ -208,7 +221,10 @@ function check(
     return { pointer, message: "Number is outside the allowed range." };
   }
 
-  if (isObject(value)) return checkObject(schema, value, pointer, definitions);
+  if (isObject(value)) {
+    const issue = checkObject(schema, value, pointer, definitions);
+    if (issue) return issue;
+  }
   if (Array.isArray(value) && schema.items) {
     for (let i = 0; i < value.length; i++) {
       const issue = check(
@@ -219,6 +235,12 @@ function check(
       );
       if (issue) return issue;
     }
+  }
+  if (schema.if) {
+    const branch = check(schema.if, value, pointer, definitions)
+      ? schema.else
+      : schema.then;
+    if (branch) return check(branch, value, pointer, definitions);
   }
   return undefined;
 }
