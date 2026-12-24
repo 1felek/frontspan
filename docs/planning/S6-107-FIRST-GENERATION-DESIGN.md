@@ -1,5 +1,7 @@
 # S6-03 / #107 — Installed offline first generation
 
+**Superseded in part.** This records the original design. The private implementation differs: it compares the raw contract digest before decoding, uses destination-free `types-only` configuration, and offers a separate local-consent CLI. See [Configuration v1](../specifications/CONFIGURATION-V1.md#107-offline-types-only-configuration), the [Core handoff](S6-107-CORE-HANDOFF.md) and the [standalone runbook](../../scripts/first-generation-local/README.md). The pilot staging script reads the JSON blocks below, so keep them unchanged.
+
 **Design draft and isolated feasibility only.** Code baseline: `9bca12d89e8e32ab802d2b8d38999738cc2c61b3`. The [#106 adoption candidate](https://github.com/1felek/frontspan/tree/49d5bbe3d0748eb6c0440a453fed47395c9cdc32/fixtures/projects/existing-next-integration), not an approved #107 handoff, shows `north-quay-supply-catalog` with the #105 packed Core and CLI, npm, the existing Next.js App Router app, and a v1 config with only `schemaVersion` and `project`. No selected resource, generated baseline, source/snapshot authority, or installable generator is established by #106. Design approval does not authorize production implementation, permanent exports or write semantics, or merge.
 
 ## Proposed workflow and minimal #106 delta

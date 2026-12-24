@@ -146,6 +146,12 @@ def replace_once(files, path, old, new):
     files[path] = files[path].replace(old, new)
 
 
+def require_parser_pin(files, path):
+    """Generated locks record the validator that this carrier actually ships."""
+    versions = re.findall(rb'^  parser: "([^"]+)",$', files[path], re.M)
+    require(versions == [PINS["jsonschema"].encode()], f"Recorded parser version does not match the bundled validator: {path}")
+
+
 def mark_pack_change(files, path, description):
     data = files[path]
     offset = data.index(b"\n") + 1 if data.startswith(b"#!") else 0
@@ -211,6 +217,7 @@ def own_files(pilot=False, standalone=False):
         mark_pack_change(files, workflow, "resolve the private pilot config and writer imports")
         for source, dest in [("cli.mjs", PILOT_BIN), ("check-config-reader.mjs", "dist/check-config-reader.mjs"), ("recapture.mjs", "dist/recapture.mjs"), ("receipt.mjs", "dist/receipt.mjs")]:
             files[dest] = (PILOT_SOURCES / source).read_bytes()
+        require_parser_pin(files, "dist/recapture.mjs")
     if standalone:
         cli = REPO / "packages/cli"
         dist = cli / "dist"
@@ -225,6 +232,7 @@ def own_files(pilot=False, standalone=False):
         mark_pack_change(files, LOCAL_BIN, "wire the private local generate handler")
         for source, target in [("generate.mjs", "local-generate.mjs"), ("custody.mjs", "local-custody.mjs")]:
             files[f"dist/{target}"] = (LOCAL_SOURCES / source).read_bytes()
+        require_parser_pin(files, "dist/local-generate.mjs")
         files["dist/receipt.mjs"] = (PILOT_SOURCES / "receipt.mjs").read_bytes()
         # Keep the worker's exact physical layout and individual grants. Only
         # the standalone archive's package identity differs from the pilot.

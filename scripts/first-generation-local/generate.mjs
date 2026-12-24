@@ -37,7 +37,8 @@ import { recoverySlot } from "./local-custody.mjs";
 const options = Object.freeze({ evidence: Object.freeze([]) });
 const toolchain = Object.freeze({
   frontspan: "0.0.0",
-  parser: "1.18.1",
+  // Matches the bundled jsonschema pin; installed-producer/package.py enforces it.
+  parser: "1.5.0",
   emitter: "0.0.0",
   formatter: "3.10.1",
 });
