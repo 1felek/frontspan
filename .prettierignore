@@ -1,2 +1,4 @@
 # Official Swagger schema: preserve its reviewed byte digest.
 packages/openapi/src/resolve/swagger-2.0.schema.json
+# Official Draft 4 meta-schema: preserve its reviewed byte digest.
+packages/openapi/src/resolve/draft-04.schema.json
