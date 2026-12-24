@@ -2,14 +2,18 @@ import { Buffer } from "node:buffer";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
+  copyFileSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   realpathSync,
   rmSync,
+  statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import process from "node:process";
 import { fileURLToPath, URL } from "node:url";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
@@ -18,7 +22,7 @@ import { ceilings, importSwaggerOffline } from "../../src/resolve/index.js";
 const { touches, launches, injected } = vi.hoisted(() => ({
   touches: [],
   launches: [],
-  injected: { current: undefined },
+  injected: { current: undefined, missingDraft4: false, workerPaths: null },
 }));
 vi.mock("node:child_process", async (importOriginal) => {
   const child = await importOriginal();
@@ -41,6 +45,15 @@ vi.mock("node:child_process", async (importOriginal) => {
         fault.runs.push({ result, options });
         return result;
       }
+      const workerPaths = injected.workerPaths;
+      if (workerPaths && command === sandbox && isWorker(args.at(-2))) {
+        const readFlag = "--allow-fs-read=";
+        args = args.map((arg) => {
+          if (!arg.startsWith(readFlag)) return workerPaths.get(arg) ?? arg;
+          const replacement = workerPaths.get(arg.slice(readFlag.length));
+          return replacement ? readFlag + replacement : arg;
+        });
+      }
       return child.spawnSync(command, args, options);
     },
   };
@@ -53,7 +66,17 @@ vi.mock("node:fs", async (importOriginal) => {
       touches.push(path);
       return method(path, ...args);
     };
-  const realpathSync = observe(fs.realpathSync);
+  const realpathSync = observe((path, ...args) => {
+    if (
+      injected.missingDraft4 &&
+      String(path).endsWith("/draft-04.schema.json")
+    ) {
+      throw Object.assign(new Error("Missing trusted test artifact"), {
+        code: "ENOENT",
+      });
+    }
+    return fs.realpathSync(path, ...args);
+  });
   realpathSync.native = observe(fs.realpathSync.native);
   // Observe parent-side source access; delegate all operations to the real filesystem.
   return {
@@ -219,6 +242,31 @@ describe.skipIf(!hasSandbox)(
         rootFile,
       );
       expect(blockedRead).toBe("ERR_ACCESS_DENIED FileSystemRead");
+      const blockedChild = runProbe(
+        launchPrefix,
+        `
+        import { spawnSync } from "node:child_process";
+        try {
+          spawnSync("/usr/bin/true");
+          console.log("unexpected child");
+        } catch (error) {
+          console.log(error.code, error.permission);
+        }
+      `,
+        rootFile,
+      );
+      expect(blockedChild).toBe("ERR_ACCESS_DENIED ChildProcess");
+
+      for (const frame of [
+        Buffer.from([0, 0, 0]),
+        Buffer.from([0, 0, 0, 1]),
+        Buffer.alloc(4 + 1024 ** 2 + 1),
+      ]) {
+        const result = spawnSync(command, args, { ...options, input: frame });
+        expect(result.status).toBe(1);
+        expect(result.stdout.byteLength).toBe(0);
+        expect(result.stderr.byteLength).toBe(0);
+      }
 
       // Reuse the launched profile without Node permissions, so only the OS
       // sandbox can deny the write and the loopback bind.
@@ -246,6 +294,129 @@ describe.skipIf(!hasSandbox)(
         expect.stringMatching(/^write (?:EACCES|EPERM)$/u),
         expect.stringMatching(/^listen (?:EACCES|EPERM)$/u),
       ]);
+    });
+
+    test("fails before accessing the source when the trusted Draft 4 asset is missing", async () => {
+      writeJson(rootFile, original());
+      injected.missingDraft4 = true;
+      try {
+        terminal(
+          await importSwaggerOffline(request()),
+          "OAS_VALIDATOR_UNAVAILABLE",
+        );
+        expect(touches).not.toContain(rootFile);
+        expect(workerLaunches()).toEqual([]);
+      } finally {
+        injected.missingDraft4 = false;
+      }
+    });
+
+    test("reports same-size corruption of either physical schema as a redacted worker error", async () => {
+      writeJson(rootFile, original());
+      expect(await importSwaggerOffline(request())).toMatchObject({ ok: true });
+
+      // Relocate only the worker's workspace paths into disposable fixtures.
+      // Never modify the staged schemas shared by other test processes.
+      const { args } = workerLaunches().at(-1);
+      const worker = args.at(-2);
+      const packages = resolve(dirname(worker), "../../..");
+      const readFlag = "--allow-fs-read=";
+      const workerPaths = new Map();
+      for (const arg of args.filter((value) => value.startsWith(readFlag))) {
+        const source = arg.slice(readFlag.length);
+        if (!source.startsWith(`${packages}/`)) continue;
+        const target = join(
+          directory,
+          "worker-fixture",
+          source.slice(packages.length + 1),
+        );
+        mkdirSync(dirname(target), { recursive: true });
+        if (statSync(source).isDirectory()) {
+          symlinkSync(realpathSync(source), target, "dir");
+        } else {
+          copyFileSync(source, target);
+        }
+        workerPaths.set(source, target);
+      }
+
+      injected.workerPaths = workerPaths;
+      try {
+        expect(await importSwaggerOffline(request())).toMatchObject({
+          ok: true,
+        });
+        for (const file of [
+          "draft-04.schema.json",
+          "swagger-2.0.schema.json",
+        ]) {
+          const target = workerPaths.get(join(dirname(worker), file));
+          const valid = readFileSync(target);
+          const corrupt = Buffer.from(valid);
+          // Replace one indentation space with a tab: valid JSON, wrong bytes.
+          const whitespace = corrupt.indexOf(0x20);
+          expect(whitespace).toBeGreaterThan(0);
+          corrupt[whitespace] = 0x09;
+          expect(JSON.parse(corrupt)).toEqual(JSON.parse(valid));
+          writeFileSync(target, corrupt);
+          expect(await importSwaggerOffline(request())).toStrictEqual({
+            ok: false,
+            diagnostics: [
+              {
+                code: "OAS_VALIDATOR_WORKER",
+                phase: "parse",
+                severity: "error",
+                message: "The Swagger validator worker failed.",
+              },
+            ],
+          });
+          writeFileSync(target, valid);
+        }
+        expect(await importSwaggerOffline(request())).toMatchObject({
+          ok: true,
+        });
+      } finally {
+        injected.workerPaths = null;
+      }
+    });
+
+    test("keeps original Swagger format and JSON equality assertions", async () => {
+      const schema = {
+        ...original(),
+        info: { ...original().info, contact: { email: "api@example.invalid" } },
+        definitions: {
+          Model: { enum: [{}, []] },
+          Pattern: { type: "string", pattern: "[" },
+        },
+      };
+      writeJson(rootFile, schema);
+      expect(await importSwaggerOffline(request())).toMatchObject({ ok: true });
+
+      for (const invalid of [
+        {
+          ...schema,
+          info: { ...schema.info, contact: { email: "not-an-email" } },
+        },
+        {
+          ...schema,
+          info: {
+            ...schema.info,
+            contact: { url: "https://example.invalid/%XX" },
+          },
+        },
+        {
+          ...schema,
+          definitions: {
+            Model: {
+              enum: [
+                { a: 1, b: 2 },
+                { b: 2, a: 1 },
+              ],
+            },
+          },
+        },
+      ]) {
+        writeJson(rootFile, invalid);
+        terminal(await importSwaggerOffline(request()), "OAS_ORIGINAL_INVALID");
+      }
     });
 
     test("validates original Swagger JSON and YAML with equal symbolic graphs and distinct raw digests", async () => {
@@ -504,7 +675,7 @@ describe.skipIf(!hasSandbox)(
 );
 
 describe.skipIf(!hasSandbox)(
-  "real macOS supervisor with synthetic fault children (not Hyperjump workloads)",
+  "real macOS supervisor with synthetic fault children (not validator workloads)",
   () => {
     const marker = "synthetic-private-child-output";
     const success = "1\n";

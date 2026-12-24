@@ -1,0 +1,17 @@
+Third-party attribution for the Frontspan Swagger importer
+
+Swagger 2.0 document schema (2017-08-27), dist/resolve/swagger-2.0.schema.json
+Copyright The Linux Foundation
+OpenAPI Initiative, OpenAPI-Specification
+https://spec.openapis.org/oas/2.0/schema/2017-08-27
+Redistributed unchanged under the Apache License, Version 2.0 (see LICENSE).
+
+JSON Schema Draft 4 meta-schema, dist/resolve/draft-04.schema.json
+Copyright (c) 2022 JSON Schema Specification Authors
+Unchanged from json-schema-spec dba92b702c94858162f653590230e7573c8b7dd0.
+Redistributed under BSD-3-Clause (see licenses/LICENSE.draft-04.BSD-3-Clause.txt).
+
+jsonschema@1.5.0, MIT (see licenses/LICENSE.jsonschema.MIT.txt)
+Copyright (C) 2012-2015 Tom de Grunt <tom@degrunt.nl> (upstream LICENSE)
+Copyright (C) 2012-2019 Tom de Grunt <tom@degrunt.nl> (upstream README.md)
+Retain both upstream files in private archives containing the dependency.
