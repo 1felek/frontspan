@@ -248,6 +248,44 @@ describe.skipIf(!hasSandbox)(
       ]);
     });
 
+    test("keeps original Swagger format and JSON equality assertions", async () => {
+      const schema = {
+        ...original(),
+        info: { ...original().info, contact: { email: "api@example.invalid" } },
+        definitions: { Model: { enum: [{}, []] } },
+      };
+      writeJson(rootFile, schema);
+      expect(await importSwaggerOffline(request())).toMatchObject({ ok: true });
+
+      for (const invalid of [
+        {
+          ...schema,
+          info: { ...schema.info, contact: { email: "not-an-email" } },
+        },
+        {
+          ...schema,
+          info: {
+            ...schema.info,
+            contact: { url: "https://example.invalid/%XX" },
+          },
+        },
+        {
+          ...schema,
+          definitions: {
+            Model: {
+              enum: [
+                { a: 1, b: 2 },
+                { b: 2, a: 1 },
+              ],
+            },
+          },
+        },
+      ]) {
+        writeJson(rootFile, invalid);
+        terminal(await importSwaggerOffline(request()), "OAS_ORIGINAL_INVALID");
+      }
+    });
+
     test("validates original Swagger JSON and YAML with equal symbolic graphs and distinct raw digests", async () => {
       const jsonPath = join(
         fixtures,
@@ -504,7 +542,7 @@ describe.skipIf(!hasSandbox)(
 );
 
 describe.skipIf(!hasSandbox)(
-  "real macOS supervisor with synthetic fault children (not Hyperjump workloads)",
+  "real macOS supervisor with synthetic fault children (not validator workloads)",
   () => {
     const marker = "synthetic-private-child-output";
     const success = "1\n";

@@ -64,6 +64,8 @@ function launchArguments() {
   );
   const reads = new Set([
     worker,
+    fileURLToPath(new URL("./swagger-draft4.mjs", import.meta.url)),
+    fileURLToPath(new URL("./draft-04.schema.json", import.meta.url)),
     fileURLToPath(new URL("./decode.mjs", import.meta.url)),
     fileURLToPath(new URL("./swagger-2.0.schema.json", import.meta.url)),
     join(openapi, "package.json"),
@@ -92,7 +94,7 @@ function launchArguments() {
     if (
       directory !== "node_modules" ||
       installedName.join("/") !== name ||
-      (bucket !== key && !bucket.startsWith(`${key}_`))
+      bucket !== key
     ) {
       throw new SwaggerValidationError("OAS_VALIDATOR_UNAVAILABLE");
     }
@@ -104,33 +106,9 @@ function launchArguments() {
     }
     reads.add(link);
     reads.add(root);
-    return { root, modules: join(store, bucket, "node_modules") };
   }
 
-  const browser = addPackage(localModules, "@hyperjump/browser", "1.6.0");
-  const draft = addPackage(localModules, "@hyperjump/json-schema", "1.18.1");
-  if (
-    addPackage(draft.modules, "@hyperjump/browser", "1.6.0").root !==
-    browser.root
-  ) {
-    throw new SwaggerValidationError("OAS_VALIDATOR_UNAVAILABLE");
-  }
-  for (const { modules } of [browser, draft]) {
-    addPackage(modules, "@hyperjump/json-pointer", "1.1.4");
-    addPackage(modules, "@hyperjump/uri", "1.4.1");
-    addPackage(modules, "content-type", "1.0.5");
-  }
-  addPackage(draft.modules, "@hyperjump/pact", "1.5.1");
-  addPackage(draft.modules, "just-curry-it", "5.3.0");
-  addPackage(draft.modules, "uuid", "14.0.3");
-  const formats = addPackage(
-    draft.modules,
-    "@hyperjump/json-schema-formats",
-    "1.2.0",
-  );
-  addPackage(formats.modules, "@hyperjump/uri", "2.0.2");
-  const hostname = addPackage(formats.modules, "idn-hostname", "16.0.4");
-  addPackage(hostname.modules, "punycode", "2.3.1");
+  addPackage(localModules, "jsonschema", "1.5.0");
   addPackage(localModules, "js-yaml", "5.5.0");
 
   // Node interprets a wildcard in a permission path as a pattern.
