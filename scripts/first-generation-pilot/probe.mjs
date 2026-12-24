@@ -16,6 +16,7 @@ import {
 } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import process from "node:process";
+import { URL } from "node:url";
 import { loadConfig as loadArchivedConfig } from "@frontspan/core/config";
 import { loadEffectiveConfig } from "./node_modules/@frontspan/first-generation-producer/dist/core/load-config.js";
 import { captureFirstGenerationConfig } from "./node_modules/@frontspan/first-generation-producer/dist/core/config-plan.js";
@@ -120,6 +121,19 @@ for (const name of ["app-a", "app-b"]) {
   assert(proposal.ok, JSON.stringify(proposal));
   assert.deepEqual(replayProposal(pins, inputs), proposal);
   const { nextArtifacts, nextLockText } = proposal.evidence;
+  const carrier = new URL(
+    "./node_modules/@frontspan/first-generation-producer/",
+    import.meta.url,
+  );
+  const installedVersion = async (path) =>
+    JSON.parse(await readFile(new URL(path, carrier), "utf8")).version;
+  assert.deepEqual(JSON.parse(nextLockText).toolchain, {
+    frontspan: await installedVersion("package.json"),
+    parser: await installedVersion("node_modules/jsonschema/package.json"),
+    // Built-in implementations; the carrier ships no external formatter.
+    emitter: "0.0.0",
+    formatter: "0.0.0",
+  });
   const files = Object.keys(nextArtifacts).sort();
   assert.deepEqual(files, [
     "src/generated/index.ts",

@@ -297,8 +297,16 @@ assert preview.splitlines()[0] in approved and b"Local generation applied." in a
 assert sorted(set(tree(A)) - set(pre)) == sorted(FILES + (".cache/frontspan-transactions/.gitignore",))
 assert not list((HOME / ".frontspan-first-generation-v1").iterdir())
 assert b"ReadWidgetInput" in (A / FILES[2]).read_bytes()
-installed_validator = json.loads((TOOLS / "node_modules/@frontspan/cli/node_modules/jsonschema/package.json").read_text())
-assert json.loads((A / LOCK).read_text())["toolchain"]["parser"] == installed_validator["version"]
+installed_cli = TOOLS / "node_modules/@frontspan/cli"
+installed_version = lambda root: json.loads((root / "package.json").read_text())["version"]
+assert json.loads((A / LOCK).read_text())["toolchain"] == {
+    "frontspan": installed_version(installed_cli),
+    "parser": installed_version(installed_cli / "node_modules/jsonschema"),
+    # Built-in implementations; the carrier ships no external formatter.
+    "emitter": "0.0.0",
+    "formatter": "0.0.0",
+}
+assert not (installed_cli / "node_modules/prettier").exists()
 assert all(b"unrelated" not in (A / f).read_bytes().lower() for f in FILES)
 run(argv(A, "--check"), contains=b"clean (not organizational acceptance)")
 post = tree(A)

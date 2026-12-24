@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { outputNormalizationVersion } from "./codegen/artifacts/index.js";
 import {
   prepareFirstGeneration,
   projectFirstGenerationSnapshot,
@@ -19,7 +20,7 @@ export const toolchain = Object.freeze({
   // Matches the bundled jsonschema pin; installed-producer/package.py enforces it.
   parser: "1.5.0",
   emitter: "0.0.0",
-  formatter: "3.10.1",
+  formatter: outputNormalizationVersion,
 });
 
 // Inputs are Core's checked captures, not an alternate source of authority.

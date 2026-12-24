@@ -18,6 +18,7 @@ import {
   observeFirstGenerationTargets,
   observeFirstGenerationWriter,
 } from "./core/sync-journal.mjs";
+import { outputNormalizationVersion } from "./codegen/artifacts/index.js";
 import {
   baselineLockPath,
   snapshotPath,
@@ -40,7 +41,7 @@ const toolchain = Object.freeze({
   // Matches the bundled jsonschema pin; installed-producer/package.py enforces it.
   parser: "1.5.0",
   emitter: "0.0.0",
-  formatter: "3.10.1",
+  formatter: outputNormalizationVersion,
 });
 const generatedRoot = "src/generated";
 const maxBytes = 256 * 1024;
