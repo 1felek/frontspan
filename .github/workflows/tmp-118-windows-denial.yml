@@ -1,0 +1,88 @@
+# TEMPORARY verification for #118. Never merge. Tests #119's exact head, not this PR.
+name: TEMP Windows denial (#118)
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  TURBO_TELEMETRY_DISABLED: "1"
+  CANDIDATE_SHA: 258461f5a62105c38a26f90dbe543544fb467696
+
+jobs:
+  denial:
+    name: Windows denial (Node ${{ matrix.node }})
+    if: github.head_ref == 'tmp/118-windows-denial'
+    runs-on: windows-2025
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ["24.22.3", "26.13.1"]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 258461f5a62105c38a26f90dbe543544fb467696
+          persist-credentials: false
+      - name: Verify the exact candidate checkout
+        run: |
+          actual="$(git rev-parse HEAD)"
+          echo "checkout=$actual"
+          test "$actual" = "$CANDIDATE_SHA"
+          test -z "$(git status --porcelain)"
+      - name: Record line-ending behavior (informational)
+        run: |
+          echo "core.autocrlf=$(git config --get core.autocrlf || echo unset)"
+          for f in packages/openapi/src/resolve/draft-04.schema.json packages/openapi/src/resolve/swagger-2.0.schema.json packages/openapi/licenses/*.txt packages/openapi/NOTICE LICENSE; do
+            git ls-files --eol "$f"
+            echo "bytes=$(wc -c < "$f") sha256=$(sha256sum < "$f" | cut -d' ' -f1)"
+          done
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - name: Verify the pinned pnpm version
+        run: |
+          expected="$(node -p 'require("./package.json").packageManager.split("@")[1].split("+")[0]')"
+          actual="$(pnpm --version)"
+          echo "pnpm=$actual expected=$expected"
+          test "$actual" = "$expected"
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: pnpm --filter @frontspan/core build
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ matrix.node }}
+          package-manager-cache: false
+      - name: Require native win32 and the exact Node version
+        env:
+          EXPECTED_NODE: v${{ matrix.node }}
+        run: |
+          node -e '
+            console.log(process.platform, process.arch, process.version, require("node:os").release());
+            if (process.platform !== "win32" || process.version !== process.env.EXPECTED_NODE) process.exit(1);
+          '
+      - name: Run the native denial test
+        working-directory: packages/openapi
+        run: |
+          node ../../node_modules/vitest/vitest.mjs run --no-cache \
+            test/resolve/swagger-production.test.mjs \
+            -t "fails closed before source access on hosts without the macOS profile" \
+            --reporter=verbose --reporter=json --outputFile.json="$RUNNER_TEMP/denial.json"
+      - name: Require exactly one real pass
+        run: |
+          node -e '
+            const r = JSON.parse(require("node:fs").readFileSync(require("node:path").join(process.env.RUNNER_TEMP, "denial.json"), "utf8"));
+            const all = r.testResults.flatMap((f) => f.assertionResults);
+            const hit = all.filter((t) => t.title.startsWith("fails closed before source access on hosts without the macOS profile"));
+            console.log(JSON.stringify({ platform: process.platform, node: process.version, success: r.success, passed: r.numPassedTests, failed: r.numFailedTests, selected: hit.map((t) => ({ title: t.title, status: t.status })) }));
+            if (process.platform !== "win32" || !r.success || r.numPassedTests !== 1 || r.numFailedTests !== 0 || hit.length !== 1 || hit[0].status !== "passed") process.exit(1);
+          '
+          test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+          git diff --exit-code
