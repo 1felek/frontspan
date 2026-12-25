@@ -11,11 +11,11 @@ import {
   sha,
   snapshotArtifacts,
   text,
-} from "./generation-evidence.js";
+} from "../src/generation-evidence.js";
 import {
   observeTransitionWriter,
   observeTransitionTargets,
-} from "./sync-journal.mjs";
+} from "../src/sync-journal.mjs";
 
 const lock = "frontspan/frontspan.lock.json";
 const endpoint = {

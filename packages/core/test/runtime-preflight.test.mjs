@@ -16,7 +16,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { expect, test } from "vitest";
 import { canonical } from "../src/generation-evidence.js";
-import { preflightRuntimeTransition } from "../src/runtime-preflight.js";
+import { preflightRuntimeTransition } from "../preflight/runtime-preflight.js";
 
 const hash = (bytes) =>
   `sha256:${createHash("sha256").update(bytes).digest("hex")}`;

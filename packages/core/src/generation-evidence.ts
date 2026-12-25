@@ -1,4 +1,3 @@
-// Shared private validation; each generation plan keeps separate admission rules.
 import {
   isProjectPath,
   MAX_FILE_BYTES,
@@ -18,6 +17,7 @@ export const hash = (text: string) => sha256Digest(encodeUtf8(text));
 export const fold = (value: string) =>
   value.normalize("NFC").toUpperCase().toLowerCase().normalize("NFC");
 export type Row = Record<string, Json>;
+// Shared private validation; each generation plan keeps separate admission rules.
 type LockSelection = {
   resources: readonly { value: { id: string; contract: { kind: string } } }[];
   endpoints: readonly {
