@@ -326,6 +326,72 @@ class InventoryTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Wrong runtime graph"):
                 self.check()
 
+    def test_archived_optional_peer_overlap(self):
+        path = "node_modules/adapter"
+        self.app["dependencies"] = {"adapter": "1.0.0"}
+        declarations = {"dependencies": {},
+                        "optionalDependencies": {"absent": "^2", "typescript": "^5"},
+                        "peerDependencies": {"absent": "^1", "typescript": "^4"}}
+        self.add(path, "1.0.0", {"typescript": "node_modules/typescript"}, declarations=declarations)
+        self.lock[path].update(declarations)
+        self.refresh_inputs()
+        self.assertEqual(self.check(), self.expected)
+        # The peer is shadowed only for resolution, never for lock comparison.
+        self.lock[path]["peerDependencies"]["absent"] = "^2"
+        self.refresh_inputs()
+        with self.assertRaisesRegex(ValueError, "Dependency declaration mismatch"):
+            self.check()
+
+    def test_effective_edge_precedence(self):
+        # Pinned npm Arborist edgesOut, from lowest to highest priority.
+        fields = ("peerDependencies", "dependencies", "optionalDependencies", "devDependencies")
+        for path in ("", inv.CORE):
+            for mask in range(1, 16):
+                manifest = {field: {"item": f"^{i + 1}"} for i, field in enumerate(fields) if mask & (1 << i)}
+                lock = dict(manifest)
+                if "optionalDependencies" in lock:
+                    lock.pop("dependencies", None)
+                if path:
+                    lock.pop("devDependencies", None)
+                winner = next((field for field in reversed(fields) if field in lock), None)
+                for present in (False, True):
+                    with self.subTest(path=path, fields=list(manifest), present=present):
+                        target = "node_modules/item"
+                        locked = {path: lock, target: {"version": "1.0.0"}}
+                        paths = {target} if present else set()
+                        checks = []
+                        if not present and winner not in (None, "optionalDependencies"):
+                            with self.assertRaisesRegex(ValueError, "Missing dependency"):
+                                inv.edges(path, manifest, paths, locked, checks)
+                            continue
+                        result = inv.edges(path, manifest, paths, locked, checks)
+                        self.assertEqual(result, {"item": target} if winner and present else {})
+                        self.assertEqual([spec for spec, _, _ in checks], [lock[winner]["item"]] if winner else [])
+
+    def test_overlap_validates_only_winning_range(self):
+        for winner in ("dependencies", "optionalDependencies", "devDependencies"):
+            for winning, shadowed, valid in (("^5", "^4", True), ("^4", "^5", False)):
+                with self.subTest(winner=winner, winning=winning):
+                    manifest = {winner: {"typescript": winning}, "peerDependencies": {"typescript": shadowed},
+                                "peerDependenciesMeta": {"typescript": {"optional": True}}}
+                    checks = []
+                    inv.edges("", manifest, set(self.entries), {**self.lock, "": manifest}, checks)
+                    if valid:
+                        inv.check_versions(checks)
+                    else:
+                        with self.assertRaisesRegex(ValueError, "incompatible dependency"):
+                            inv.check_versions(checks)
+
+    def test_dev_overlap_cannot_satisfy_production_role(self):
+        self.add(inv.HTTP, "0.0.0")
+        self.add(inv.ZOD, "4.6.7")
+        self.app["dependencies"] = {"@frontspan/http": "0.0.0", "zod": "4.6.7"}
+        for name, version in self.app["dependencies"].items():
+            with self.subTest(name=name), patch.dict(self.app["devDependencies"], {name: version}):
+                self.refresh_inputs()
+                with self.assertRaisesRegex(ValueError, "required production dependency"):
+                    self.check(candidate=True)
+
     def test_present_optional_target_requires_version(self):
         self.app["optionalDependencies"] = {"typescript": "*"}
         self.app["devDependencies"].pop("typescript")

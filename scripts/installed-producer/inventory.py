@@ -86,8 +86,9 @@ def required_dependencies(manifest):
 
 def edges(path, manifest, paths, locked, checks):
     manifest = {**manifest, "dependencies": required_dependencies(manifest)}
-    # npm omits non-root development dependencies from the installed graph.
-    fields = ["dependencies", "optionalDependencies", "peerDependencies"]
+    # Arborist loads these in order, replacing earlier edges by name. Only the
+    # app loads dev dependencies. Shadowed declarations still bind the lock.
+    fields = ["peerDependencies", "dependencies", "optionalDependencies"]
     if not path:
         fields.append("devDependencies")
     for field in (*fields, "peerDependenciesMeta"):
@@ -97,23 +98,24 @@ def edges(path, manifest, paths, locked, checks):
     parent = PurePosixPath(path)
     search = [p / "node_modules" for p in (parent, *parent.parents) if p.name != "node_modules"]
     result = {}
-    for field in fields:
-        for name, spec in manifest.get(field, {}).items():
-            require(re.fullmatch(NAME, name) and isinstance(spec, str) and spec.strip(),
-                    "Invalid dependency declaration")
-            optional = field == "optionalDependencies" or (
-                field == "peerDependencies" and manifest.get("peerDependenciesMeta", {}).get(name, {}).get("optional") is True)
-            # A closer incompatible copy must not fall through to a compatible ancestor.
-            candidates = (str(directory / name) for directory in search)
-            target = next((key for key in candidates if key in paths), None)
-            require(target or optional, f"Missing dependency: {path} -> {name}")
-            if target:
-                require(isinstance(locked[target].get("version"), str), f"Missing resolved version: {target}")
-                result[name] = target
-            if not path and LOCAL_FILES.get(target) == spec:
-                require(locked[target].get("resolved") == spec, "Local archive resolution mismatch")
-            else:
-                checks.append((spec, locked[target]["version"] if target else None, f"{path or 'app'} -> {name}"))
+    roles = {name: field for field in fields for name in manifest.get(field, {})}
+    for name, field in roles.items():
+        spec = manifest[field][name]
+        require(re.fullmatch(NAME, name) and isinstance(spec, str) and spec.strip(),
+                "Invalid dependency declaration")
+        optional = field == "optionalDependencies" or (
+            field == "peerDependencies" and manifest.get("peerDependenciesMeta", {}).get(name, {}).get("optional") is True)
+        # A closer incompatible copy must not fall through to a compatible ancestor.
+        candidates = (str(directory / name) for directory in search)
+        target = next((key for key in candidates if key in paths), None)
+        require(target or optional, f"Missing dependency: {path} -> {name}")
+        if target:
+            require(isinstance(locked[target].get("version"), str), f"Missing resolved version: {target}")
+            result[name] = target
+        if not path and LOCAL_FILES.get(target) == spec:
+            require(locked[target].get("resolved") == spec, "Local archive resolution mismatch")
+        else:
+            checks.append((spec, locked[target]["version"] if target else None, f"{path or 'app'} -> {name}"))
     return result
 
 
