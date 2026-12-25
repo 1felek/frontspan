@@ -215,25 +215,49 @@ async function fixture(run) {
   }
 }
 
-test("previews read-only, then recaptures the original attempt under the mutex", () =>
+// Keep each case to as few transactions as its guarantee needs: every durable
+// write is slow on a loaded runner, and the per-test limit is deliberate.
+test("previews read-only, then prepares the approved attempt without writing", () =>
+  fixture(async ({ at, grant, evidence, prepare, preview, snapshotPath }) => {
+    const prior = await preview();
+    expect(prior).toEqual({
+      ok: true,
+      planDigest: expect.stringMatching(/^sha256:/u),
+    });
+    const phases = [];
+    const prepared = await prepare(
+      (request) => {
+        phases.push(request.phase);
+        expect(request.approvedPlanDigest).toBe(prior.planDigest);
+        return grant;
+      },
+      (_grant, input) => {
+        expect(input).toMatchObject({
+          rawPath,
+          snapshotPath,
+          generatedRoot: "src/generated",
+        });
+        return evidence;
+      },
+    );
+    expect(prepared).toMatchObject({
+      ok: true,
+      receipt: { kind: "first-generation", version: 1 },
+    });
+    expect(phases).toEqual(["prepare"]);
+    await absent(at(".cache"));
+  }));
+
+test("recaptures the original attempt under the mutex", () =>
   fixture(
-    async ({
-      root,
-      at,
-      read,
-      grant,
-      evidence,
-      prepare,
-      preview,
-      snapshotPath,
-    }) => {
+    async ({ root, at, read, grant, evidence, preview, snapshotPath }) => {
       const prior = await preview();
-      expect(prior).toEqual({
-        ok: true,
-        planDigest: expect.stringMatching(/^sha256:/u),
-      });
+      expect(prior.ok).toBe(true);
       const phases = [];
-      const receiptResult = await prepare(
+      const { receipt } = await prepareFirstGeneration(
+        root,
+        options,
+        prior.planDigest,
         async (request) => {
           phases.push(request.phase);
           expect(request.approvedPlanDigest).toBe(prior.planDigest);
@@ -256,19 +280,7 @@ test("previews read-only, then recaptures the original attempt under the mutex",
           return evidence;
         },
       );
-      expect(receiptResult).toMatchObject({
-        ok: true,
-        receipt: { kind: "first-generation", version: 1 },
-      });
-      const { receipt } = receiptResult;
       await absent(at(".cache"));
-      expect(await applyFirstGeneration(root, { ...receipt })).toMatchObject({
-        ok: false,
-      });
-      expect(await applySyncPlan(root, receipt)).toMatchObject({
-        ok: false,
-        code: "TX_INVALID",
-      });
       expect(await applyFirstGeneration(root, receipt)).toEqual({
         ok: true,
         status: "applied",
@@ -281,12 +293,29 @@ test("previews read-only, then recaptures the original attempt under the mutex",
         expect(await read(file)).toBe(bytes);
       }
       await absent(at(mutex));
-      expect(await applyFirstGeneration(root, receipt)).toMatchObject({
-        ok: false,
-      });
-      expect(await preview()).toMatchObject({ ok: false });
     },
   ));
+
+test("only the original receipt applies, and only once", () =>
+  fixture(async ({ root, at, prepare, preview }) => {
+    const { receipt } = await prepare();
+    expect(await applyFirstGeneration(root, { ...receipt })).toMatchObject({
+      ok: false,
+    });
+    expect(await applySyncPlan(root, receipt)).toMatchObject({
+      ok: false,
+      code: "TX_INVALID",
+    });
+    expect(await applyFirstGeneration(root, receipt)).toEqual({
+      ok: true,
+      status: "applied",
+    });
+    await absent(at(mutex));
+    expect(await applyFirstGeneration(root, receipt)).toMatchObject({
+      ok: false,
+    });
+    expect(await preview()).toMatchObject({ ok: false });
+  }));
 
 test.each([
   "exact",
@@ -364,7 +393,7 @@ test.each(["snapshot", "raw", "authored", "parent", "output", "grant"])(
     }),
 );
 
-test("only authenticated pre-staging release signals a receipt-bound safe abort", () =>
+test("an authenticated pre-staging release signals a receipt-bound safe abort", () =>
   fixture(async ({ root, at, grant, prepare }) => {
     const { receipt } = await prepare(({ phase }) =>
       phase === "apply" ? null : grant,
@@ -376,6 +405,15 @@ test("only authenticated pre-staging release signals a receipt-bound safe abort"
     expect(isVerifiedFirstGenerationAbort(aborted, { ...receipt })).toBe(false);
     for (const file of [...files, mutex]) await absent(at(file));
 
+    const retry = await prepare();
+    expect(await applyFirstGenerationWithAbort(root, retry.receipt)).toEqual({
+      ok: true,
+      status: "applied",
+    });
+  }));
+
+test("an unauthenticated release never signals a safe abort", () =>
+  fixture(async ({ root, at, grant, prepare }) => {
     const uncertain = await prepare(async ({ phase }) => {
       if (phase !== "apply") return grant;
       await unlink(at(mutex));
@@ -420,33 +458,44 @@ test("unrecognized private store evidence takes precedence over preview", () =>
     await absent(at(mutex));
   }));
 
+// Runs `during` while a config or first-generation writer holds the mutex.
+async function whileHeld({ root, cfg, grant, prepare }, firstOwns, during) {
+  const changes = [{ file: rootConfig, before: cfg, after: cfg + "\n" }];
+  const entered = Promise.withResolvers(),
+    release = Promise.withResolvers();
+  const checkpoint = async () => {
+    entered.resolve();
+    await release.promise;
+    return true;
+  };
+  const { receipt } = await prepare(async ({ phase }) => {
+    if (firstOwns && phase === "apply") await checkpoint();
+    return grant;
+  });
+  const config = await prepareTransaction(root, changes);
+  const pending = firstOwns
+    ? applyFirstGeneration(root, receipt)
+    : applyTransaction(root, config, changes, checkpoint);
+  try {
+    await Promise.race([
+      entered.promise,
+      pending.then(() => {
+        throw new Error("writer returned before checkpoint");
+      }),
+    ]);
+    await during({ receipt, config, changes });
+  } finally {
+    release.resolve();
+    await pending;
+  }
+}
+
 test.each([false, true])(
   "shares the config mutex (first-generation owns it: %s)",
   (firstOwns) =>
-    fixture(async ({ root, at, put, cfg, grant, prepare, preview }) => {
-      const changes = [{ file: rootConfig, before: cfg, after: cfg + "\n" }];
-      const entered = Promise.withResolvers(),
-        release = Promise.withResolvers();
-      const checkpoint = async () => {
-        entered.resolve();
-        await release.promise;
-        return true;
-      };
-      const { receipt } = await prepare(async ({ phase }) => {
-        if (firstOwns && phase === "apply") await checkpoint();
-        return grant;
-      });
-      const config = await prepareTransaction(root, changes);
-      const pending = firstOwns
-        ? applyFirstGeneration(root, receipt)
-        : applyTransaction(root, config, changes, checkpoint);
-      try {
-        await Promise.race([
-          entered.promise,
-          pending.then(() => {
-            throw new Error("writer returned before checkpoint");
-          }),
-        ]);
+    fixture(async (context) => {
+      const { root, at, cfg, preview } = context;
+      await whileHeld(context, firstOwns, async ({ config, changes }) => {
         expect(await observeFirstGenerationState(root)).toEqual({
           ok: false,
           code: "TX_BUSY",
@@ -456,37 +505,48 @@ test.each([false, true])(
           await expect(
             applyTransaction(root, config, changes, () => true),
           ).rejects.toMatchObject({ code: "TX_BUSY" });
-        else {
-          const lockPath = at(mutex);
-          const before = await lstat(lockPath, { bigint: true });
-          const bytes = await readFile(lockPath);
-          const refused = await applyFirstGenerationWithAbort(root, receipt);
-          expect(refused).toEqual({ ok: false, code: "TX_BUSY" });
-          expect(isVerifiedFirstGenerationAbort(refused, receipt)).toBe(true);
-          expect(await readFile(lockPath)).toEqual(bytes);
-          expect(await lstat(lockPath, { bigint: true })).toMatchObject({
-            ino: before.ino,
-            ctimeNs: before.ctimeNs,
-          });
-          for (const file of files) await absent(at(file));
-        }
-      } finally {
-        release.resolve();
-        await pending;
-      }
-      if (!firstOwns) {
+      });
+      if (!firstOwns)
         expect(await readFile(at(rootConfig), "utf8")).toBe(cfg + "\n");
-        await put(rootConfig, cfg);
-        const retry = await prepare();
-        expect(
-          await applyFirstGenerationWithAbort(root, retry.receipt),
-        ).toEqual({
-          ok: true,
-          status: "applied",
-        });
-      }
     }),
 );
+
+test("a refused attempt leaves the config writer's lock untouched", () =>
+  fixture(async (context) => {
+    const { root, at, cfg } = context;
+    await whileHeld(context, false, async ({ receipt }) => {
+      const lockPath = at(mutex);
+      const before = await lstat(lockPath, { bigint: true });
+      const bytes = await readFile(lockPath);
+      const refused = await applyFirstGenerationWithAbort(root, receipt);
+      expect(refused).toEqual({ ok: false, code: "TX_BUSY" });
+      expect(isVerifiedFirstGenerationAbort(refused, receipt)).toBe(true);
+      expect(await readFile(lockPath)).toEqual(bytes);
+      expect(await lstat(lockPath, { bigint: true })).toMatchObject({
+        ino: before.ino,
+        ctimeNs: before.ctimeNs,
+      });
+      for (const file of files) await absent(at(file));
+    });
+    expect(await readFile(at(rootConfig), "utf8")).toBe(cfg + "\n");
+  }));
+
+test("a fresh attempt succeeds after the config writer that refused it finishes", () =>
+  fixture(async (context) => {
+    const { root, put, cfg, prepare } = context;
+    await whileHeld(context, false, async ({ receipt }) => {
+      expect(await applyFirstGenerationWithAbort(root, receipt)).toEqual({
+        ok: false,
+        code: "TX_BUSY",
+      });
+    });
+    await put(rootConfig, cfg);
+    const retry = await prepare();
+    expect(await applyFirstGenerationWithAbort(root, retry.receipt)).toEqual({
+      ok: true,
+      status: "applied",
+    });
+  }));
 
 const journal = new URL("../src/sync-journal.mjs", import.meta.url).href;
 const childSource = `
