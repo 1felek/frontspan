@@ -417,11 +417,18 @@ test.for([
   "sync:decision",
   "removed:project.lock",
   "removed:decision",
+  "removed:ticket",
   "removed:claim",
   "removed:receipt",
 ])("uncertain apply cut %s preserves evidence", async (cut, ctx) => {
-  const { crash, preview, recover, root, apply, at } = await setup(ctx);
+  const { crash, preview, recover, root, apply, at, verify, reservation } =
+    await setup(ctx);
   crash(cut);
+  if (cut === "removed:ticket") {
+    await verify(5);
+    expect(await readdir(at(store))).toEqual([".gitignore"]);
+    expect((await readdir(reservation)).sort()).toEqual(["claim", "receipt"]);
+  }
   await unchangedEvidence(root, async () => {
     await refused(preview());
     await refused(recover({ action: "cleanup", stateDigest: hash("stale") }));

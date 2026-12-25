@@ -47,6 +47,7 @@ fs.link = async (from, to) => {
 };
 fs.unlink = async (path) => {
   await unlink(path);
+  if (path.endsWith(".ticket")) stop("removed:ticket");
   if (cut === "cleanup-target" && basename(path) === "0.undo")
     await fs.writeFile(`${root}/src/generated/widgets/types.ts`, "foreign\n");
   if (cut === "cleanup-journal" && basename(path) === "0.undo")
