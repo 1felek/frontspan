@@ -9,11 +9,20 @@ import { fileURLToPath, URL } from "node:url";
 import { loadConfig, loadEffectiveConfig } from "@frontspan/core/config";
 import { inspectRevision } from "@frontspan/core/config-writer";
 import { afterEach, expect, it, vi } from "vitest";
-import { renderValidatedServiceGeneration } from "../../src/schemas/generate.js";
+import * as planner from "../../src/plan/index.js";
+import * as operations from "../../src/services/admission.js";
+import {
+  renderSchemaGeneration,
+  renderValidatedServiceGeneration,
+} from "../../src/schemas/generate.js";
 import { renderServiceGeneration } from "../../src/services/generate.js";
 import { prepareFirstGeneration } from "../../src/sync/first-generation.js";
 import { verifySnapshot } from "../../src/sync/snapshot.js";
 import { offlineReplayPins } from "../../src/sync/workflow.js";
+import {
+  calculateRuntimePins,
+  verifyRuntimePins,
+} from "../../preflight/runtime-pins.js";
 import { verifyRuntimeCandidate } from "../../preflight/runtime-snapshot.js";
 import { replayRuntimeBaseline } from "../../preflight/runtime-replay.js";
 import { create, snapshot } from "./ownership-fixture.mjs";
@@ -22,6 +31,7 @@ import { bytes, canonical, digest, pass } from "./snapshot-fixture.mjs";
 vi.mock(import("../../src/schemas/generate.js"), { spy: true });
 vi.mock(import("../../src/services/generate.js"), { spy: true });
 afterEach(() => {
+  expect(renderSchemaGeneration).not.toHaveBeenCalled();
   expect(renderValidatedServiceGeneration).not.toHaveBeenCalled();
   expect(renderServiceGeneration).not.toHaveBeenCalled();
 });
@@ -515,6 +525,22 @@ async function stageCandidate(
     selection,
     path,
     pin,
+    inputs: [before, after, accepted, pin, () => selection],
+    expected: {
+      baselineCaptureDigest: scope.captureDigest,
+      stagedRevision: after.revision,
+      configDigest: after.configDigest,
+      policyDigest: after.policyDigest,
+      rawDigest: scope.rawDigest,
+      sourceDigest: verified.resourcePin.sourceDigest,
+      snapshotDigest: pin,
+      exposedDigest: verified.endpointPins["widgets.read"].exposedDigest,
+      // Known answers from a separate #107 pinned import and direct type plan.
+      typePlanInputDigest:
+        "sha256:5dfeec978b3840960936fc9f54ea80755318c850b11878214ac6fa346ec81d88",
+      operationDigest:
+        "sha256:8ff955bec7823bdbbdf5fdb53f47ce7b5e9fd9917b16ec51498f4bdbd0b7d296",
+    },
     verify: (select = () => selection, expected = pin) =>
       verifyRuntimeCandidate(before, after, accepted, expected, select),
   };
@@ -562,14 +588,21 @@ it(
   { timeout: 30000 },
   () =>
     fixture(async (f) => {
-      const { pin, verify, selection } = await stageCandidate(f);
+      const { pin, expected, selection } = await stageCandidate(f);
       const original = await snapshot(f.sandbox);
       let imported;
       const select = vi.fn((file) => {
         imported = realSelection(file);
         return imported;
       });
-      const result = await verify(select);
+      const result = await verifyRuntimePins(
+        expected,
+        f.before,
+        f.after,
+        f.accepted,
+        pin,
+        select,
+      );
       expect(select).toHaveBeenCalledExactlyOnceWith(
         join(f.staged, rawPath),
         f.scope.rawDigest,
@@ -578,6 +611,10 @@ it(
       if (imported === null) expect(result).toBeUndefined();
       else {
         expect(imported).toEqual(selection);
+        expect(result.candidate.typePlanInputDigest).toBe(
+          expected.typePlanInputDigest,
+        );
+        expect(result.candidate.operationDigest).toBe(expected.operationDigest);
         expect(result.candidate.snapshotDigest).toBe(pin);
         expect(result.candidate.selectedIR).toEqual(imported.selectedIR);
         expect(Object.isFrozen(result.candidate.selectedIR.endpoints)).toBe(
@@ -656,5 +693,146 @@ it("refuses matching imported and staged substitutions against the original sour
     ]) {
       const { verify } = await stageCandidate(f, change);
       expect(await verify()).toBeUndefined();
+    }
+  }));
+
+it("measures only the candidate type plan and direct operation, rechecking A3 on every use", () =>
+  fixture(async (f) => {
+    const { inputs, expected, selection } = await stageCandidate(f);
+    const select = vi.fn(() => selection);
+    inputs[4] = select;
+    const tree = await snapshot(f.sandbox);
+    const pins = await calculateRuntimePins(...inputs);
+    expect(pins).toEqual(expected);
+    expect(Object.isFrozen(pins)).toBe(true);
+    const pending = verifyRuntimePins(expected, ...inputs);
+    expected.operationDigest = digest("changed after call");
+    const result = await pending;
+    expect(result.candidate.operationDigest).toBe(pins.operationDigest);
+    expect(result.candidate.typePlanInputDigest).toBe(
+      result.baseline.typePlanInputDigest,
+    );
+    expect(Object.isFrozen(result.candidate)).toBe(true);
+    expect(result.candidate).not.toHaveProperty("finalPlanInputDigest");
+    expect(result.candidate).not.toHaveProperty("authority");
+    expect(select).toHaveBeenCalledTimes(2);
+    expect(await snapshot(f.sandbox)).toEqual(tree);
+  }));
+
+it("refuses incomplete, noncanonical or ambiguous expected pins before selection", () =>
+  fixture(async (f) => {
+    const { inputs, expected } = await stageCandidate(f);
+    const select = vi.fn(inputs[4]);
+    inputs[4] = select;
+    const getter = vi.fn(() => expected.operationDigest);
+    for (const bad of [
+      undefined,
+      null,
+      {},
+      Object.create(expected),
+      new Proxy(expected, {}),
+      { ...expected, finalPlanInputDigest: expected.typePlanInputDigest },
+      { ...expected, operationDigest: expected.operationDigest.toUpperCase() },
+      { ...expected, typePlanInputDigest: expected.typePlanInputDigest + "\n" },
+      { ...expected, operationDigest: [expected.operationDigest] },
+      Object.defineProperty({ ...expected }, "operationDigest", {
+        get: getter,
+      }),
+      Object.defineProperty({ ...expected }, "hidden", { value: true }),
+    ]) {
+      expect(await verifyRuntimePins(bad, ...inputs)).toBeUndefined();
+    }
+    expect(getter).not.toHaveBeenCalled();
+    expect(select).not.toHaveBeenCalled();
+  }));
+
+it("rejects pin substitutions including baseline operation, generation and swapped semantic hashes", () =>
+  fixture(async (f) => {
+    const { inputs, expected } = await stageCandidate(f);
+    const { baseline } = await f.replay();
+    for (const field of Object.keys(expected)) {
+      const replacement =
+        field === "operationDigest"
+          ? "sha256:332bafa5ec0ba48a7ad465e33ffdd986a04dc4c60b1d122579ebecec9c342f30"
+          : baseline.generationInputDigest;
+      expect(
+        await verifyRuntimePins(
+          { ...expected, [field]: replacement },
+          ...inputs,
+        ),
+        field,
+      ).toBeUndefined();
+    }
+    expect(
+      await verifyRuntimePins(
+        {
+          ...expected,
+          typePlanInputDigest: expected.operationDigest,
+          operationDigest: expected.typePlanInputDigest,
+        },
+        ...inputs,
+      ),
+    ).toBeUndefined();
+  }));
+
+it("rejects replay across a destination change even when both semantic digests are unchanged", () =>
+  fixture(async (f) => {
+    const { inputs, expected } = await stageCandidate(f);
+    f.resource.direct.publicBaseUrl.value = "https://other.test";
+    await writeFile(join(f.staged, resourcePath), bytes(f.resource));
+    Object.assign(f.after, await settings(f.staged), {
+      revision: (await inspectRevision(f.staged, options)).revision,
+    });
+    const changed = await calculateRuntimePins(...inputs);
+    expect(changed.typePlanInputDigest).toBe(expected.typePlanInputDigest);
+    expect(changed.operationDigest).toBe(expected.operationDigest);
+    expect(changed.policyDigest).toBe(expected.policyDigest);
+    expect(changed.configDigest).not.toBe(expected.configDigest);
+    expect(await verifyRuntimePins(expected, ...inputs)).toBeUndefined();
+  }));
+
+it("returns no partial pins on import substitution or staged snapshot drift", () =>
+  fixture(async (f) => {
+    const { inputs, expected, path, selection } = await stageCandidate(f);
+    expect(await calculateRuntimePins(...inputs)).toEqual(expected);
+    inputs[4] = () => ({
+      ...selection,
+      selectedIR: { ...selection.selectedIR, schemas: {} },
+    });
+    expect(await calculateRuntimePins(...inputs)).toBeUndefined();
+    expect(await verifyRuntimePins(expected, ...inputs)).toBeUndefined();
+    inputs[4] = () => selection;
+    await writeFile(join(f.staged, path), "{}");
+    expect(await calculateRuntimePins(...inputs)).toBeUndefined();
+    expect(await verifyRuntimePins(expected, ...inputs)).toBeUndefined();
+  }));
+
+it("plans the verified direct IR and refuses planner drift or missing operation evidence", () =>
+  fixture(async (f) => {
+    const { inputs, expected, selection } = await stageCandidate(f);
+    const plan = vi.spyOn(planner, "planGeneration");
+    const operation = vi.spyOn(operations, "directOperationDigest");
+    try {
+      const result = await verifyRuntimePins(expected, ...inputs);
+      const ir = result.candidate.selectedIR;
+      expect(plan.mock.calls.at(-1)[0].ir).toBe(ir);
+      expect(operation.mock.calls.at(-1)[0]).toBe(ir);
+      expect(operation.mock.calls.at(-1)[1]).toBe(ir.endpoints["widgets.read"]);
+      // Install each failure only after the original types-only replay.
+      inputs[4] = () => {
+        plan.mockReturnValueOnce({
+          ok: true,
+          value: { inputDigest: digest("planner drift") },
+        });
+        return selection;
+      };
+      expect(await calculateRuntimePins(...inputs)).toBeUndefined();
+      expect(operation).toHaveBeenCalledTimes(1);
+      inputs[4] = () => selection;
+      operation.mockReturnValueOnce(undefined);
+      expect(await calculateRuntimePins(...inputs)).toBeUndefined();
+    } finally {
+      operation.mockRestore();
+      plan.mockRestore();
     }
   }));
