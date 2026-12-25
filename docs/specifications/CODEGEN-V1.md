@@ -2,6 +2,8 @@
 
 Status: accepted design baseline under ADR-018; implementation and verification pending. S0-05 (#5). Depends on ADR-016/017 and IR-V1. No executable implementation or tested compatibility is implied.
 
+[Sprint 7 transition specification](RUNTIME-TRANSITION-V1.md): approved architecture for one private types-only to validated-service migration (#126), not implementation or runtime authorization.
+
 ## Boundaries
 
 Codegen consumes the validated selected exposed IR and generation-relevant effective configuration, never raw OpenAPI or secret values. The source graph remains available for upstream impact analysis. CLI and Studio use the same plan/check/apply services. Runtime packages must not import codegen, parser, writer or compiler. Initially keep planner, emitters, generators, naming, ownership, writer, diff, impact, sync and lockfile as internal modules of codegen; core owns neutral contracts and diagnostics. Exact public exports subject to implementation review. No arbitrary third-party plugins, user templates or source execution in MVP.

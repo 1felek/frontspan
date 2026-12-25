@@ -2,6 +2,8 @@
 
 Status: accepted design baseline under ADR-017; implementation and verification pending. S0-04 (#4). ADR-003/008/016 apply. Examples are synthetic. This is a specification, not a running schema or implementation.
 
+[Sprint 7 transition specification](RUNTIME-TRANSITION-V1.md): approved architecture for one private types-only to validated-service migration (#126), not implementation or runtime authorization.
+
 ## Ownership and layout
 
 The project root contains frontspan.config.json. Under frontspan/ keep resources/<id>.json, endpoints/<domain>/<name>.json, environments/<profile>.json, optional approved contracts/ snapshots and frontspan.lock.json (S0-05 owns exact format). Generated source defaults to src/generated; handwritten code stays outside. Future modules/ directory is reserved, not accepted by MVP loader. All paths are project-relative, canonicalized and confined to approved roots; no traversal, absolute paths, symlink escapes or overlapping input/output directories. File names do not define identity; IDs do. A duplicate ID, unknown config file kind, or malformed file fails loading. Reject duplicate JSON object keys and dangerous prototype keys. CLI and Studio call the same loader, validator and writer.

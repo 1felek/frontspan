@@ -3,6 +3,8 @@
 Status: Accepted by maintainer on 2026-11-28; implementation and verification pending. Date: 2026-11-27. Issue #4; D-03/D-05.
 Read [Configuration v1](../specifications/CONFIGURATION-V1.md) and [IR v1](../specifications/IR-V1.md) as the accepted design baseline.
 
+[Sprint 7 amendment](ADR-017-018-020-sprint-07-transition.md): approved architecture for one private types-only to validated-service migration (#126), not implementation or runtime authorization.
+
 ## Accepted decisions
 
 - Modular strict JSON, local Draft 2020-12 schemas and semantic validation; version each document and migrate explicitly. Shared loader/editor for CLI and Studio.
