@@ -1,12 +1,14 @@
 // Test composition only. The trusted fixture owns a private directory containing
 // one checkout and its external reservation. No checkout-supplied storage path.
 import { Buffer } from "node:buffer";
+import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import {
   mkdir,
   open,
   opendir,
   realpath,
+  rename,
   rmdir,
   unlink,
 } from "node:fs/promises";
@@ -171,9 +173,9 @@ export async function mark(custody, name, value) {
     tag: auth(r, name, canonical([original, file, value])),
   }));
 }
-export async function verifyMark(custody, name, value) {
+export async function verifyMark(custody, name, value, path = name) {
   const { dir, r, original } = custody;
-  const { s, data } = await member(dir, name);
+  const { s, data } = await member(dir, path);
   if (value === undefined) value = data.value;
   const file = identity(s);
   manual(
@@ -185,6 +187,35 @@ export async function verifyMark(custody, name, value) {
       }),
   );
   return fingerprint(s);
+}
+
+export const ticket = (r) => `${r.id}.ticket`;
+
+// Exactly one contender can consume this original receipt-specific source.
+// A stale contender cannot create anything after retirement, even if a new
+// transaction now occupies the same checkout. A cut here is itself guarded.
+export async function admit(c, custody, expected) {
+  const { dir, r } = custody;
+  const source = ticket(r);
+  const dest = `${randomUUID()}.recover`;
+  await assertOriginal(c, custody);
+  const prior = await verifyMark(custody, source, r.planDigest);
+  manual(prior === expected);
+  try {
+    await rename(location(dir, source), location(dir, dest));
+  } catch (error) {
+    check(error.code !== "ENOENT", "TX_BUSY");
+    throw error;
+  }
+  await syncDir(dir, ".");
+  await assertOriginal(c, custody);
+  const current = await verifyMark(custody, source, r.planDigest, dest);
+  // Rename changes ctime but must preserve the signed inode and mtime.
+  manual(
+    prior.slice(0, prior.lastIndexOf(":")) ===
+      current.slice(0, current.lastIndexOf(":")),
+  );
+  return { path: dest, before: prior, after: current };
 }
 
 export async function listing(dir, path, allowed) {
@@ -199,17 +230,34 @@ export async function listing(dir, path, allowed) {
   );
 }
 
-export async function retire(c, custody, marks) {
-  const { dir, original } = custody;
-  await listing(dir, ".", [...marks.keys(), "receipt"]);
-  for (const [name, expected] of [...marks, ["receipt", original]]) {
+export async function retire(c, custody, marks, verifyProject, releaseGuard) {
+  const { dir, original, r } = custody;
+  const remaining = new Map(marks);
+  // R3: retire recovery evidence first, then the apply claim and its exact
+  // receipt. The project guard spans all three cuts, even after mutex release.
+  const order = [...marks.keys()].filter((name) => name !== "claim");
+  for (const name of [...order, "claim", "receipt"]) {
+    await verifyProject();
     await assertOriginal(c, custody);
+    await listing(dir, ".", [...remaining.keys(), "receipt"]);
+    for (const [path, pin] of remaining) {
+      const label = path.endsWith(".recover") ? ticket(r) : path;
+      manual((await verifyMark(custody, label, undefined, path)) === pin);
+    }
     const { s } = await member(dir, name);
-    manual(fingerprint(s) === expected);
+    manual(
+      fingerprint(s) === (name === "receipt" ? original : remaining.get(name)),
+    );
     await unlink(location(dir, name));
+    remaining.delete(name);
     await syncDir(dir, ".");
   }
+  await verifyProject();
+  await listing(dir, ".", []);
+  if (releaseGuard) await releaseGuard();
+  await verifyProject();
   manual(same(dir.stat, await inspect(c.home, basename(c.reservation))));
+  await listing(dir, ".", []);
   await rmdir(c.reservation);
   await syncDir(c.home, ".");
 }

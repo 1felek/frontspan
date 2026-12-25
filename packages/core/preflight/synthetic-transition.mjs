@@ -1,7 +1,7 @@
 // Non-emitted C2 mechanics for disposable fixtures only. No provider, runtime
 // composition, terminal, or service renderer. The test harness supplies opaque
 // verified capture/inventory pins and separate historical decisions, not URLs.
-import { rmdir } from "node:fs/promises";
+
 import process from "node:process";
 import {
   check,
@@ -9,42 +9,40 @@ import {
   digest,
   guard,
   hash,
-  inspect,
-  location,
   lock,
   maxFile,
   maxTotal,
   redact,
+  inspect,
   same,
   storage,
   store,
-  syncDir,
 } from "../src/config-transaction.mjs";
 import {
   changed,
-  cleanupWorkspace,
   mutate,
   observeTransitionTargets,
   observeTransitionWriter,
   recordPhase,
-  release,
   requireRootMount,
   stage,
 } from "../src/sync-journal.mjs";
 import { canonical, exact, map, row } from "../src/generation-evidence.js";
 import { planOperations } from "./runtime-preflight.js";
 import {
+  admit,
   assertOriginal,
   exclusiveDirectory,
   fingerprint,
   load,
   mark,
   retain,
-  retire,
   sandbox,
+  ticket,
 } from "./synthetic-custody.mjs";
 import {
   claimValue,
+  closeTransaction,
   decodeTransition,
   images,
   inspectPrefix,
@@ -164,24 +162,6 @@ export function preview(root, recapture) {
   );
 }
 
-async function finish(c, custody, record, owner) {
-  const marks = await verifyOwner(c, custody, record, owner);
-  await inspectPrefix(c, record);
-  await cleanupWorkspace(c, custody.r, record);
-  // A successful workspace cleanup does not prove custody remained intact.
-  const after = await verifyOwner(c, custody, record, owner);
-  check(canonical([...after]) === canonical([...marks]), "TX_MANUAL");
-  await release(c, custody.r, record);
-  await assertOriginal(c, custody);
-  if (owner) {
-    const path = guard(custody.r.id);
-    check(same(await inspect(c, path), owner.stat), "TX_MANUAL");
-    await rmdir(location(c, path));
-    await syncDir(c, store);
-  }
-  await retire(c, custody, marks);
-}
-
 export function apply(root, recapture, approved, consent) {
   return redact(async () => {
     check(consent === true && digest(approved));
@@ -199,6 +179,7 @@ export function apply(root, recapture, approved, consent) {
     let record = await decodeTransition(c, r);
     check(same(created, record.s) && bytes.equals(record.bytes), "TX_MANUAL");
     await assertOriginal(c, custody);
+    await mark(custody, ticket(r), r.planDigest);
     await mark(custody, "claim", await claimValue(c, created));
     await verifyOwner(c, custody, record);
     try {
@@ -207,9 +188,7 @@ export function apply(root, recapture, approved, consent) {
     } catch (error) {
       // This is the only safe abort: our original, authenticated mutex, no
       // workspace or guard, and no attempt to stage even the first image.
-      const marks = await verifyOwner(c, custody, record);
-      await release(c, r, record);
-      await retire(c, custody, marks);
+      await closeTransaction(c, custody, record, undefined, true);
       throw error;
     }
     await verifyOwner(c, custody, record);
@@ -231,7 +210,7 @@ export function apply(root, recapture, approved, consent) {
     }
     check((await inspectPrefix(c, record)).prefix === prefix, "TX_CONFLICT");
     record = await publish(c, custody, record, ["commit", 0]);
-    await finish(c, custody, record);
+    await closeTransaction(c, custody, record);
     return { status: "applied" };
   });
 }
@@ -256,6 +235,10 @@ async function inspectInterrupted(c, custody, record, owner) {
   const action = record.decision ? "cleanup" : prefix ? "rollback" : "discard";
   // Ignore only our authenticated fresh claim when comparing the preview.
   marks.delete("recovery");
+  const admission = owner?.admission.path ?? ticket(custody.r);
+  const ticketPin = marks.get(admission);
+  marks.delete(admission);
+  marks.set(ticket(custody.r), owner?.admission.before ?? ticketPin);
   const stateDigest = hash(
     canonical([
       c.binding,
@@ -270,7 +253,7 @@ async function inspectInterrupted(c, custody, record, owner) {
     ]),
   );
   await verifyOwner(c, custody, record, owner);
-  return { record, custody, prefix, action, stateDigest };
+  return { record, custody, prefix, action, stateDigest, ticketPin };
 }
 
 export function previewRecovery(root) {
@@ -293,8 +276,13 @@ export function recover(root, preview, consent) {
       );
     const prior = await interrupted(c);
     match(prior);
+    const admission = await admit(c, prior.custody, prior.ticketPin);
     const stat = await exclusiveDirectory(c, guard(prior.custody.r.id));
-    const owner = { stat, pin: [fingerprint(stat), action, stateDigest] };
+    const owner = {
+      admission,
+      stat,
+      pin: [admission, fingerprint(stat), action, stateDigest],
+    };
     await assertOriginal(c, prior.custody);
     await mark(prior.custody, "recovery", owner.pin);
     // No finally-release. Any failure or cut from here leaves a manual guard.
@@ -313,7 +301,7 @@ export function recover(root, preview, consent) {
       await inspectPrefix(c, record, prefix);
       record = await publish(c, custody, record, ["rollback", prefix], owner);
     }
-    await finish(c, custody, record, owner);
+    await closeTransaction(c, custody, record, owner);
     return { action };
   });
 }

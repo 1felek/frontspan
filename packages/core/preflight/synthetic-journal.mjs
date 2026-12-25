@@ -2,7 +2,8 @@
 // authenticated phase lines and staged operations, never Sync apply admission.
 import { Buffer } from "node:buffer";
 import { randomUUID } from "node:crypto";
-import { opendir, rename } from "node:fs/promises";
+import { opendir, rename, rmdir, unlink } from "node:fs/promises";
+import { basename } from "node:path";
 import process from "node:process";
 import {
   check,
@@ -26,28 +27,34 @@ import {
   changed,
   checkGeneratedTree,
   checkSpelling,
+  checkedPrivate,
   commitment,
   decisionStage,
   encode,
   identity,
   journal,
   parent,
+  release,
   scan,
   seal,
   stamp,
   target,
   unchangedLock,
   work,
+  workspace,
 } from "../src/sync-journal.mjs";
 import { sha256Digest } from "../src/config-io.mjs";
 import { canonical, row } from "../src/generation-evidence.js";
 import { planOperations } from "./runtime-preflight.js";
 import {
   assertOriginal,
+  fingerprint,
   kind,
   listing,
   mark,
   privateDir,
+  retire,
+  ticket,
   verifyMark,
 } from "./synthetic-custody.mjs";
 
@@ -165,12 +172,22 @@ export async function decodeTransition(c, r) {
   return record;
 }
 
-export async function noGuard(c) {
-  const directory = await inspect(c, store);
-  if (!directory) return;
+async function checkGuards(path) {
   let n = 0;
-  for await (const entry of await opendir(location(c, store))) {
-    check(++n <= 1024 && !entry.name.endsWith(".recover"), "TX_BUSY");
+  for await (const entry of await opendir(path))
+    check(
+      ++n <= 1024 &&
+        entry.name !== "recovery" &&
+        !entry.name.endsWith(".recover"),
+      "TX_BUSY",
+    );
+}
+export async function noGuard(c) {
+  if (await inspect(c, store)) await checkGuards(location(c, store));
+  const directory = await inspect(c.home, basename(c.reservation));
+  if (directory) {
+    privateDir(directory);
+    await checkGuards(c.reservation);
   }
 }
 
@@ -184,7 +201,7 @@ export async function verifyOwner(c, custody, record, owner) {
   if (owner) {
     const current = await inspect(c, guard(r.id));
     privateDir(current);
-    check(same(owner.stat, current), "TX_MANUAL");
+    check(fingerprint(owner.stat) === fingerprint(current), "TX_MANUAL");
     await listing(c, guard(r.id), []);
     names.push(`${r.id}.recover`);
   } else await noGuard(c);
@@ -212,6 +229,10 @@ export async function verifyOwner(c, custody, record, owner) {
       ]),
     );
   }
+  const path = owner?.admission.path ?? ticket(r);
+  const pin = await verifyMark(custody, ticket(r), r.planDigest, path);
+  if (owner) check(pin === owner.admission.after, "TX_MANUAL");
+  marks.set(path, pin);
   marks.set("claim", claim);
   if (owner)
     marks.set("recovery", await verifyMark(custody, "recovery", owner.pin));
@@ -230,6 +251,116 @@ export async function inspectPrefix(c, record, rollingBack = 0) {
   }
   await checkGeneratedTree(c, "src/generated", expected);
   return result;
+}
+
+// Capture the exact live target set on both sides of the authenticated scan.
+// Discard may remove staged images without a terminal decision; replaying scan
+// after each unlink would mistake our own verified progress for lost staging.
+async function targetPins(c, record) {
+  const result = [];
+  const expected = new Set();
+  for (const e of record.j.entries) {
+    const image = await target(c, e);
+    if (image && e.file !== baseline) expected.add(e.file);
+    result.push(
+      image ? [fingerprint(image.s), sha256Digest(image.bytes)] : null,
+    );
+  }
+  await checkGeneratedTree(c, "src/generated", expected);
+  return canonical(result);
+}
+
+export async function closeTransaction(
+  c,
+  custody,
+  record,
+  owner,
+  aborting = false,
+) {
+  const { r } = custody;
+  const marks = await verifyOwner(c, custody, record, owner);
+  const storeId = identity(await inspect(c, store));
+  const marker = fingerprint((await read(c, `${store}/.gitignore`, 2)).s);
+  // A verified pre-stage abort never owns the conflicting live targets.
+  if (aborting) check(!record.ready && !record.decision && !owner, "TX_MANUAL");
+  const pins = aborting ? null : await targetPins(c, record);
+  const { cleanup: remaining, evidence } = aborting
+    ? { cleanup: new Map(), evidence: [] }
+    : await inspectPrefix(c, record);
+  // scan records each target followed by its extant private slots in order.
+  let offset = 0;
+  for (const entry of record.j.entries) {
+    offset++;
+    for (const image of remaining.values())
+      if (image.e === entry) image.ctime = evidence[offset++];
+  }
+  const workspacePath = work(r);
+  let staged = Boolean(
+    record.ready?.workspace && (await inspect(c, workspacePath)),
+  );
+  check(staged || !remaining.size, "TX_MANUAL");
+  let guarded = Boolean(owner);
+  let locked = true;
+  const verify = async () => {
+    if (!aborting) check((await targetPins(c, record)) === pins, "TX_MANUAL");
+    check(
+      identity(await inspect(c, store)) === storeId &&
+        fingerprint((await read(c, `${store}/.gitignore`, 2)).s) === marker,
+      "TX_MANUAL",
+    );
+    if (staged) {
+      await workspace(c, r, record.ready.workspace, false);
+      await listing(c, workspacePath, remaining.keys());
+      for (const image of remaining.values()) {
+        const { path, e, bytes, expectedStamp } = image;
+        const s = await checkedPrivate(c, path, e, bytes, expectedStamp);
+        check(image.ctime === String(s.ctimeNs), "TX_MANUAL");
+      }
+    } else check(!(await inspect(c, workspacePath)), "TX_MANUAL");
+    if (locked) {
+      const current = await verifyOwner(c, custody, record, owner);
+      check(canonical([...current]) === canonical([...marks]), "TX_MANUAL");
+    } else {
+      const names = [".gitignore"];
+      if (guarded) {
+        const path = guard(r.id);
+        await listing(c, path, []);
+        check(
+          fingerprint(await inspect(c, path)) === fingerprint(owner.stat),
+          "TX_MANUAL",
+        );
+        names.push(`${r.id}.recover`);
+      }
+      await listing(c, store, names);
+    }
+  };
+  for (const [name, image] of remaining) {
+    await verify();
+    await unlink(location(c, image.path));
+    remaining.delete(name);
+  }
+  if (staged) {
+    await syncDir(c, workspacePath);
+    await verify();
+    await rmdir(location(c, workspacePath));
+    staged = false;
+    await syncDir(c, store);
+  }
+  await verify();
+  await release(c, r, record);
+  locked = false;
+  await retire(
+    c,
+    custody,
+    marks,
+    verify,
+    owner &&
+      (async () => {
+        await rmdir(location(c, guard(r.id)));
+        guarded = false;
+        await syncDir(c, store);
+      }),
+  );
 }
 
 // Bind the future lock inode before publication. A crash on the wrong side

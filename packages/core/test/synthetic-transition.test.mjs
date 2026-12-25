@@ -1,4 +1,5 @@
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, fork, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import {
   appendFile,
   chmod,
@@ -9,6 +10,7 @@ import {
   mkdtemp,
   readFile,
   readdir,
+  readlink,
   rename,
   rm,
   symlink,
@@ -51,7 +53,7 @@ beforeAll(async () => {
   );
   await appendFile(
     join(temp, "src/sync-journal.mjs"),
-    "\nexport {auth,baseline,changed,checkGeneratedTree,checkSpelling,cleanupWorkspace,commitment,decisionStage,encode,identity,journal,mutate,parent,recordPhase,release,requireRootMount,scan,seal,stage,stamp,target,unchangedLock,work};\n",
+    "\nexport {auth,baseline,changed,checkGeneratedTree,checkSpelling,checkedPrivate,workspace,commitment,decisionStage,encode,identity,journal,mutate,parent,recordPhase,release,requireRootMount,scan,seal,stage,stamp,target,unchangedLock,work};\n",
   );
   for (const name of [
     "synthetic-transition.mjs",
@@ -89,6 +91,61 @@ const refused = (result) =>
     code: expect.stringMatching(/^TX_/u),
   });
 const json = (value) => canonical(value) + "\n";
+
+// Include the checkout, external custody, every staged image and all guards.
+// Exclude atime only: the observation itself can update it.
+async function evidence(root) {
+  async function visit(path) {
+    const s = await stat(path);
+    const pin = [
+      s.dev,
+      s.ino,
+      s.birthtimeNs,
+      s.ctimeNs,
+      s.mtimeNs,
+      s.mode,
+      s.uid,
+      s.gid,
+      s.nlink,
+      s.size,
+    ];
+    if (s.isDirectory()) {
+      const entries = [];
+      for (const name of (await readdir(path)).sort())
+        entries.push([name, await visit(join(path, name))]);
+      return [pin, entries];
+    }
+    return [
+      pin,
+      s.isSymbolicLink()
+        ? await readlink(path)
+        : (await readFile(path)).toString("base64"),
+    ];
+  }
+  return visit(dirname(root));
+}
+async function unchangedEvidence(root, attempt) {
+  const before = await evidence(root);
+  await attempt();
+  expect(await evidence(root)).toEqual(before);
+}
+
+async function paused(f, cut, p, run) {
+  const worker = fork(
+    child,
+    [JSON.stringify({ modulePath, root: f.root, cut, preview: p })],
+    { execArgv: [] },
+  );
+  const exit = once(worker, "exit");
+  try {
+    expect((await Promise.race([once(worker, "message"), exit]))[0]).toBe(cut);
+    await run();
+    worker.send("resume");
+    expect(await exit).toEqual([cut === "delayed" ? 73 : 0, null]);
+  } finally {
+    if (worker.exitCode === null) worker.kill();
+  }
+}
 
 async function setup(ctx) {
   const f = await fixture(ctx);
@@ -231,9 +288,11 @@ test("consent, independent exact acceptance, durable receipt, one claim and lock
     receipt,
     preview,
   } = await setup(ctx);
-  await refused(tx.apply(root, capture, approved, false));
-  await refused(tx.apply(root, capture, hash("wrong"), true));
-  await refused(apply((req) => ({ ...capture(req), accepted: false })));
+  await unchangedEvidence(root, async () => {
+    await refused(tx.apply(root, capture, approved, false));
+    await refused(tx.apply(root, capture, hash("wrong"), true));
+    await refused(apply((req) => ({ ...capture(req), accepted: false })));
+  });
   await absent(reservation);
   await absent(at(".cache"));
   const unchanged = await stat(at(types));
@@ -252,8 +311,10 @@ test("consent, independent exact acceptance, durable receipt, one claim and lock
         expect((await stat(reservation)).mode & 0o777n).toBe(0o700n);
         for (const name of ["receipt", "claim"])
           expect((await stat(external(name))).mode & 0o777n).toBe(0o600n);
-        await busy(preview());
-        await busy(apply());
+        await unchangedEvidence(root, async () => {
+          await busy(preview());
+          await busy(apply());
+        });
       }
       if (req.phase === "before-lock") await verify(4);
       return capture(req);
@@ -263,7 +324,7 @@ test("consent, independent exact acceptance, durable receipt, one claim and lock
   await verify(5);
   await clean();
   expect((await stat(at(types))).ino).toBe(unchanged.ino);
-  await refused(apply());
+  await unchangedEvidence(root, () => refused(apply()));
 });
 
 test.for([
@@ -301,6 +362,7 @@ test.for([
 });
 
 test.for([
+  ["sync:claim", 0, "discard"],
   ["locked", 0, "discard"],
   ["ready", 0, "discard"],
   ["renamed:0.next", 1, "rollback"],
@@ -323,20 +385,23 @@ test.for([
     const p = await preview();
     expect(p.action).toBe(action);
     expect(await preview()).toEqual(p);
-    await refused(tx.recover(root, p, false));
-    await refused(recover({ ...p, stateDigest: hash("stale") }));
-    await refused(recover({ ...p, action: "other" }));
+    await unchangedEvidence(root, async () => {
+      await refused(tx.recover(root, p, false));
+      await refused(recover({ ...p, stateDigest: hash("stale") }));
+      await refused(recover({ ...p, action: "other" }));
+    });
     expect(await recover(p)).toEqual({ action });
     await verify(action === "cleanup" ? 5 : 0);
     expect((await stat(at(types))).ino).toBe(unchanged.ino);
     await clean();
-    await refused(recover(p));
+    await unchangedEvidence(root, () => refused(recover(p)));
   },
 );
 
 test.for([
   "sync:receipt",
   "journal",
+  "ticket",
   "workspace",
   "sync:0.next",
   "sync:0.undo",
@@ -355,17 +420,18 @@ test.for([
   "removed:claim",
   "removed:receipt",
 ])("uncertain apply cut %s preserves evidence", async (cut, ctx) => {
-  const { crash, preview, recover, reservation, apply, at } = await setup(ctx);
+  const { crash, preview, recover, root, apply, at } = await setup(ctx);
   crash(cut);
-  const before = await readdir(reservation);
-  await refused(preview());
-  await refused(recover({ action: "cleanup", stateDigest: hash("stale") }));
-  await refused(apply());
-  expect(await readdir(reservation)).toEqual(before);
+  await unchangedEvidence(root, async () => {
+    await refused(preview());
+    await refused(recover({ action: "cleanup", stateDigest: hash("stale") }));
+    await refused(apply());
+  });
   if (cut === "sync:receipt") await absent(at(".cache"));
 });
 
 test.for([
+  ["ready", "admitted"],
   ["ready", "guard"],
   ["ready", "sync:recovery"],
   ["ready", "guard-drift"],
@@ -379,25 +445,57 @@ test.for([
   ["renamed:5.next", "published"],
   ["published", "removed:0.undo"],
   ["published", "cleanup-drift"],
+  ["published", "cleanup-target"],
+  ["published", "cleanup-journal"],
+  ["published", "cleanup-stage"],
+  ["published", "release-drift"],
   ["published", "cleaned"],
   ["published", "removed:project.lock"],
 ])("interrupted recovery %s / %s never resumes", async ([cut, second], ctx) => {
-  const { crash, preview, recover, at, receipt, reservation } =
+  const { crash, preview, recover, at, receipt, reservation, root, apply } =
     await setup(ctx);
   crash(cut);
   const p = await preview();
   const original = await receipt();
+  const workspace = at(`${store}/${original.id}.runtime-transition`);
+  const undo =
+    second === "cleanup-drift"
+      ? await Promise.all(
+          ["1.undo", "5.undo"].map(async (name) => [
+            name,
+            await stat(join(workspace, name)),
+            await readFile(join(workspace, name)),
+          ]),
+        )
+      : [];
   crash(second, p);
-  const guard = at(`${store}/${original.id}.recover`);
-  const owner = await stat(guard);
-  const before = await readdir(reservation);
-  await busy(preview());
-  await busy(recover(p));
-  expect((await stat(guard)).ino).toBe(owner.ino);
+  if (second === "admitted")
+    expect(
+      (await readdir(reservation)).filter((name) => name.endsWith(".recover")),
+    ).toHaveLength(1);
+  else
+    expect(
+      (await stat(at(`${store}/${original.id}.recover`))).isDirectory(),
+    ).toBe(true);
+  await unchangedEvidence(root, async () => {
+    await busy(preview());
+    await busy(recover(p));
+    await busy(apply());
+  });
   expect(await receipt()).toEqual(original);
-  expect(await readdir(reservation)).toEqual(before);
-  if (second === "cleanup-drift")
+  if (second.startsWith("cleanup-")) {
     expect(await readdir(at(store))).toContain("project.lock");
+    expect((await readdir(workspace)).sort()).toEqual(["1.undo", "5.undo"]);
+    for (const [name, prior, bytes] of undo) {
+      const path = join(workspace, name);
+      expect((await stat(path)).ino).toBe(prior.ino);
+      expect(await readFile(path)).toEqual(bytes);
+    }
+  }
+  if (second === "release-drift")
+    expect(await readdir(reservation)).toEqual(
+      expect.arrayContaining(["claim", "receipt", "recovery"]),
+    );
   if (second === "guard-drift")
     expect(await contents(at(types))).toBe("foreign\n");
 });
@@ -405,6 +503,7 @@ test.for([
 test.for([
   "released-guard",
   "removed:decision",
+  "removed:admission",
   "removed:claim",
   "removed:recovery",
   "removed:receipt",
@@ -412,12 +511,22 @@ test.for([
   const f = await setup(ctx);
   f.crash("published");
   const p = await f.preview();
+  const guard = f.at(`${store}/${(await f.receipt()).id}.recover`);
   f.crash(cut, p);
-  const before = await readdir(f.reservation);
-  await refused(f.preview());
-  await refused(f.recover(p));
-  await refused(f.apply());
-  expect(await readdir(f.reservation)).toEqual(before);
+  const members = await readdir(f.reservation);
+  if (cut === "removed:recovery")
+    expect(members.sort()).toEqual(["claim", "receipt"]);
+  if (cut === "removed:claim") expect(members).toEqual(["receipt"]);
+  if (cut === "removed:receipt" || cut === "released-guard")
+    expect(members).toEqual([]);
+  const denial = cut === "released-guard" ? refused : busy;
+  if (cut !== "released-guard")
+    expect((await stat(guard)).isDirectory()).toBe(true);
+  await unchangedEvidence(f.root, async () => {
+    await denial(f.preview());
+    await denial(f.recover(p));
+    await busy(f.apply());
+  });
   await f.verify(5);
 });
 
@@ -524,10 +633,10 @@ test.for([
   f.crash("renamed:1.next");
   const p = await f.preview();
   await change(f);
-  const before = await readFile(f.at(mutex));
-  await refused(f.recover(p));
-  await refused(f.preview());
-  expect(await readFile(f.at(mutex))).toEqual(before);
+  await unchangedEvidence(f.root, async () => {
+    await refused(f.recover(p));
+    await refused(f.preview());
+  });
   expect(await contents(f.at(index))).toBe(f.output[index]);
 });
 
@@ -542,8 +651,10 @@ test.for(["decision", "journal", "committed lock"])(
         ? f.external("decision")
         : f.at(what === "journal" ? mutex : lock),
     );
-    await refused(f.recover(preview));
-    await refused(f.preview());
+    await unchangedEvidence(f.root, async () => {
+      await refused(f.recover(preview));
+      await refused(f.preview());
+    });
     await f.verify(5);
     expect(await readdir(f.reservation)).toContain("receipt");
   },
@@ -553,6 +664,7 @@ test.for(["parent", "target", "occupied", "receipt", "claim", "journal"])(
   "swap under mutex: %s",
   async (what, ctx) => {
     const f = await setup(ctx);
+    let retained;
     await refused(
       f.apply(async (req) => {
         if (req.phase === "locked") {
@@ -562,6 +674,8 @@ test.for(["parent", "target", "occupied", "receipt", "claim", "journal"])(
           if (what === "receipt" || what === "claim")
             await replace(f.external(what));
           if (what === "journal") await replace(f.at(mutex));
+          if (["journal", "receipt", "claim"].includes(what))
+            retained = await evidence(f.root);
         }
         return f.capture(req);
       }),
@@ -570,6 +684,7 @@ test.for(["parent", "target", "occupied", "receipt", "claim", "journal"])(
     if (what === "occupied")
       expect(await contents(f.at(service))).toBe("foreign\n");
     if (["journal", "receipt", "claim"].includes(what)) {
+      expect(await evidence(f.root)).toEqual(retained);
       expect(await readdir(f.at(store))).toContain("project.lock");
       expect(await readdir(f.reservation)).toContain("receipt");
     } else await f.clean();
@@ -587,8 +702,25 @@ test("late drift retains the live owner's journal; no same-process recovery", as
     }),
   );
   await f.verify(4);
-  await busy(f.preview());
-  await busy(f.apply());
+  await unchangedEvidence(f.root, async () => {
+    await busy(f.preview());
+    await busy(f.apply());
+  });
+});
+
+test("a retained external recovery claim alone blocks preview and execution", async (ctx) => {
+  const f = await setup(ctx);
+  f.crash("ready");
+  const p = await f.preview();
+  await writeFile(f.external("recovery"), "uncertain", {
+    flag: "wx",
+    mode: 0o600,
+  });
+  await unchangedEvidence(f.root, async () => {
+    await busy(f.preview());
+    await busy(f.recover(p));
+    await busy(f.apply());
+  });
 });
 
 test("receipt kinds cannot be exchanged; external custody is project specific", async (ctx) => {
@@ -596,19 +728,27 @@ test("receipt kinds cannot be exchanged; external custody is project specific", 
   const other = await setup(ctx);
   f.crash("ready");
   const r = await f.receipt();
-  await refused(config.previewTransactionRecovery(f.root, r));
-  await refused(sync.previewSyncTransactionRecovery(f.root, r));
-  await refused(sync.previewFirstGenerationTransactionRecovery(f.root, r));
+  await unchangedEvidence(f.root, async () => {
+    await refused(config.previewTransactionRecovery(f.root, r));
+    await refused(sync.previewSyncTransactionRecovery(f.root, r));
+    await refused(sync.previewFirstGenerationTransactionRecovery(f.root, r));
+    const { stateDigest } = await f.preview();
+    await refused(config.recoverTransaction(f.root, r, stateDigest));
+    await refused(sync.recoverSyncTransaction(f.root, r, stateDigest));
+    await refused(
+      sync.recoverFirstGenerationTransaction(f.root, r, stateDigest),
+    );
+  });
   await rename(f.reservation, other.reservation);
-  await refused(other.preview());
-  await refused(f.preview());
+  await unchangedEvidence(other.root, () => refused(other.preview()));
+  await unchangedEvidence(f.root, () => refused(f.preview()));
   await f.verify(0);
   await other.verify(0);
 });
 
 // A previously prepared first generation can race an independently populated
 // checkout. Restore the very same inodes before starting C2.
-async function competingWriters(f) {
+async function competingWriters(f, validate = () => true) {
   const { root, at, files } = f;
   const paths = [index, barrel, types, lock];
   for (const [i, path] of paths.entries())
@@ -624,7 +764,7 @@ async function competingWriters(f) {
   const first = await sync.prepareFirstGenerationTransaction(
     root,
     paths.map((file) => ({ file, beforeDigest: null, after: files[file] })),
-    () => true,
+    validate,
     () => true,
     () => true,
     { parents, projectBinding, planDigest: hash("first") },
@@ -638,16 +778,20 @@ async function competingWriters(f) {
   const syncReceipt = await sync.prepareSyncTransaction(
     root,
     [{ file: lock, beforeDigest: hash(files[lock]), after: files[lock] }],
-    () => true,
+    validate,
   );
-  return [
-    () => config.applyTransaction(root, configReceipt, changes, () => true),
-    () => sync.applySyncTransaction(root, syncReceipt),
-    () => sync.applyFirstGenerationTransaction(root, first),
-    () => config.recoverTransaction(root, configReceipt),
-    () => sync.recoverSyncTransaction(root, syncReceipt, hash("preview")),
-    () => sync.recoverFirstGenerationTransaction(root, first, hash("preview")),
-  ];
+  return {
+    receipts: [configReceipt, syncReceipt, first],
+    writers: [
+      () => config.applyTransaction(root, configReceipt, changes, validate),
+      () => sync.applySyncTransaction(root, syncReceipt),
+      () => sync.applyFirstGenerationTransaction(root, first),
+      () => config.recoverTransaction(root, configReceipt),
+      () => sync.recoverSyncTransaction(root, syncReceipt, hash("preview")),
+      () =>
+        sync.recoverFirstGenerationTransaction(root, first, hash("preview")),
+    ],
+  };
 }
 
 test.for([
@@ -658,16 +802,30 @@ test.for([
   "removed:claim",
 ])("external reservation blocks every writer at %s", async (cut, ctx) => {
   const f = await setup(ctx);
-  const writers = await competingWriters(f);
+  const { writers } = await competingWriters(f);
   if (cut === "recovery") {
     f.crash("ready");
     f.crash("sync:recovery", await f.preview());
   } else f.crash(cut);
-  const evidence = await readdir(f.reservation);
-  for (const attempt of writers) await busy(attempt());
-  await busy(f.apply());
-  expect(await readdir(f.reservation)).toEqual(evidence);
+  await unchangedEvidence(f.root, async () => {
+    for (const attempt of writers) await busy(attempt());
+    await busy(f.apply());
+  });
   await f.verify(cut.startsWith("removed:") ? 5 : 0);
+});
+
+test("delayed contender cannot publish a guard after successful retirement", async (ctx) => {
+  const f = await setup(ctx);
+  f.crash("published");
+  const p = await f.preview();
+  let retired;
+  await paused(f, "delayed", p, async () => {
+    await f.recover(p);
+    await f.clean();
+    retired = await evidence(f.root);
+  });
+  expect(await evidence(f.root)).toEqual(retired);
+  await f.clean();
 });
 
 test("competing transitions and recovery claims have a single winner", async (ctx) => {
@@ -685,21 +843,113 @@ test("competing transitions and recovery claims have a single winner", async (ct
   await g.clean();
 });
 
-test("legacy mutex blocks C2 before custody; unrelated checkout remains independent", async (ctx) => {
+test.for(["config", "sync", "first-generation"])(
+  "live %s mutex excludes transition and recovery",
+  async (kind, ctx) => {
+    const f = await setup(ctx);
+    let blocked = false;
+    const { writers } = await competingWriters(f, async () => {
+      await unchangedEvidence(f.root, async () => {
+        await busy(f.apply());
+        await refused(f.preview());
+        await refused(
+          f.recover({ action: "discard", stateDigest: hash("other") }),
+        );
+      });
+      if (kind === "config") {
+        const other = await setup(ctx);
+        await other.apply();
+        await other.clean();
+      }
+      blocked = true;
+      return true;
+    });
+    if (kind === "first-generation")
+      for (const path of [index, barrel, types, lock]) await unlink(f.at(path));
+    await writers[["config", "sync", "first-generation"].indexOf(kind)]();
+    expect(blocked).toBe(true);
+    await f.clean();
+  },
+);
+
+test.for(["config", "sync", "first-generation"])(
+  "live %s recovery blocks C2",
+  async (kind, ctx) => {
+    const f = await setup(ctx);
+    if (kind === "first-generation")
+      for (const file of Object.keys(f.files)) await unlink(f.at(file));
+    const result = spawnSync(
+      process.execPath,
+      [
+        child,
+        JSON.stringify({
+          root: f.root,
+          cut: "legacy-apply",
+          preview: { kind, files: f.files },
+        }),
+      ],
+      { encoding: "utf8", timeout: 5000 },
+    );
+    expect(result.status, result.stderr).toBe(73);
+    await paused(
+      f,
+      "legacy-recovery",
+      { kind, receipt: JSON.parse(result.stdout) },
+      async () => {
+        await unchangedEvidence(f.root, async () => {
+          await busy(f.apply());
+          await busy(f.preview());
+          await busy(
+            f.recover({ action: "discard", stateDigest: hash("other") }),
+          );
+        });
+      },
+    );
+    await f.clean();
+  },
+);
+
+test("genuine config, Sync and first-generation receipts cannot authorize transition recovery", async (ctx) => {
   const f = await setup(ctx);
-  const changes = [
-    { file: "frontspan.config.json", before: "{}\n", after: "{ }\n" },
-  ];
-  const r = await config.prepareTransaction(f.root, changes);
-  let blocked = false;
-  await config.applyTransaction(f.root, r, changes, async () => {
-    await busy(f.apply());
-    await absent(f.reservation);
-    blocked = true;
-  });
-  expect(blocked).toBe(true);
-  const g = await setup(ctx);
-  expect(dirname(g.root)).not.toBe(dirname(f.root));
-  await g.apply();
-  await g.clean();
+  const { receipts } = await competingWriters(f);
+  f.crash("ready");
+  const p = await f.preview();
+  for (const receipt of receipts) {
+    await writeFile(f.external("receipt"), canonical(receipt));
+    await unchangedEvidence(f.root, async () => {
+      await refused(f.preview());
+      await refused(f.recover(p));
+    });
+  }
 });
+
+test.for(["transition", "recovery"])(
+  "live %s excludes all other writers and recovery",
+  async (phase, ctx) => {
+    const f = await setup(ctx);
+    const { writers } = await competingWriters(f);
+    let attempts = 0;
+    const contend = (p) =>
+      unchangedEvidence(f.root, async () => {
+        for (const attempt of writers) await busy(attempt());
+        await busy(f.apply());
+        await busy(f.preview());
+        await busy(f.recover(p));
+        attempts++;
+      });
+    if (phase === "transition")
+      await f.apply(async (req) => {
+        if (req.phase === "locked")
+          await contend({ action: "discard", stateDigest: hash("stale") });
+        return f.capture(req);
+      });
+    else {
+      f.crash("renamed:5.next");
+      const p = await f.preview();
+      await paused(f, "active-recovery", p, () => contend(p));
+    }
+    expect(attempts).toBe(1);
+    await f.clean();
+    await f.verify(phase === "transition" ? 5 : 0);
+  },
+);
