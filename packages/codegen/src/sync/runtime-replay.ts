@@ -173,6 +173,7 @@ export async function replayRuntimeBaseline(
         capture: resolved.capture,
         lockDigest,
         snapshotDigest,
+        endpoint: verified.selectedIR.endpoints["widgets.read"],
         exposedDigest: verified.endpointPins["widgets.read"].exposedDigest,
         typePlanInputDigest: plan.inputDigest,
         finalPlanInputDigest: plan.inputDigest,

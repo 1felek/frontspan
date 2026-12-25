@@ -1,8 +1,11 @@
+import { spawnSync } from "node:child_process";
+import { createRequire } from "node:module";
+import process from "node:process";
 import { Buffer } from "node:buffer";
 import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { URL } from "node:url";
+import { dirname, join } from "node:path";
+import { fileURLToPath, URL } from "node:url";
 import { loadConfig, loadEffectiveConfig } from "@frontspan/core/config";
 import { inspectRevision } from "@frontspan/core/config-writer";
 import { afterEach, expect, it, vi } from "vitest";
@@ -11,6 +14,7 @@ import { renderServiceGeneration } from "../../src/services/generate.js";
 import { prepareFirstGeneration } from "../../src/sync/first-generation.js";
 import { verifySnapshot } from "../../src/sync/snapshot.js";
 import { offlineReplayPins } from "../../src/sync/workflow.js";
+import { verifyRuntimeCandidate } from "../../src/sync/runtime-snapshot.js";
 import { replayRuntimeBaseline } from "../../src/sync/runtime-replay.js";
 import { create, snapshot } from "./ownership-fixture.mjs";
 import { bytes, canonical, digest, pass } from "./snapshot-fixture.mjs";
@@ -143,7 +147,10 @@ async function settings(root) {
     ...offlineReplayPins(authored.config, effective.config, options),
   };
 }
-async function fixture(run, { mutate = () => {}, editLock = () => {} } = {}) {
+async function fixture(
+  run,
+  { mutate = () => {}, editLock = () => {}, raw } = {},
+) {
   const sandbox = await mkdtemp(
     join(await realpath(tmpdir()), "runtime-replay-"),
   );
@@ -158,6 +165,7 @@ async function fixture(run, { mutate = () => {}, editLock = () => {} } = {}) {
           import.meta.url,
         ),
       );
+      if (path === rawPath && raw) input[path] = Buffer.from(raw);
       await create(original, path, input[path]);
     }
     const rawDigest = digest(input[rawPath]);
@@ -478,3 +486,175 @@ it.each([
     editLock,
   }),
 );
+
+async function stageCandidate(
+  { staged, scope, before, after, accepted },
+  change = () => {},
+) {
+  const document = projection(scope.rawDigest);
+  document.endpoints["widgets.read"].execution.mode = "direct";
+  change(document);
+  const data = bytes(document);
+  const pin = digest(data);
+  const path =
+    "frontspan/contracts/.snapshots/widgets/" + pin.slice(7) + ".json";
+  await create(staged, path, data);
+  const verified = pass(verifySnapshot("widgets", data));
+  const selection = {
+    resourceId: "widgets",
+    originalBasePath: "/",
+    rawDigest: scope.rawDigest,
+    catalog: {
+      sources: { widgets: document.source },
+      schemas: document.schemas,
+    },
+    operationFindings: [],
+    selectedIR: verified.selectedIR,
+  };
+  return {
+    selection,
+    path,
+    pin,
+    verify: (select = () => selection, expected = pin) =>
+      verifyRuntimeCandidate(before, after, accepted, expected, select),
+  };
+}
+
+// As in the #86 bridge, execute OpenAPI's own private adapter in its package.
+// Only the fixed synthetic widget result travels back, not an importer export.
+function realSelection(file) {
+  const require = createRequire(import.meta.url);
+  const manifest = require.resolve("vitest/package.json");
+  const bin = join(dirname(manifest), require(manifest).bin.vitest);
+  const child = spawnSync(
+    process.execPath,
+    [
+      bin,
+      "run",
+      "--no-cache",
+      "test/integration/offline.test.mjs",
+      "-t",
+      "selects the explicit runtime root",
+    ],
+    {
+      cwd: fileURLToPath(new URL("../../../openapi/", import.meta.url)),
+      env: {
+        CI: "true",
+        NO_COLOR: "1",
+        NODE_DISABLE_COMPILE_CACHE: "1",
+        FRONTSPAN_A3_WIDGET_FILE: file,
+        TMPDIR: tmpdir(),
+      },
+      timeout: 25000,
+      killSignal: "SIGKILL",
+      encoding: "utf8",
+      maxBuffer: 1024 ** 2,
+    },
+  );
+  expect(child.status, child.stderr || child.stdout).toBe(0);
+  const matches = [...child.stdout.matchAll(/^A3_WIDGET (.+)$/gmu)];
+  expect(matches).toHaveLength(1);
+  return JSON.parse(matches[0][1]);
+}
+
+it(
+  "compares the real pinned sandbox selection with the exact staged snapshot or fails closed on unavailable hosts",
+  { timeout: 30000 },
+  () =>
+    fixture(async (f) => {
+      const { pin, verify, selection } = await stageCandidate(f);
+      const original = await snapshot(f.sandbox);
+      let imported;
+      const select = vi.fn((file) => {
+        imported = realSelection(file);
+        return imported;
+      });
+      const result = await verify(select);
+      expect(select).toHaveBeenCalledExactlyOnceWith(
+        join(f.staged, rawPath),
+        f.scope.rawDigest,
+        f.endpoint,
+      );
+      if (imported === null) expect(result).toBeUndefined();
+      else {
+        expect(imported).toEqual(selection);
+        expect(result.candidate.snapshotDigest).toBe(pin);
+        expect(result.candidate.selectedIR).toEqual(imported.selectedIR);
+        expect(Object.isFrozen(result.candidate.selectedIR.endpoints)).toBe(
+          true,
+        );
+        expect(result.candidate.exposedDigest).not.toBe(
+          result.baseline.exposedDigest,
+        );
+        expect(result.rawDigest).toBe(f.scope.rawDigest);
+      }
+      expect(await snapshot(f.sandbox)).toEqual(original);
+    }),
+);
+
+it("rejects defaulted evidence, changed IR, catalog, staged bytes and raw drift", () =>
+  fixture(async (f) => {
+    const { selection, path, verify } = await stageCandidate(f);
+    expect(await verify()).toBeDefined();
+    for (const change of [
+      (s) => delete s.originalBasePath,
+      (s) => (s.originalBasePath = "/v2"),
+      (s) => (s.rawDigest = digest("other")),
+      (s) => (s.selectedIR.endpoints["widgets.read"].name = "other"),
+      (s) => delete s.selectedIR.schemas[widget],
+      (s) =>
+        delete s.catalog.sources.widgets.operations[
+          JSON.stringify(["widgets", "GET", "/unrelated"])
+        ],
+      (s) => s.operationFindings.push({ operationId: operationId }),
+    ]) {
+      const altered = JSON.parse(JSON.stringify(selection));
+      change(altered);
+      expect(await verify(() => altered)).toBeUndefined();
+    }
+    expect(await verify(() => undefined)).toBeUndefined();
+    expect(
+      await verify(() => selection, f.scope.snapshotDigest),
+    ).toBeUndefined();
+    expect(await verify(() => selection, digest("absent"))).toBeUndefined();
+    const stagedFile = join(f.staged, path);
+    const saved = await readFile(stagedFile);
+    await writeFile(stagedFile, Buffer.concat([saved, Buffer.from(" ")]));
+    expect(await verify()).toBeUndefined();
+    await writeFile(stagedFile, saved);
+    await writeFile(join(f.staged, rawPath), "changed");
+    const select = vi.fn(() => selection);
+    expect(await verify(select)).toBeUndefined();
+    expect(select).not.toHaveBeenCalled();
+  }));
+
+it.each([
+  '{"swagger":"2.0"}',
+  '{"swagger":"2.0","basePath":null}',
+  '{"swagger":"2.0","basePath":"/v2"}',
+  '{"swagger":"2.0","basePath":"/","basePath":"/"}',
+])("refuses a defaulted projection over a re-pinned original %s", (raw) =>
+  fixture(
+    async (f) => {
+      const { verify } = await stageCandidate(f);
+      expect(await f.replay()).toBeDefined();
+      expect(await verify()).toBeUndefined();
+    },
+    { raw },
+  ),
+);
+
+it("refuses matching imported and staged substitutions against the original source and authored endpoint", () =>
+  fixture(async (f) => {
+    for (const change of [
+      (s) => (s.endpoints["widgets.read"].name = "substitution"),
+      (s) => (s.endpoints["widgets.read"].responseMapping = {}),
+      (s) =>
+        delete s.source.operations[
+          JSON.stringify(["widgets", "GET", "/unrelated"])
+        ],
+    ]) {
+      const { verify } = await stageCandidate(f, change);
+      expect(await verify()).toBeUndefined();
+    }
+  }));
