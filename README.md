@@ -7,7 +7,7 @@ Frontspan aims to help frontend teams integrate existing APIs with Git-tracked c
 **Status: pre-release.** Packages are private and unpublished; there is no supported public installation or production-ready MVP.
 
 - **Sprint 6 (reduced scope):** private types-only adoption in an existing Next.js app is implemented and verified on macOS. The [exit record](docs/testing/SPRINT-06-EXIT.md) lists evidence and limits; [#110](https://github.com/1felek/frontspan/issues/110) tracks formal closure.
-- **Deferred:** the validated runtime request ([#108](https://github.com/1felek/frontspan/issues/108)) and [Local Studio](docs/planning/STUDIO-FUTURE-BACKLOG.md) (Sprint 5).
+- **[Sprint 7](docs/planning/SPRINT-07.md):** planning and discovery for one validated runtime request ([#108](https://github.com/1felek/frontspan/issues/108)). No live integration yet. [Local Studio](docs/planning/STUDIO-FUTURE-BACKLOG.md) remains deferred.
 
 ## What works today
 
