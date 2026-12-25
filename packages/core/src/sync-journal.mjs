@@ -1064,12 +1064,14 @@ export const recoverFirstGenerationTransaction = (root, receipt, stateDigest) =>
 
 /**
  * @param {AsyncIterable<Pick<import("node:fs").Dirent, "name" | "isFile">>} entries
- * @param {"idle" | "locked"} state
+ * @param {"idle" | "locked" | "transition"} state
  */
 export async function validateFirstGenerationStoreListing(entries, state) {
   let hasLock = false,
     hasIgnore = false;
   for await (const entry of entries) {
+    if (state === "transition")
+      check(!entry.name.endsWith(".recover"), "TX_BUSY");
     if (entry.name === "project.lock") {
       check(state === "locked", "TX_BUSY");
       check(!hasLock && entry.isFile(), "TX_MANUAL");
@@ -1099,7 +1101,7 @@ async function observeFirstWriterStore(c, state) {
   if (directory) {
     await requireRootMount(c, store, directory);
     await checkSpelling(c, lock);
-    if (state === "idle") check(!(await inspect(c, lock)), "TX_BUSY");
+    if (state !== "locked") check(!(await inspect(c, lock)), "TX_BUSY");
     const listing = await opendir(location(c, store));
     if (await validateFirstGenerationStoreListing(listing, state)) {
       const { bytes } = await read(c, `${store}/.gitignore`, 2);
@@ -1121,8 +1123,8 @@ async function checkLockedFirstWriter(c, r, record) {
   await unchangedLock(c, r, record);
 }
 
-async function idleWriter(c) {
-  const end = await observeFirstWriterStore(c, "idle");
+async function idleWriter(c, state = "idle") {
+  const end = await observeFirstWriterStore(c, state);
   return hash(
     JSON.stringify([
       c.binding,
@@ -1134,12 +1136,21 @@ async function idleWriter(c) {
 
 /** @param {string} root */
 export function observeFirstGenerationWriter(root) {
+  return observeWriter(root, "idle");
+}
+
+/** @param {string} root */
+export function observeTransitionWriter(root) {
+  return observeWriter(root, "transition");
+}
+
+async function observeWriter(root, state) {
   return redact(async () => {
     const c = await context(root);
     return {
       root: c.root,
       projectBinding: c.binding,
-      stateDigest: await idleWriter(c),
+      stateDigest: await idleWriter(c, state),
     };
   });
 }
@@ -1193,7 +1204,22 @@ export function observeFirstGenerationTargets(
 }
 
 async function observeTargets(c, generatedRoot, files, prefix) {
-  const expected = new Set(files.slice(0, Math.min(files.length - 1, prefix)));
+  await checkGeneratedTree(
+    c,
+    generatedRoot,
+    new Set(files.slice(0, Math.min(files.length - 1, prefix))),
+  );
+  const parents = Object.create(null);
+  for (const [i, file] of files.entries()) {
+    await checkSpelling(c, file);
+    const observed = await inspect(c, file);
+    check(i < prefix ? observed?.isFile() : !observed, "TX_CONFLICT");
+    parents[file] = hash(await parent(c, file));
+  }
+  return parents;
+}
+
+async function checkGeneratedTree(c, generatedRoot, expected) {
   const directories = [generatedRoot];
   let count = 0;
   await checkSpelling(c, generatedRoot);
@@ -1224,12 +1250,38 @@ async function observeTargets(c, generatedRoot, files, prefix) {
     );
   }
   check(expected.size === 0, "TX_CONFLICT");
-  const parents = Object.create(null);
-  for (const [i, file] of files.entries()) {
-    await checkSpelling(c, file);
-    const observed = await inspect(c, file);
-    check(i < prefix ? observed?.isFile() : !observed, "TX_CONFLICT");
-    parents[file] = hash(await parent(c, file));
-  }
-  return parents;
+}
+
+/** Read-only; paths and before-images come from the private transition planner.
+ * @param {string} root
+ * @param {string} binding
+ * @param {readonly {path: string, beforeDigest: string | null}[]} operations
+ */
+export function observeTransitionTargets(root, binding, operations) {
+  return redact(async () => {
+    validatePaths(operations.map(({ path }) => path));
+    const c = await context(root);
+    check(c.binding === binding, "TX_CONFLICT");
+    const expected = new Set(
+      operations
+        .filter(({ beforeDigest }) => beforeDigest !== null)
+        .map(({ path }) => path),
+    );
+    check(expected.delete(baseline));
+    await checkGeneratedTree(c, "src/generated", expected);
+    /** @type {Record<string, string>} */
+    const parentBindings = Object.create(null);
+    /** @type {Record<string, {identity: string, digest: string} | null>} */
+    const targets = Object.create(null);
+    for (const { path, beforeDigest } of operations) {
+      const p = await parent(c, path);
+      const image = await target(c, { file: path, parent: p });
+      check((await parent(c, path)) === p, "TX_CONFLICT");
+      parentBindings[path] = hash(p);
+      const digest = image ? sha256Digest(image.bytes) : null;
+      check(digest === beforeDigest, "TX_CONFLICT");
+      targets[path] = image ? { identity: hash(stamp(image.s)), digest } : null;
+    }
+    return { parentBindings, targets };
+  });
 }

@@ -1,6 +1,4 @@
-// Private Core validation shared by Sync and first generation. The plans and
-// their authorization semantics are deliberately separate.
-import type { captureSyncConfig } from "./config-plan.js";
+// Shared private validation; each generation plan keeps separate admission rules.
 import {
   isProjectPath,
   MAX_FILE_BYTES,
@@ -20,7 +18,16 @@ export const hash = (text: string) => sha256Digest(encodeUtf8(text));
 export const fold = (value: string) =>
   value.normalize("NFC").toUpperCase().toLowerCase().normalize("NFC");
 export type Row = Record<string, Json>;
-type Capture = Awaited<ReturnType<typeof captureSyncConfig>>;
+type LockSelection = {
+  resources: readonly { value: { id: string; contract: { kind: string } } }[];
+  endpoints: readonly {
+    value: {
+      id: string;
+      resourceId: string;
+      source: { method: string; path: string };
+    };
+  }[];
+};
 export type SyncRefusal = Readonly<{ ok: false; code: string }>;
 
 export function requireEvidence(test: unknown): asserts test {
@@ -99,7 +106,7 @@ export function projectPath(value: unknown): string {
 }
 export function parseLock(
   textBytes: string,
-  { config }: Capture,
+  { config }: { config: LockSelection },
   currentSelection: boolean,
 ) {
   const data = row(
