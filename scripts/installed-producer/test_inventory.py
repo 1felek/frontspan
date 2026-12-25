@@ -1,0 +1,290 @@
+"""Run with python3 -B scripts/installed-producer/test_inventory.py on each pin."""
+
+import base64
+import hashlib
+import io
+import json
+import os
+import tarfile
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import inventory as inv
+import package
+
+
+def encoded(obj):
+    return json.dumps(obj, sort_keys=True, separators=(",", ":")).encode()
+
+
+class InventoryTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tools = inv.toolchain()
+        print("Node/npm:", *cls.tools)
+
+    def setUp(self):
+        tools = patch.object(inv, "toolchain", return_value=self.tools)
+        tools.start()
+        self.addCleanup(tools.stop)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name).resolve()
+        self.root = self.base / "app"
+        self.archives, self.entries = {}, {}
+        self.app = {"devDependencies": {"@frontspan/cli": "0.0.0", "@frontspan/core": "0.0.0",
+                                        "typescript": "5.0.0", "argparse": "3.0.4"}}
+        self.lock = {"": self.app}
+        self.add(inv.CORE, "0.0.0")
+        self.add("node_modules/typescript", "5.0.0")
+        self.add("node_modules/argparse", "3.0.4")
+        deps = {"@frontspan/core": inv.CORE}
+        for path, version in inv.BUNDLES.items():
+            name = path.split("/")[-1]
+            deps[name] = path
+            edge = {"argparse": deps["argparse"]} if name == "js-yaml" else {}
+            self.add(path, version, edge)
+        self.add(inv.CLI, "0.0.0", deps)
+        (self.root / "package.json").write_bytes(encoded(self.app))
+        self.lockfile = self.root / "package-lock.json"
+        self.lockfile.write_bytes(encoded({"lockfileVersion": 3, "packages": self.lock}))
+        self.expected = {"producerCommit": "a" * 40, "appRevision": "b" * 40,
+                         "appManifestDigest": inv.digest(encoded(self.app)),
+                         "packageLockDigest": inv.digest(self.lockfile.read_bytes()),
+                         "carrierEntryDigest": inv.digest(b"fixture"),
+                         "nodeVersion": self.tools[0], "npmVersion": self.tools[1], "entries": self.entries}
+
+    def add(self, path, version, edges=None):
+        name = path.rsplit("node_modules/", 1)[1]
+        manifest = {"name": name, "version": version, "license": "MIT",
+                    "dependencies": {k: self.entries[v]["version"] for k, v in (edges or {}).items()}}
+        content = {"LICENSE": b"fixture license", "NOTICE": b"fixture notice"}
+        if path == inv.HTTP:
+            del content["NOTICE"]
+            content["README.md"] = b"fixture docs"
+            for module in ("index", "request", "response"):
+                for suffix in ("js", "d.ts"):
+                    content[f"dist/{module}.{suffix}"] = module.encode()
+        if name == "jsonschema":
+            content["README.md"] = b"attribution"
+        if path == inv.CLI:
+            manifest["bin"] = {"frontspan": inv.LOCAL_BIN}
+            content[inv.LOCAL_BIN] = b"fixture"
+            for key in package.OPENAPI_ASSETS:
+                content.setdefault(key, b"synthetic asset")
+        content["package.json"] = encoded(manifest)
+        members = {}
+        for key, data in content.items():
+            installed = self.root / path / key
+            installed.parent.mkdir(parents=True, exist_ok=True)
+            installed.write_bytes(data)
+            members[key] = {"kind": "file", "length": len(data), "digest": inv.digest(data)}
+        if path == inv.CLI:
+            (self.root / path / inv.LOCAL_BIN).chmod(0o755)
+            self.bin = self.root / "node_modules/.bin/frontspan"
+            self.bin.parent.mkdir()
+            target = "../@frontspan/cli/bin/frontspan.mjs"
+            self.bin.symlink_to(target)
+            members[".bin/frontspan"] = {"kind": "bin-link", "length": len(target), "allowedBinLinkTarget": target}
+        archive = self.base / f"{len(self.archives)}.tgz"
+        package.pack(archive, content)
+        self.archives[path] = archive
+        raw = archive.read_bytes()
+        self.lock[path] = {"version": version, "inBundle": path in inv.BUNDLES,
+                           "integrity": "sha512-" + base64.b64encode(hashlib.sha512(raw).digest()).decode()}
+        self.entries[path] = {"name": name, "version": version, "manifestDigest": inv.digest(content["package.json"]),
+                              "archiveDigest": inv.digest(raw), "installedTreeDigest": inv.digest(encoded(members)),
+                              "dependencies": edges or {}, "files": members,
+                              "licenseAndNoticeDigests": {k: inv.digest(content[k]) for k in content if k in ("LICENSE", "NOTICE") or k.startswith("licenses/")
+                                                         or (name == "jsonschema" and k == "README.md")}}
+
+    def check(self, candidate=False):
+        return inv.inventory(self.root, self.archives, "a" * 40, "b" * 40, candidate, self.expected)
+
+    def test_physical_duplicates_and_exact_replay(self):
+        actual = self.check()
+        self.assertEqual(list(actual["entries"]), sorted(self.entries))
+        self.assertEqual(actual, self.check())
+        nested = inv.CLI + "/node_modules/js-yaml"
+        self.entries[nested]["dependencies"]["argparse"] = "node_modules/argparse"
+        with self.assertRaisesRegex(ValueError, "inventory differs"):
+            self.check()
+
+    def test_exact_record(self):
+        for obj, key in [(self.expected, "carrierEntryDigest"), (self.expected, "appRevision"),
+                         (self.expected, "npmVersion"), (self.entries[inv.CORE], "installedTreeDigest"),
+                         (self.entries[inv.CLI], "licenseAndNoticeDigests"), (self.entries[inv.CORE], "manifestDigest")]:
+            with self.subTest(key=key), patch.dict(obj, {key: "changed"}), self.assertRaises(ValueError):
+                self.check()
+        with self.assertRaisesRegex(ValueError, "Wrong runtime graph"):
+            self.check(candidate=True)
+
+    def test_missing_and_altered_members(self):
+        for key in ("package.json", "package-lock.json", inv.CORE + "/LICENSE", inv.CLI + "/NOTICE",
+                    inv.CLI + "/node_modules/jsonschema/README.md", inv.CLI + "/" + inv.LOCAL_BIN):
+            path = self.root / key
+            data = path.read_bytes()
+            path.write_bytes(data + b" ")
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                self.check()
+            path.unlink()
+            with self.subTest(key=key), self.assertRaises(FileNotFoundError):
+                self.check()
+            path.write_bytes(data)
+
+    def test_unexpected_members_and_physical_links(self):
+        extra = self.root / inv.CORE / "foreign.js"
+        extra.touch()
+        with self.assertRaisesRegex(ValueError, "Unexpected installed file"):
+            self.check()
+        extra.unlink()
+        os.link(self.root / inv.CORE / "LICENSE", self.base / "alias")
+        with self.assertRaisesRegex(ValueError, "physical regular file"):
+            self.check()
+        (self.base / "alias").unlink()
+        core = self.root / inv.CORE
+        core.rename(self.base / "other")
+        core.symlink_to(self.base / "other")
+        with self.assertRaisesRegex(ValueError, "physical regular file"):
+            self.check()
+
+    def test_bin(self):
+        entry = self.root / inv.CLI / inv.LOCAL_BIN
+        entry.chmod(0o644)
+        with self.assertRaisesRegex(ValueError, "Invalid executable"):
+            self.check()
+        entry.chmod(0o755)
+        self.bin.unlink()
+        with self.assertRaisesRegex(ValueError, "Missing installed member"):
+            self.check()
+        self.bin.symlink_to("../@frontspan/cli/./bin/frontspan.mjs")
+        with self.assertRaisesRegex(ValueError, "Unexpected bin link"):
+            self.check()
+
+    def test_same_version_archive_drift(self):
+        archive = self.archives[inv.CLI]
+        content = package.read_tar(archive.read_bytes())
+        archive.unlink()
+        content[inv.LOCAL_BIN] = b"changed"
+        package.pack(archive, content)
+        (self.root / inv.CLI / inv.LOCAL_BIN).write_bytes(b"changed")
+        with self.assertRaisesRegex(ValueError, "Archive digest mismatch"):
+            self.check()
+
+    def test_lock_and_paths(self):
+        self.lock[inv.CORE]["version"] = "0.0.1"
+        self.lockfile.write_bytes(encoded({"lockfileVersion": 3, "packages": self.lock}))
+        self.expected["packageLockDigest"] = inv.digest(self.lockfile.read_bytes())
+        with self.assertRaisesRegex(ValueError, "identity mismatch"):
+            self.check()
+        self.archives["node_modules/../escape"] = self.base
+        with self.assertRaisesRegex(ValueError, "Invalid physical path"):
+            self.check()
+
+    def test_standalone_entry_point(self):
+        # Substitute synthetic build and registry inputs, not the archive or installation checks.
+        extra = self.base / "extra"
+        extra.mkdir()
+        vendored, report = {}, []
+        for path, archive in self.archives.items():
+            if path in inv.BUNDLES:
+                name = self.entries[path]["name"]
+                version = self.entries[path]["version"]
+                relative = path.removeprefix(inv.CLI + "/")
+                report.append({"path": relative, "name": name, "version": version})
+                for key, data in package.read_tar(archive.read_bytes()).items():
+                    vendored[f"{relative}/{key}"] = data
+                archive.rename(self.base / f"{name}-{version}.tgz")
+            elif path not in (inv.CORE, inv.CLI):
+                archive.rename(extra / (package.sha256(archive.read_bytes()) + ".tgz"))
+        carrier = self.archives[inv.CLI]
+        own = package.read_tar(carrier.read_bytes())
+        carrier.unlink()
+        package.pack(carrier, own | vendored)
+        raw = carrier.read_bytes()
+        self.entries[inv.CLI]["archiveDigest"] = inv.digest(raw)
+        self.lock[inv.CLI]["integrity"] = "sha512-" + base64.b64encode(hashlib.sha512(raw).digest()).decode()
+        self.lockfile.write_bytes(encoded({"lockfileVersion": 3, "packages": self.lock}))
+        self.expected["packageLockDigest"] = inv.digest(self.lockfile.read_bytes())
+        expected = self.base / "expected.json"
+        expected.write_bytes(encoded(self.expected))
+        args = ["inventory.py", str(self.root), str(self.base), str(carrier), str(self.archives[inv.CORE]),
+                str(extra), str(expected), "--producer-commit", "a" * 40, "--app-revision", "b" * 40,
+                "--role", "baseline"]
+        with (patch.object(sys, "argv", args), patch.object(sys, "stdout", io.StringIO()) as output,
+              patch.object(package, "CORE_SHA256", package.sha256(self.archives[inv.CORE].read_bytes())),
+              patch.object(package, "own_files", return_value=own),
+              patch.object(inv, "dependencies", return_value=(vendored, report))):
+            inv.main()
+            self.assertEqual(json.loads(output.getvalue()), self.expected)
+            (extra / "unbound.tgz").touch()
+            with self.assertRaisesRegex(ValueError, "archive set differs"):
+                inv.main()
+            (self.root / inv.CLI / "NOTICE").unlink()
+            with self.assertRaisesRegex(ValueError, "Producer archive to installation"):
+                inv.main()
+
+    def test_candidate_requires_independent_registry_pin(self):
+        self.add(inv.HTTP, "0.0.0")
+        self.add(inv.ZOD, "4.6.7")
+        self.app["dependencies"] = {"@frontspan/http": "0.0.0", "zod": "4.6.7"}
+        (self.root / "package.json").write_bytes(encoded(self.app))
+        self.expected["appManifestDigest"] = inv.digest(encoded(self.app))
+        self.lockfile.write_bytes(encoded({"lockfileVersion": 3, "packages": self.lock}))
+        self.expected["packageLockDigest"] = inv.digest(self.lockfile.read_bytes())
+        for key, data in package.read_tar(self.archives[inv.HTTP].read_bytes()).items():
+            target = (self.base if key == "LICENSE" else self.base / "packages/http") / key
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+        fixture_lock = self.base / "pnpm-lock.yaml"
+        with patch.object(package, "REPO", self.base), patch.object(inv, "REPO", self.base):
+            for integrity in (self.lock[inv.ZOD]["integrity"], "sha512-other"):
+                fixture_lock.write_text("  zod@4.6.7:\n    resolution: {integrity: " + integrity + "}\n")
+                if integrity == "sha512-other":
+                    with self.assertRaisesRegex(ValueError, "Unexpected Zod archive"):
+                        self.check(candidate=True)
+                else:
+                    self.assertEqual(self.check(candidate=True), self.expected)
+                    with self.assertRaisesRegex(ValueError, "Wrong runtime graph"):
+                        self.check()
+
+    def test_http_members(self):
+        build = self.base / "packages/http"
+        (build / "dist").mkdir(parents=True)
+        members = {"LICENSE": b"fixture", "package.json": b"{}\n", "README.md": b"docs"}
+        for name in ("index", "request", "response"):
+            for suffix in ("js", "d.ts"):
+                members[f"dist/{name}.{suffix}"] = name.encode()
+        for key, data in members.items():
+            ((self.base if key == "LICENSE" else build) / key).write_bytes(data)
+        with patch.object(package, "REPO", self.base):
+            package.verify_http(members)
+            for key in members:
+                with self.subTest(key=key), self.assertRaises(ValueError):
+                    package.verify_http(members | {key: b"changed"})
+            with self.assertRaises(ValueError):
+                package.verify_http(members | {"foreign.js": b""})
+            del members["LICENSE"]
+            with self.assertRaises(ValueError):
+                package.verify_http(members)
+
+    def test_archive_and_json_ambiguity(self):
+        with self.assertRaisesRegex(ValueError, "Duplicate JSON"):
+            package.parse_object(b'{"entries":{},"entries":{}}')
+        for path, kind in (("package/../escape", tarfile.REGTYPE), ("package/file", tarfile.REGTYPE),
+                           ("package/link", tarfile.SYMTYPE), ("package/empty", tarfile.DIRTYPE)):
+            data = io.BytesIO()
+            with tarfile.open(fileobj=data, mode="w:gz") as tar:
+                tar.addfile(tarfile.TarInfo("package/file"))
+                item = tarfile.TarInfo(path)
+                item.type = kind
+                tar.addfile(item)
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                package.read_tar(data.getvalue())
+
+
+if __name__ == "__main__":
+    unittest.main()
