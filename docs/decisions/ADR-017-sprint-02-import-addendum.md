@@ -12,7 +12,7 @@ Production structural validation pins `@hyperjump/json-schema@1.18.1`, explicit 
 
 Reject duplicate `operationId` annotations at import. An annotation, when present, is metadata; the operation identity stays `JSON.stringify([resourceId, uppercaseMethod, exactSourcePath])`. Duplicate checks do not substitute annotation or declaration origin for operation identity. Reuse the existing strict JSON reader and its redacted errors via the minimal Node ESM-only `@frontspan/core/strict-json` subpath. No copy, private deep import, browser fallback, or parser library's implicit JSON fallback.
 
-See the [proposed Sprint 6 validator amendment](ADR-017-sprint-06-validator-amendment.md) for the conditional migration candidate and the remaining admission gates. This draft does not supersede the production pin on `main`.
+The [Sprint 6 validator amendment](ADR-017-sprint-06-validator-amendment.md) landed in #119 and replaces the structural validator pin and associated artifacts described above with `jsonschema@1.5.0`. The other decisions here still apply.
 
 ## Shared types and diagnostic handoff
 
