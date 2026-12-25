@@ -1068,7 +1068,8 @@ export const recoverFirstGenerationTransaction = (root, receipt, stateDigest) =>
  */
 export async function validateFirstGenerationStoreListing(entries, state) {
   let hasLock = false,
-    hasIgnore = false;
+    hasIgnore = false,
+    pendingManual = false;
   for await (const entry of entries) {
     if (state === "transition")
       check(!entry.name.endsWith(".recover"), "TX_BUSY");
@@ -1076,14 +1077,15 @@ export async function validateFirstGenerationStoreListing(entries, state) {
       check(state === "locked", "TX_BUSY");
       check(!hasLock && entry.isFile(), "TX_MANUAL");
       hasLock = true;
-    } else {
-      check(
-        entry.name === ".gitignore" && !hasIgnore && entry.isFile(),
-        "TX_MANUAL",
-      );
+    } else if (entry.name === ".gitignore" && !hasIgnore && entry.isFile()) {
       hasIgnore = true;
+    } else {
+      // Only C1 must keep scanning: a later recovery guard takes precedence.
+      check(state === "transition", "TX_MANUAL");
+      pendingManual = true;
     }
   }
+  check(!pendingManual, "TX_MANUAL");
   if (state === "locked") check(hasLock && hasIgnore, "TX_MANUAL");
   return hasIgnore;
 }
