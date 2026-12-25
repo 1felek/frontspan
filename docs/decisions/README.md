@@ -1,5 +1,7 @@
 # Decision register
 
+[Proposed B3 amendment](ADR-017-018-019-020-sprint-07-b3.md) (#128): historical generation and supervised pilot options only. R3 remains controlling.
+
 Accepted means previously agreed in product discovery; proposed means a recommendation requiring review. This initial register is not a substitute for detailed ADRs.
 
 [Sprint 7 amendment](ADR-017-018-020-sprint-07-transition.md): approved architecture for one private types-only to validated-service migration (#126), not implementation or runtime authorization.
