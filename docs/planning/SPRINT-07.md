@@ -1,10 +1,12 @@
 # Sprint 7 — First end-to-end runtime integration
 
-S7-02 [R3 specification](../specifications/RUNTIME-TRANSITION-V1.md) landed in [#131](https://github.com/1felek/frontspan/pull/131). The [B3 proposal](../specifications/B3-PILOT.md) requests separate decisions on offline acceptance and whether an isolated local HTTPS run can count. Neither exception is active.
+S7-02 [R3 specification](../specifications/RUNTIME-TRANSITION-V1.md) landed in [#131](https://github.com/1felek/frontspan/pull/131). The [B3 specification](../specifications/B3-PILOT.md) landed in #132. Under the [maintainer decision](https://github.com/1felek/frontspan/pull/132#issuecomment-8076915410) and [#125 acceptance addendum](https://github.com/1felek/frontspan/issues/125#issuecomment-8076926762), independently approved isolated local HTTPS is the primary path for this synthetic pilot. The original public-routing criterion is retained for history; a local run proves neither Internet reachability nor production admission.
+
+Offline writes require historical exact-input acceptance, separate exact-plan approval and local developer consent. Protected release, deployment and execution still require current independent approval. The 5 s admission cutoff and 10 s total teardown from the same event are unverified ceilings; the 15 s Fetch timeout is unchanged. No implementation, target or run approval follows.
 
 [Kickoff and coordination #125](https://github.com/1felek/frontspan/issues/125#issuecomment-8065043027). Planning and read-only discovery are active. GitHub issues record current claims, decisions and evidence. This plan does not approve a design, dependency, destination, merge or release.
 
-Prove one synthetic, anonymous, read-only HTTPS GET with a single declared JSON 200 response in a running production build of an existing Next.js App Router app. Use physically installed private packages, generated services and mandatory validators. Keep Core, OpenAPI, Codegen, Sync and shared Fetch framework-independent. The [Sprint 6 exit](../testing/SPRINT-06-EXIT.md) establishes types-only adoption; [HTTP preparation](../testing/SPRINT-06-HTTP-PREP.md) establishes neither runtime authority nor a live call.
+Prove one synthetic, anonymous, read-only HTTPS GET with a single declared JSON 200 response in a real browser against a running production build of an existing external Next.js App Router app. Use physically installed private packages, generated services and mandatory validators. Keep Core, OpenAPI, Codegen, Sync and shared Fetch framework-independent. The [Sprint 6 exit](../testing/SPRINT-06-EXIT.md) establishes types-only adoption; [HTTP preparation](../testing/SPRINT-06-HTTP-PREP.md) establishes neither runtime authority nor a live call.
 
 ## Sequence and evidence
 
