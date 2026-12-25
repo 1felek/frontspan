@@ -1,5 +1,7 @@
 # Sprint 7 — First end-to-end runtime integration
 
+S7-02 [R3 specification](../specifications/RUNTIME-TRANSITION-V1.md) landed in [#131](https://github.com/1felek/frontspan/pull/131). The [B3 proposal](../specifications/B3-PILOT.md) requests separate decisions on offline acceptance and whether an isolated local HTTPS run can count. Neither exception is active.
+
 [Kickoff and coordination #125](https://github.com/1felek/frontspan/issues/125#issuecomment-8065043027). Planning and read-only discovery are active. GitHub issues record current claims, decisions and evidence. This plan does not approve a design, dependency, destination, merge or release.
 
 Prove one synthetic, anonymous, read-only HTTPS GET with a single declared JSON 200 response in a running production build of an existing Next.js App Router app. Use physically installed private packages, generated services and mandatory validators. Keep Core, OpenAPI, Codegen, Sync and shared Fetch framework-independent. The [Sprint 6 exit](../testing/SPRINT-06-EXIT.md) establishes types-only adoption; [HTTP preparation](../testing/SPRINT-06-HTTP-PREP.md) establishes neither runtime authority nor a live call.
