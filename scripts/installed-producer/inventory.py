@@ -3,7 +3,8 @@
 Run with --help from the corresponding clean producer build. Supply the original
 bundled tarballs in registry_archives and other app tarballs as <sha256 hex>.tgz
 in a dedicated directory. Revisions come from the caller's independent checkout
-bindings. No package code, npm scripts, installs or network access are needed.
+bindings. Only the pinned npm toolchain supplies semver; no consumer code, lifecycle
+scripts, installs or network access are needed.
 """
 
 import argparse
@@ -12,6 +13,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 from pathlib import Path, PurePosixPath
 
@@ -26,6 +28,11 @@ ZOD = "node_modules/zod"
 BUNDLES = {f"{CLI}/node_modules/{name}": version for name, version in (PINS | LOCAL_DEPS).items()}
 TOOLS = {"24.22.3": "11.19.1", "26.13.1": "11.20.0"}
 NAME = r"(?:@[\w.-]+/)?[\w-][\w.-]*"
+LOCAL_FILES = {
+    CLI: "file:../frontspan-cli-local-0.0.0.tgz",
+    CORE: "file:../frontspan-core-0.0.0.tgz",
+    HTTP: "file:../frontspan-http-0.0.0.tgz",
+}
 
 
 def digest(data):
@@ -48,27 +55,74 @@ def toolchain():
     return node, npm
 
 
-def edges(path, manifest, paths):
-    optional = set(manifest.get("optionalDependencies", {}))
-    optional.update(k for k, v in manifest.get("peerDependenciesMeta", {}).items() if v.get("optional"))
-    names = set().union(*(manifest.get(k, {}) for k in ("dependencies", "optionalDependencies", "peerDependencies")))
+def check_versions(checks):
+    # Use only the pinned npm installation, never the consumer's module search path.
+    npm = Path(shutil.which("npm")).resolve(strict=True).parents[1]
+    semver = npm / "node_modules/semver"
+    require(parse_object(physical_bytes(semver / "package.json"))["version"] == "7.8.5",
+            "Unsupported npm semver")
+    script = """
+        const semver = require(process.argv[1]);
+        const checks = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));
+        const invalid = checks.findIndex(([range, version]) =>
+            !semver.validRange(range) || (version !== null &&
+            (!semver.valid(version) || !semver.satisfies(version, range))));
+        process.stdout.write(String(invalid));
+    """
+    index = int(subprocess.check_output(
+        ["node", "--no-global-search-paths", "-e", script, str(semver)], cwd=npm,
+        input=json.dumps(checks).encode(), timeout=15))
+    if index != -1:
+        raise ValueError(f"Unsupported or incompatible dependency: {checks[index][2]}")
+
+
+def edges(path, manifest, paths, locked, checks):
+    # npm omits non-root development dependencies from the installed graph.
+    fields = ["dependencies", "optionalDependencies", "peerDependencies"]
     if not path:
-        names.update(manifest.get("devDependencies", {}))
+        fields.append("devDependencies")
+    for field in (*fields, "peerDependenciesMeta"):
+        value = manifest.get(field, {})
+        require(isinstance(value, dict) and canonical(value) == canonical(locked[path].get(field, {})),
+                f"Dependency declaration mismatch: {path or 'app'} {field}")
+    parent = PurePosixPath(path)
+    search = [p / "node_modules" for p in (parent, *parent.parents) if p.name != "node_modules"]
     result = {}
-    for name in sorted(names):
-        require(re.fullmatch(NAME, name), "Invalid dependency name")
-        # Walk actual node_modules ancestors, not a name/version index.
-        parent = PurePosixPath(path)
-        for ancestor in (parent, *parent.parents):
-            if ancestor.name == "node_modules":
-                continue
-            target = (ancestor / "node_modules" / name).as_posix()
-            if target in paths:
+    for field in fields:
+        for name, spec in manifest.get(field, {}).items():
+            require(re.fullmatch(NAME, name) and isinstance(spec, str) and spec.strip(),
+                    "Invalid dependency declaration")
+            optional = field == "optionalDependencies" or (
+                field == "peerDependencies" and manifest.get("peerDependenciesMeta", {}).get(name, {}).get("optional") is True)
+            # A closer incompatible copy must not fall through to a compatible ancestor.
+            candidates = (str(directory / name) for directory in search)
+            target = next((key for key in candidates if key in paths), None)
+            require(target or optional, f"Missing dependency: {path} -> {name}")
+            if target:
+                require(isinstance(locked[target].get("version"), str), f"Missing resolved version: {target}")
                 result[name] = target
-                break
-        else:
-            require(name in optional, f"Missing dependency: {path} -> {name}")
+            if not path and LOCAL_FILES.get(target) == spec:
+                require(locked[target].get("resolved") == spec, "Local archive resolution mismatch")
+            else:
+                checks.append((spec, locked[target]["version"] if target else None, f"{path or 'app'} -> {name}"))
     return result
+
+
+def check_runtime(manifest, locked, candidate):
+    runtime = {"@frontspan/http": HTTP, "zod": ZOD}
+    for path, entry in locked.items():
+        if not path:
+            continue
+        for name in (path.rsplit("node_modules/", 1)[-1], entry.get("name")):
+            if name in runtime:
+                require(candidate and path == runtime[name], "Wrong runtime graph")
+    if candidate:
+        for name, path in runtime.items():
+            require(name in manifest.get("dependencies", {}) and path in locked
+                    and name not in manifest.get("optionalDependencies", {})
+                    and name not in manifest.get("devDependencies", {})
+                    and not any(locked[path].get(flag) for flag in ("dev", "optional", "devOptional", "peer")),
+                    "Wrong runtime graph: required production dependency missing")
 
 
 def check_layout(root, files, links):
@@ -93,7 +147,8 @@ def check_layout(root, files, links):
     require(not files and not links, "Missing installed member or bin link")
 
 
-def package_entry(root, path, raw, locked, paths, files, links):
+def package_entry(root, path, raw, lock, paths, files, links, checks):
+    locked = lock[path]
     content = read_tar(raw)
     if path == CLI:
         # verify() checks the entire carrier including these separately inventoried archives.
@@ -145,7 +200,7 @@ def package_entry(root, path, raw, locked, paths, files, links):
         members[key] = {"kind": "bin-link", "length": len(target.encode()), "allowedBinLinkTarget": target}
     return {"name": name, "version": version, "manifestDigest": digest(content["package.json"]),
             "archiveDigest": digest(raw), "installedTreeDigest": digest(canonical(members)),
-            "dependencies": edges(path, manifest, paths), "files": members, "licenseAndNoticeDigests": notices}
+            "dependencies": edges(path, manifest, paths, lock, checks), "files": members, "licenseAndNoticeDigests": notices}
 
 
 def inventory(root, archives, producer, revision, candidate, expected):
@@ -161,18 +216,17 @@ def inventory(root, archives, producer, revision, candidate, expected):
     paths = set(archives)
     for path in paths:
         require(re.fullmatch(rf"node_modules/{NAME}(?:/node_modules/{NAME})*", path), "Invalid physical path")
-    for field in ("dependencies", "devDependencies", "optionalDependencies", "peerDependencies"):
-        require(manifest.get(field, {}) == locked[""].get(field, {}), "App manifest/lock mismatch")
-    direct = set(edges("", manifest, paths).values())
+    check_runtime(manifest, locked, candidate)
+    checks = []
+    direct = set(edges("", manifest, paths, locked, checks).values())
     require({CLI, CORE} <= direct and BUNDLES.keys() <= paths, "Incomplete carrier graph")
-    runtime = {HTTP, ZOD}
-    require(runtime <= direct if candidate else paths.isdisjoint(runtime), "Wrong runtime graph")
     require(all(p in paths or not p or entry.get("optional") for p, entry in locked.items()), "Missing locked package")
     entries, files, links = {}, set(), {}
     for path in sorted(paths):
         raw = physical_bytes(archives[path])
         require(digest(raw) == expected["entries"][path]["archiveDigest"], f"Archive digest mismatch: {path}")
-        entries[path] = package_entry(root, path, raw, locked[path], paths, files, links)
+        entries[path] = package_entry(root, path, raw, locked, paths, files, links, checks)
+    check_versions(checks)
     reachable, pending = set(), direct.copy()
     while pending:
         path = pending.pop()

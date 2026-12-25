@@ -93,7 +93,7 @@ class InventoryTest(unittest.TestCase):
         package.pack(archive, content)
         self.archives[path] = archive
         raw = archive.read_bytes()
-        self.lock[path] = {"version": version, "inBundle": path in inv.BUNDLES,
+        self.lock[path] = {"version": version, "dependencies": manifest["dependencies"], "inBundle": path in inv.BUNDLES,
                            "integrity": "sha512-" + base64.b64encode(hashlib.sha512(raw).digest()).decode()}
         self.entries[path] = {"name": name, "version": version, "manifestDigest": inv.digest(content["package.json"]),
                               "archiveDigest": inv.digest(raw), "installedTreeDigest": inv.digest(encoded(members)),
@@ -227,14 +227,103 @@ class InventoryTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Producer archive to installation"):
                 inv.main()
 
-    def test_candidate_requires_independent_registry_pin(self):
-        self.add(inv.HTTP, "0.0.0")
-        self.add(inv.ZOD, "4.6.7")
-        self.app["dependencies"] = {"@frontspan/http": "0.0.0", "zod": "4.6.7"}
+    def refresh_inputs(self):
         (self.root / "package.json").write_bytes(encoded(self.app))
         self.expected["appManifestDigest"] = inv.digest(encoded(self.app))
         self.lockfile.write_bytes(encoded({"lockfileVersion": 3, "packages": self.lock}))
         self.expected["packageLockDigest"] = inv.digest(self.lockfile.read_bytes())
+
+    def test_nonroot_declaration_drift_even_with_refreshed_lock_digest(self):
+        path = inv.CLI + "/node_modules/js-yaml"
+        for field, value in (("dependencies", {}), ("dependencies", {"argparse": "^3"}),
+                             ("optionalDependencies", {"extra": "*"}), ("peerDependencies", {"extra": "^1"}),
+                             ("peerDependenciesMeta", {"argparse": {"optional": True}})):
+            with self.subTest(field=field), patch.dict(self.lock[path], {field: value}):
+                self.refresh_inputs()
+                with self.assertRaisesRegex(ValueError, "Dependency declaration mismatch"):
+                    self.check()
+
+    def test_nearest_incompatible_copy_and_unsupported_specs(self):
+        path = inv.CLI + "/node_modules/js-yaml"
+        archive = self.archives[path]
+        contents = package.read_tar(archive.read_bytes())
+        manifest = json.loads(contents["package.json"])
+        for spec in ("^4.0.0", "latest", "file:../other.tgz", "npm:other@3", "workspace:*"):
+            manifest["dependencies"] = {"argparse": spec}
+            self.lock[path]["dependencies"] = manifest["dependencies"]
+            contents["package.json"] = encoded(manifest)
+            (self.root / path / "package.json").write_bytes(contents["package.json"])
+            archive.unlink()
+            package.pack(archive, contents)
+            self.entries[path]["archiveDigest"] = inv.digest(archive.read_bytes())
+            self.refresh_inputs()
+            with self.subTest(spec=spec), self.assertRaisesRegex(ValueError, "incompatible dependency"):
+                self.check()
+
+    def test_range_resolution_and_optional_peers(self):
+        fields = {"dependencies": {"typescript": "^5.0.0 || ^6.0.0"},
+                  "peerDependencies": {"missing": "*"}, "peerDependenciesMeta": {"missing": {"optional": True}}}
+        checks = []
+        self.lock[inv.CLI].update(fields)
+        result = inv.edges(inv.CLI, fields, set(self.entries), self.lock, checks)
+        self.assertEqual(result, {"typescript": inv.CLI + "/node_modules/typescript"})
+        inv.check_versions(checks)
+        fields["dependencies"]["typescript"] = "^5.0.0"
+        checks = []
+        inv.edges(inv.CLI, fields, set(self.entries), self.lock, checks)
+        with self.assertRaisesRegex(ValueError, "incompatible dependency"):
+            inv.check_versions(checks)
+
+    def test_present_optional_target_requires_version(self):
+        self.app["optionalDependencies"] = {"typescript": "*"}
+        self.app["devDependencies"].pop("typescript")
+        self.lock["node_modules/typescript"]["version"] = None
+        self.refresh_inputs()
+        with self.assertRaisesRegex(ValueError, "Missing resolved version"):
+            self.check()
+
+    def test_private_root_tarballs_require_exact_resolution(self):
+        self.app["devDependencies"]["@frontspan/cli"] = inv.LOCAL_FILES[inv.CLI]
+        self.lock[inv.CLI]["resolved"] = inv.LOCAL_FILES[inv.CLI]
+        self.refresh_inputs()
+        self.assertEqual(self.check(), self.expected)
+        self.lock[inv.CLI]["resolved"] = "file:../other.tgz"
+        self.refresh_inputs()
+        with self.assertRaisesRegex(ValueError, "Local archive resolution mismatch"):
+            self.check()
+
+    def test_baseline_forbids_nested_runtime_identities(self):
+        for name in ("@frontspan/http", "zod"):
+            for leaf in (name, "alias"):
+                path = inv.CORE + "/node_modules/" + leaf
+                with self.subTest(path=path), patch.dict(self.lock, {path: {"name": name, "optional": True}}):
+                    self.refresh_inputs()
+                    with self.assertRaisesRegex(ValueError, "Wrong runtime graph"):
+                        self.check()
+
+    def test_candidate_requires_production_dependencies(self):
+        self.add(inv.HTTP, "0.0.0")
+        self.add(inv.ZOD, "4.6.7")
+        runtime = {"@frontspan/http": "0.0.0", "zod": "4.6.7"}
+        for name, version in runtime.items():
+            for field in ("devDependencies", "optionalDependencies", "peerDependencies"):
+                self.app["dependencies"] = {k: v for k, v in runtime.items() if k != name}
+                with self.subTest(name=name, field=field), patch.dict(self.app.setdefault(field, {}), {name: version}):
+                    self.refresh_inputs()
+                    with self.assertRaisesRegex(ValueError, "required production dependency"):
+                        self.check(candidate=True)
+            self.app["dependencies"] = runtime
+            for flag in ("dev", "optional", "devOptional", "peer"):
+                with patch.dict(self.lock["node_modules/" + name], {flag: True}):
+                    self.refresh_inputs()
+                    with self.assertRaisesRegex(ValueError, "required production dependency"):
+                        self.check(candidate=True)
+
+    def test_candidate_requires_independent_registry_pin(self):
+        self.add(inv.HTTP, "0.0.0")
+        self.add(inv.ZOD, "4.6.7")
+        self.app["dependencies"] = {"@frontspan/http": "0.0.0", "zod": "4.6.7"}
+        self.refresh_inputs()
         for key, data in package.read_tar(self.archives[inv.HTTP].read_bytes()).items():
             target = (self.base if key == "LICENSE" else self.base / "packages/http") / key
             target.parent.mkdir(parents=True, exist_ok=True)
