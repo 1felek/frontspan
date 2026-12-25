@@ -3,6 +3,8 @@
 Status: Accepted by maintainer on 2026-11-28; implementation and verification pending. Date: 2026-11-28. Issue #7; D-02.
 Specification: [CLI and Studio v1](../specifications/CLI-STUDIO-V1.md).
 
+[Sprint 7 amendment](ADR-017-018-020-sprint-07-transition.md): approved architecture for one private types-only to validated-service migration (#126), not implementation or runtime authorization.
+
 ## Accepted decisions
 
 - Commander CLI, React/Vite packaged static Studio UI, Node local HTTP, Base UI/Tailwind, RHF/Zod/TanStack Query for UI, Chokidar watch hints. Exact versions/licenses and package names subject to verification.

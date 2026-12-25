@@ -2,6 +2,8 @@
 
 Status: accepted design baseline under ADR-018; implementation and verification pending. S0-05 (#5), ADR-016/017. This is design, not executable code or proof of compatibility.
 
+[Sprint 7 transition specification](RUNTIME-TRANSITION-V1.md): approved architecture for one private types-only to validated-service migration (#126), not implementation or runtime authorization.
+
 ## Baseline, candidate and snapshot policy
 
 Distinguish raw source bytes, canonical normalized source contract, selected exposed contract, and generated artifact bytes. Baseline is the last successfully applied and reviewed-as-required local contract set, not the latest fetched Swagger. A candidate is loaded explicitly from configured sources and validated without mutating baseline. Compare both source and exposed contracts: source change can break projection or upstream behavior even when generated type names remain identical. Source metadata-only changes outside selected closure may be recorded without code changes; invalid structural/security inputs always block. New upstream operations remain unselected until explicit endpoint configuration per ADR-017.

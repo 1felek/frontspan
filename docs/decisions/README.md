@@ -2,6 +2,8 @@
 
 Accepted means previously agreed in product discovery; proposed means a recommendation requiring review. This initial register is not a substitute for detailed ADRs.
 
+[Sprint 7 amendment](ADR-017-018-020-sprint-07-transition.md): approved architecture for one private types-only to validated-service migration (#126), not implementation or runtime authorization.
+
 | ID                                            | Decision                                                                                   | Status                                                                                                                                                          |
 | --------------------------------------------- | ------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | ADR-001                                       | Next.js-first package ecosystem, no required hosted control plane                          | Accepted                                                                                                                                                        |
