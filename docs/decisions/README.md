@@ -1,6 +1,6 @@
 # Decision register
 
-[Proposed B3 amendment](ADR-017-018-019-020-sprint-07-b3.md) (#128): historical generation and supervised pilot options only. R3 remains controlling.
+[Accepted B3 amendment](ADR-017-018-019-020-sprint-07-b3.md) (#128): historical generation acceptance and isolated local HTTPS for the private pilot only. See the [maintainer decision](https://github.com/1felek/frontspan/pull/132#issuecomment-8076915410) and [#125 acceptance addendum](https://github.com/1felek/frontspan/issues/125#issuecomment-8076926762). R3 otherwise stands. No implementation or runtime admission implied.
 
 Accepted means previously agreed in product discovery; proposed means a recommendation requiring review. This initial register is not a substitute for detailed ADRs.
 
