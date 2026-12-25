@@ -297,8 +297,12 @@ test("recaptures the original attempt under the mutex", () =>
   ));
 
 test("only the original receipt applies, and only once", () =>
-  fixture(async ({ root, at, prepare, preview }) => {
-    const { receipt } = await prepare();
+  fixture(async ({ root, at, grant, prepare, preview }) => {
+    const phases = [];
+    const { receipt } = await prepare(({ phase }) => {
+      phases.push(phase);
+      return grant;
+    });
     expect(await applyFirstGeneration(root, { ...receipt })).toMatchObject({
       ok: false,
     });
@@ -310,6 +314,8 @@ test("only the original receipt applies, and only once", () =>
       ok: true,
       status: "applied",
     });
+    // Refused receipts must never reach the verifier, which claims the attempt.
+    expect(phases).toEqual(["prepare", "apply"]);
     await absent(at(mutex));
     expect(await applyFirstGeneration(root, receipt)).toMatchObject({
       ok: false,
