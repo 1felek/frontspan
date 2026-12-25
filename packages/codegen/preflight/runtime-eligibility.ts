@@ -1,8 +1,8 @@
 import type { LoadedConfig, ValueRef } from "@frontspan/core";
 import type { EffectiveConfigResult } from "@frontspan/core/config";
-import { canonicalJson } from "../plan/canonical.js";
-import type { VerifiedSnapshot } from "./snapshot.js";
-import { matchesAuthoredEndpoint } from "./authored-selection.js";
+import { canonicalJson } from "../src/plan/canonical.js";
+import type { VerifiedSnapshot } from "../src/sync/snapshot.js";
+import { matchesAuthoredEndpoint } from "../src/sync/authored-selection.js";
 
 export const rawPath = "frontspan/contracts/widgets.swagger.json";
 const route = "/widgets/{id}";

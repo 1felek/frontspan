@@ -1,14 +1,14 @@
 import type { EndpointConfig } from "@frontspan/core";
 import { inspectRevision } from "@frontspan/core/config-writer";
 import { parseStrictJson } from "@frontspan/core/strict-json";
-import { canonicalJson } from "../plan/canonical.js";
-import { matchesAuthoredEndpoint } from "./authored-selection.js";
-import { snapshotPath } from "./baseline-lock.js";
-import { projectFirstGenerationSnapshot } from "./first-generation.js";
-import { openSyncObservation } from "./local-observation.mjs";
+import { canonicalJson } from "../src/plan/canonical.js";
+import { matchesAuthoredEndpoint } from "../src/sync/authored-selection.js";
+import { snapshotPath } from "../src/sync/baseline-lock.js";
+import { projectFirstGenerationSnapshot } from "../src/sync/first-generation.js";
+import { openSyncObservation } from "../src/sync/local-observation.mjs";
 import { replayRuntimeBaseline } from "./runtime-replay.js";
-import { snapshotUtf8 } from "./snapshot-bytes.mjs";
-import { verifySnapshot } from "./snapshot.js";
+import { snapshotUtf8 } from "../src/sync/snapshot-bytes.mjs";
+import { verifySnapshot } from "../src/sync/snapshot.js";
 
 type ReplayInputs = Parameters<typeof replayRuntimeBaseline>;
 type Projection = Parameters<typeof projectFirstGenerationSnapshot>[0];

@@ -21,7 +21,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { normalize } from "../../src/normalize/index.js";
 import { importSwaggerOffline } from "../../src/resolve/index.js";
 import { select } from "../../src/select/index.js";
-import { selectRuntimeSwagger } from "../../src/select/runtime.js";
+import { selectRuntimeSwagger } from "../../preflight/runtime.js";
 import { expectCatalogSelection } from "./catalog-golden.js";
 
 const corpus = fileURLToPath(

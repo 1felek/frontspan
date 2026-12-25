@@ -1,24 +1,28 @@
 import { loadConfig, loadEffectiveConfig } from "@frontspan/core/config";
 import { inspectRevision } from "@frontspan/core/config-writer";
 import { parseStrictJson } from "@frontspan/core/strict-json";
-import { outputNormalizationVersion } from "../artifacts/index.js";
-import { canonicalJson } from "../plan/canonical.js";
+import { outputNormalizationVersion } from "../src/artifacts/index.js";
+import { canonicalJson } from "../src/plan/canonical.js";
 import {
   baselineLockPath,
   snapshotPath,
   type BaselineLock,
-} from "./baseline-lock.js";
-import { resolveCapture } from "./capture.js";
-import { checkScope } from "./capture-input.mjs";
-import { openSyncObservation } from "./local-observation.mjs";
-import { regeneratePinned } from "./regenerate.js";
+} from "../src/sync/baseline-lock.js";
+import { resolveCapture } from "../src/sync/capture.js";
+import { checkScope } from "../src/sync/capture-input.mjs";
+import { openSyncObservation } from "../src/sync/local-observation.mjs";
+import { regeneratePinned } from "../src/sync/regenerate.js";
 import {
   eligibleConfig,
   eligibleSelection,
   rawPath,
 } from "./runtime-eligibility.js";
-import { byteDigest, snapshotUtf8, utf8Bytes } from "./snapshot-bytes.mjs";
-import { offlineReplayPins } from "./workflow.js";
+import {
+  byteDigest,
+  snapshotUtf8,
+  utf8Bytes,
+} from "../src/sync/snapshot-bytes.mjs";
+import { offlineReplayPins } from "../src/sync/workflow.js";
 
 const options = { evidence: [] } as const;
 const toolchain = Object.freeze({

@@ -14,8 +14,8 @@ import { renderServiceGeneration } from "../../src/services/generate.js";
 import { prepareFirstGeneration } from "../../src/sync/first-generation.js";
 import { verifySnapshot } from "../../src/sync/snapshot.js";
 import { offlineReplayPins } from "../../src/sync/workflow.js";
-import { verifyRuntimeCandidate } from "../../src/sync/runtime-snapshot.js";
-import { replayRuntimeBaseline } from "../../src/sync/runtime-replay.js";
+import { verifyRuntimeCandidate } from "../../preflight/runtime-snapshot.js";
+import { replayRuntimeBaseline } from "../../preflight/runtime-replay.js";
 import { create, snapshot } from "./ownership-fixture.mjs";
 import { bytes, canonical, digest, pass } from "./snapshot-fixture.mjs";
 

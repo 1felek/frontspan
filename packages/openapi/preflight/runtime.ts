@@ -1,8 +1,8 @@
 import type { EndpointConfig } from "@frontspan/core";
-import { normalize } from "../normalize/index.js";
-import { isObject } from "../normalize/context.js";
-import { importPinnedSwaggerOffline } from "../resolve/index.js";
-import { select } from "./index.js";
+import { normalize } from "../src/normalize/index.js";
+import { isObject } from "../src/normalize/context.js";
+import { importPinnedSwaggerOffline } from "../src/resolve/index.js";
+import { select } from "../src/select/index.js";
 
 /** Private #107 transition only. The ordinary producer's defaulted basePath
  * cannot distinguish an explicit root from an absent declaration. */
