@@ -76,7 +76,16 @@ def check_versions(checks):
         raise ValueError(f"Unsupported or incompatible dependency: {checks[index][2]}")
 
 
+def required_dependencies(manifest):
+    # npm omits overridden names from the lock's dependencies, not the original manifest.
+    declared = manifest.get("dependencies", {})
+    optional = manifest.get("optionalDependencies", {})
+    require(isinstance(declared, dict) and isinstance(optional, dict), "Invalid dependency maps")
+    return {name: spec for name, spec in declared.items() if name not in optional}
+
+
 def edges(path, manifest, paths, locked, checks):
+    manifest = {**manifest, "dependencies": required_dependencies(manifest)}
     # npm omits non-root development dependencies from the installed graph.
     fields = ["dependencies", "optionalDependencies", "peerDependencies"]
     if not path:
@@ -117,9 +126,9 @@ def check_runtime(manifest, locked, candidate):
             if name in runtime:
                 require(candidate and path == runtime[name], "Wrong runtime graph")
     if candidate:
+        required = required_dependencies(manifest)
         for name, path in runtime.items():
-            require(name in manifest.get("dependencies", {}) and path in locked
-                    and name not in manifest.get("optionalDependencies", {})
+            require(name in required and path in locked
                     and name not in manifest.get("devDependencies", {})
                     and not any(locked[path].get(flag) for flag in ("dev", "optional", "devOptional", "peer")),
                     "Wrong runtime graph: required production dependency missing")

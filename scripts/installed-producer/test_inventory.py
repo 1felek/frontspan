@@ -57,10 +57,12 @@ class InventoryTest(unittest.TestCase):
                          "carrierEntryDigest": inv.digest(b"fixture"),
                          "nodeVersion": self.tools[0], "npmVersion": self.tools[1], "entries": self.entries}
 
-    def add(self, path, version, edges=None):
+    def add(self, path, version, edges=None, declarations=None):
         name = path.rsplit("node_modules/", 1)[1]
         manifest = {"name": name, "version": version, "license": "MIT",
                     "dependencies": {k: self.entries[v]["version"] for k, v in (edges or {}).items()}}
+        if declarations:
+            manifest.update(declarations)
         content = {"LICENSE": b"fixture license", "NOTICE": b"fixture notice"}
         if path == inv.HTTP:
             del content["NOTICE"]
@@ -273,6 +275,56 @@ class InventoryTest(unittest.TestCase):
         inv.edges(inv.CLI, fields, set(self.entries), self.lock, checks)
         with self.assertRaisesRegex(ValueError, "incompatible dependency"):
             inv.check_versions(checks)
+
+    def test_root_optional_override_present_and_absent(self):
+        self.app["devDependencies"].pop("typescript")
+        self.app["dependencies"] = {"typescript": "^4", "absent": "1.0.0"}
+        self.app["optionalDependencies"] = {"typescript": "^5", "absent": "^2"}
+        self.lock[""] = {"devDependencies": self.app["devDependencies"],
+                         "optionalDependencies": self.app["optionalDependencies"]}
+        self.refresh_inputs()
+        self.assertEqual(self.check(), self.expected)
+
+    def test_archived_optional_override_preserves_required_edges(self):
+        path = "node_modules/adapter"
+        self.app["dependencies"] = {"adapter": "1.0.0"}
+        self.add(path, "1.0.0", {"typescript": "node_modules/typescript", "argparse": "node_modules/argparse"},
+                 declarations={"dependencies": {"typescript": "^4", "argparse": "^3", "absent": "^1"},
+                               "optionalDependencies": {"typescript": "^5", "absent": "^2"}})
+        self.lock[path].update(dependencies={"argparse": "^3"},
+                               optionalDependencies={"typescript": "^5", "absent": "^2"})
+        self.refresh_inputs()
+        self.assertEqual(self.check(), self.expected)
+        for field in ("dependencies", "optionalDependencies"):
+            with self.subTest(field=field), patch.dict(self.lock[path], {field: {}}):
+                self.refresh_inputs()
+                with self.assertRaisesRegex(ValueError, "Dependency declaration mismatch"):
+                    self.check()
+
+    def test_optional_override_validates_winning_range(self):
+        self.app["devDependencies"].pop("typescript")
+        self.app["dependencies"] = {"typescript": "^5"}
+        for spec in ("^4", "latest"):
+            self.app["optionalDependencies"] = {"typescript": spec}
+            self.lock[""] = {"devDependencies": self.app["devDependencies"],
+                             "optionalDependencies": {"typescript": spec}}
+            self.refresh_inputs()
+            with self.subTest(spec=spec), self.assertRaisesRegex(ValueError, "incompatible dependency"):
+                self.check()
+
+    def test_optional_override_cannot_satisfy_runtime_role(self):
+        self.add(inv.HTTP, "0.0.0")
+        self.add(inv.ZOD, "4.6.7")
+        runtime = {"@frontspan/http": "0.0.0", "zod": "4.6.7"}
+        self.app["dependencies"] = runtime
+        for name, version in runtime.items():
+            self.app["optionalDependencies"] = {name: version}
+            self.lock[""] = {**self.app, "dependencies": {k: v for k, v in runtime.items() if k != name}}
+            self.refresh_inputs()
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "required production dependency"):
+                self.check(candidate=True)
+            with self.assertRaisesRegex(ValueError, "Wrong runtime graph"):
+                self.check()
 
     def test_present_optional_target_requires_version(self):
         self.app["optionalDependencies"] = {"typescript": "*"}
