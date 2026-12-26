@@ -11,8 +11,8 @@ Logical sprint groups, not calendar commitments. Status reflects verified delive
 | 4         | Contract snapshots, read-only diff and recoverable offline Sync                            | [Complete](../testing/SPRINT-04-EXIT.md) within the verified private offline scope             |
 | 5         | Local Studio read-only milestone; bounded config editing conditional                       | Deferred; see the [backlog](STUDIO-FUTURE-BACKLOG.md)                                          |
 | 6         | Private types-only adoption in an existing Next.js app (reduced scope)                     | Implemented and verified on macOS; [exit record](../testing/SPRINT-06-EXIT.md)                 |
-| 7         | Verified Runtime Engineering Foundations                                                   | [Reduced checkpoint](../testing/SPRINT-07-EXIT.md); foundations accepted, exit pending         |
-| 8         | Offline OpenAPI 3.0.x Import to Deterministic TypeScript                                   | [Specification only](SPRINT-08.md); evaluation and implementation not started                  |
+| 7         | Verified Runtime Engineering Foundations                                                   | [Reduced exit approved](../testing/SPRINT-07-EXIT.md) at `bb67b79`; runtime remains in R1      |
+| 8         | Offline OpenAPI 3.0.x Import to Deterministic TypeScript                                   | [Plan](SPRINT-08.md); [S8-01](https://github.com/1felek/frontspan/issues/143) evaluation only  |
 | 9         | Platform compatibility, CLI usability and private package/release readiness                | Isolation, byte identity, diagnostics and physical verification; not publication               |
 | 10        | Local Studio workflow validation and developer experience                                  | [Compare the guarded stub with CLI first](STUDIO-FUTURE-BACKLOG.md); no activation             |
 | R1        | Installed Runtime Delivery and Operational Acceptance                                      | [Original runtime objective](SPRINT-07.md); independently gated, not scheduled after Sprint 10 |
