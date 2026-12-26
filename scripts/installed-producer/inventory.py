@@ -318,7 +318,10 @@ def inventory(root, archives, producer, revision, candidate, expected):
     lock = physical_bytes(root / "package-lock.json")
     require(digest(app) == expected["appManifestDigest"] and digest(lock) == expected["packageLockDigest"],
             "App input digest mismatch")
-    manifest, frozen = parse_object(app), parse_object(lock)
+    manifest = parse_object(app)
+    require(manifest.get("overrides", {}) == {},
+            "Private package-lock-only profile requires root npm overrides to be absent or an empty object")
+    frozen = parse_object(lock)
     require(frozen["lockfileVersion"] == 3, "Expected npm lock v3")
     locked = frozen["packages"]
     paths = set(archives)

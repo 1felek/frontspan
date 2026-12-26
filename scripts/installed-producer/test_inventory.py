@@ -343,6 +343,50 @@ class InventoryTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Archive digest mismatch"):
             self.check()
 
+    def test_root_overrides_against_arborist(self):
+        self.app["dependencies"] = {"a": "1.0.0"}
+        self.add("node_modules/b", "1.0.0")
+        self.add("node_modules/a", "1.0.0", {"b": "node_modules/b"}, {"dependencies": {"b": "^1"}})
+        self.refresh_inputs()
+        lock = self.lockfile.read_bytes()
+        manifest = self.root / "package.json"
+        for fields, spec, error in (({}, "^1", None), ({"overrides": {}}, "^1", None),
+                                    ({"overrides": {"a": {"b": "1.0.0"}}}, "1.0.0", None),
+                                    ({"overrides": {"a": {"b": "2.0.0"}}}, "2.0.0", "INVALID")):
+            with self.subTest(fields=fields):
+                raw = encoded(self.app | fields) + b"\n"
+                manifest.write_bytes(raw)
+                self.expected["appManifestDigest"] = inv.digest(raw)
+                edge = npm_reference("""
+                    const Arborist = load('@npmcli/arborist');
+                    const root = await new Arborist({path: input, offline: true}).loadActual();
+                    const edge = root.children.get('a').edgesOut.get('b');
+                    return [edge.rawSpec, edge.spec, edge.to.location, edge.error];
+                """, str(self.root))
+                self.assertEqual(edge, ["^1", spec, "node_modules/b", error])
+                if fields.get("overrides"):
+                    with self.assertRaisesRegex(ValueError, "root npm overrides"):
+                        self.check()
+                else:
+                    self.assertEqual(self.check(), self.expected)
+                self.assertEqual(manifest.read_bytes(), raw)
+                self.assertEqual(self.lockfile.read_bytes(), lock)
+
+    def test_root_overrides_refused_before_graph_checks(self):
+        manifest = self.root / "package.json"
+        cases = {
+            "root npm overrides": (b'null', b'false', b'0', b'""', b'[]', b'{"unused":{}}'),
+            "Duplicate JSON key": (b'{"b":"2"},"overrides":{}', b'{},"overr\\u0069des":{}', b'{"b":1,"b":2}'),
+        }
+        for diagnostic, values in cases.items():
+            for value in values:
+                raw = b'{"overrides":' + value + b'}'
+                manifest.write_bytes(raw)
+                self.expected["appManifestDigest"] = inv.digest(raw)
+                for candidate in (False, True):
+                    with self.subTest(value=value, candidate=candidate), self.assertRaisesRegex(ValueError, diagnostic):
+                        self.check(candidate)
+
     def test_root_lock_selection(self):
         hidden = self.root / "node_modules/.package-lock.json"
         hidden.write_bytes(encoded({"lockfileVersion": 3, "packages": {}}))
