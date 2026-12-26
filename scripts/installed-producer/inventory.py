@@ -182,7 +182,7 @@ def package_entry(root, path, raw, lock, paths, files, links, checks):
                     "Unexpected Zod archive")
     members, notices = {}, {}
     for key, data in content.items():
-        require(not key.startswith("node_modules/"), "Unexpected bundled package")
+        require("node_modules" not in PurePosixPath(key.casefold()).parts, "Unexpected bundled package")
         relative = f"{path}/{key}"
         require(physical_bytes(root / relative) == data, f"Installed bytes differ: {relative}")
         files.add(relative)

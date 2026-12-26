@@ -57,13 +57,14 @@ class InventoryTest(unittest.TestCase):
                          "carrierEntryDigest": inv.digest(b"fixture"),
                          "nodeVersion": self.tools[0], "npmVersion": self.tools[1], "entries": self.entries}
 
-    def add(self, path, version, edges=None, declarations=None):
+    def add(self, path, version, edges=None, declarations=None, extra_files=None):
         name = path.rsplit("node_modules/", 1)[1]
         manifest = {"name": name, "version": version, "license": "MIT",
                     "dependencies": {k: self.entries[v]["version"] for k, v in (edges or {}).items()}}
         if declarations:
             manifest.update(declarations)
         content = {"LICENSE": b"fixture license", "NOTICE": b"fixture notice"}
+        content.update(extra_files or {})
         if path == inv.HTTP:
             del content["NOTICE"]
             content["README.md"] = b"fixture docs"
@@ -409,6 +410,23 @@ class InventoryTest(unittest.TestCase):
         self.refresh_inputs()
         with self.assertRaisesRegex(ValueError, "Local archive resolution mismatch"):
             self.check()
+
+    def assert_embedded_package_refused(self, name):
+        member = f"lib/node_modules/{name}/package.json"
+        self.add("node_modules/typescript", "5.0.0", extra_files={
+            member: encoded({"name": name, "version": "1.0.0"})})
+        self.refresh_inputs()
+        with self.assertRaisesRegex(ValueError, "Unexpected bundled package"):
+            self.check()
+
+    def test_embedded_zod(self):
+        self.assert_embedded_package_refused("zod")
+
+    def test_embedded_http(self):
+        self.assert_embedded_package_refused("@frontspan/http")
+
+    def test_embedded_unrelated_package(self):
+        self.assert_embedded_package_refused("unrelated")
 
     def test_baseline_forbids_nested_runtime_identities(self):
         for name in ("@frontspan/http", "zod"):
