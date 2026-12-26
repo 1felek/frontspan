@@ -7,7 +7,8 @@ Frontspan aims to help frontend teams integrate existing APIs with Git-tracked c
 **Status: pre-release.** Packages are private and unpublished; there is no supported public installation or production-ready MVP.
 
 - **Sprint 6 (reduced scope):** private types-only adoption in an existing Next.js app is implemented and verified on macOS. The [exit record](docs/testing/SPRINT-06-EXIT.md) lists evidence and limits; [#110](https://github.com/1felek/frontspan/issues/110) tracks formal closure.
-- **[Sprint 7](docs/planning/SPRINT-07.md):** planning and discovery for one validated runtime request ([#108](https://github.com/1felek/frontspan/issues/108)). No live integration yet. [Local Studio](docs/planning/STUDIO-FUTURE-BACKLOG.md) remains deferred.
+- **[Sprint 7 — Verified Runtime Engineering Foundations](docs/testing/SPRINT-07-EXIT.md):** immutable replay, restricted package verification and synthetic transaction/recovery mechanics accepted. Reduced exit pending. No installed runtime delivery, admission or successful browser request.
+- **[Sprint 8](docs/planning/SPRINT-08.md):** planning only for offline OpenAPI 3.0.x to TypeScript. Existing importer support is unchanged.
 
 ## What works today
 
@@ -30,7 +31,7 @@ The internal importer supports original Swagger 2.0 JSON/YAML on macOS with the 
 
 ## Planned capabilities
 
-- A validated public-direct request in a production Next.js build, after separate runtime admission ([#108](https://github.com/1felek/frontspan/issues/108)).
+- [R1](docs/planning/SPRINT-07.md): separately gated installed service and validator delivery, admission, production Next.js browser integration and independent adoption.
 - Import on [Linux](https://github.com/1felek/frontspan/issues/57) and [Windows](https://github.com/1felek/frontspan/issues/58).
 - Basic Next.js proxy and existing authentication integration, followed by an authorized pilot.
 - Read-only Local Studio: deferred until the user workflow is validated ([backlog](docs/planning/STUDIO-FUTURE-BACKLOG.md)).
