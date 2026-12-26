@@ -12,6 +12,7 @@ import {
   lstat,
   mkdir,
   open,
+  opendir,
   realpath,
   rename,
   rmdir,
@@ -71,6 +72,19 @@ const location = (c, path) => join(c.root, path);
 const scratch = (id) => `${store}/${id}.stage`;
 const guard = (id) => `${store}/${id}.recover`;
 
+// Fold only for exclusion. Never use an alias to authenticate or remove a claim.
+const fold = (s) =>
+  s.normalize("NFC").toUpperCase().toLowerCase().normalize("NFC");
+async function requireAbsent(path) {
+  try {
+    await stat(path);
+  } catch (error) {
+    if (error.code === "ENOENT") return;
+    throw error;
+  }
+  throw new TransactionError("TX_BUSY");
+}
+
 async function context(projectRoot) {
   check(
     typeof projectRoot === "string" &&
@@ -82,12 +96,49 @@ async function context(projectRoot) {
   const root = await realpath(requested);
   const s = await stat(root);
   check(s.isDirectory());
+  const physical = [s.dev, s.ino, s.birthtimeNs].map(String);
+  // A foreign reservation can outlive the in-tree mutex at either end of
+  // an interrupted writer. Never open, follow, or remove it from a legacy path.
+  const reservation = join(
+    dirname(root),
+    `.frontspan-${hash(JSON.stringify(physical)).slice(7)}`,
+  );
   return {
     root,
     stat: s,
-    binding: hash(
-      JSON.stringify([root, ...[s.dev, s.ino, s.birthtimeNs].map(String)]),
-    ),
+    binding: hash(JSON.stringify([root, ...physical])),
+    reservation,
+    async requireUnreserved() {
+      await requireAbsent(reservation);
+      // Recovery guards can outlive both the mutex and external custody.
+      // Check before storage creation and again under the apply mutex.
+      await this.requireNoGuards();
+    },
+    async requireNoGuards(relative = store, includeRecovery = false) {
+      const directory = await inspect(this, relative);
+      if (!directory) return;
+      const path = location(this, relative);
+      if (includeRecovery) await requireAbsent(join(path, "recovery"));
+      let count = 0;
+      for await (const entry of await opendir(path)) {
+        const name = fold(entry.name);
+        check(
+          ++count <= 1024 &&
+            !name.endsWith(".recover") &&
+            (!includeRecovery || name !== "recovery"),
+          "TX_BUSY",
+        );
+        // Native lookup can recognize aliases beyond portable Unicode folding.
+        // Probe the reserved spelling without following the final component.
+        const stem = name.split(".", 1)[0];
+        if (uuid(stem)) await requireAbsent(join(path, `${stem}.recover`));
+      }
+      const end = await inspect(this, relative);
+      check(
+        end && same(directory, end) && directory.ctimeNs === end.ctimeNs,
+        "TX_BUSY",
+      );
+    },
   };
 }
 // Re-walk even private paths before each operation; do not follow a replaced
@@ -460,10 +511,12 @@ export function applyTransaction(
     check(c.binding === j.root);
     active.add(j.id);
     try {
+      await c.requireUnreserved();
       await storage(c);
       await create(c, lock, encode(j), 0o600);
       let started = false;
       try {
+        await c.requireUnreserved();
         let valid;
         try {
           valid = await revalidate();
@@ -546,8 +599,10 @@ export function previewTransactionRecovery(projectRoot, receipt) {
   return redact(async () => {
     const r = credential(receipt),
       c = await context(projectRoot);
+    await c.requireNoGuards();
     check(!(await inspect(c, guard(r.id))), "TX_BUSY");
     const { action, stateDigest } = await planRecovery(c, r);
+    await c.requireNoGuards();
     return { action, stateDigest };
   });
 }
@@ -563,6 +618,7 @@ export function recoverTransaction(projectRoot, receipt, expectedStateDigest) {
     const r = credential(receipt),
       c = await context(projectRoot);
     const claim = guard(r.id);
+    await c.requireUnreserved();
     await planRecovery(c, r); // no filesystem mutation on invalid evidence or divergence
     try {
       await mkdir(location(c, claim), { mode: 0o700 });
