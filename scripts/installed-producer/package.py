@@ -339,8 +339,8 @@ def verify(args, vendored):
                     and bin_link.resolve() == modules / LOCAL_NAME / LOCAL_BIN, "Unexpected frontspan bin link")
         compare(install_bytes(modules / "@frontspan/core"), read_tar(core), "Core archive to installation")
         if args.pilot or args.standalone:
-            bin_path = LOCAL_BIN if args.standalone else PILOT_BIN
-            require((modules / name / bin_path).stat().st_mode & 0o111, "Non-executable installed bin")
+            executable = bin_link if args.standalone else modules / name / PILOT_BIN
+            require(os.access(executable, os.X_OK, effective_ids=True), "Non-executable installed bin")
     return {path: {"bytes": len(files[path]), "sha256": sha256(files[path])} for path in OPENAPI_ASSETS}
 
 

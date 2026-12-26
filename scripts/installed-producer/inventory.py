@@ -151,6 +151,8 @@ def edges(path, manifest, paths, locked, checks, root=None):
         target = nearest(search, name, index, root)
         require(target or optional, f"Missing dependency: {path} -> {name}")
         if target:
+            if path and field == "peerDependencies":
+                require(target.rpartition("/node_modules/")[0] != path, f"PEER LOCAL: {path} -> {name}")
             require(isinstance(locked[target].get("version"), str), f"Missing resolved version: {target}")
             result[name] = target
         if not path and LOCAL_FILES.get(target) == spec:
@@ -201,7 +203,7 @@ def check_layout(root, files, links, entries):
                     require(owner == (CLI, LOCAL_BIN), "Wrong frontspan bin")
                 installed = root / path / member
                 members = entries[path]["files"]
-                require(child.resolve(strict=True) == installed and installed.stat().st_mode & 0o111
+                require(child.resolve(strict=True) == installed and os.access(child, os.X_OK, effective_ids=True)
                         and digest(physical_bytes(installed)) == members[member]["digest"],
                         f"Invalid executable: {path}")
                 members[f".bin/{child.name}"] = {"kind": "bin-link", "length": len(target.encode()),
@@ -234,6 +236,24 @@ def check_license(path, license_value, content, notices):
         PurePosixPath(key).name.lower().startswith(("license", "licence", "copying")) and content[key]
         for key in notices
     ), f"Missing license: {path}")
+
+
+def bin_commands(name, bins):
+    if isinstance(bins, str):
+        bins = {name.split("/")[-1]: bins}
+    if isinstance(bins, list):
+        # npm reduces by basename before linking; only the last duplicate owns it.
+        commands = {}
+        for member in bins:
+            require(isinstance(member, str) and not re.search(r"[\\:\x00]", member), f"Invalid executable: {name}")
+            target = PurePosixPath(member)
+            require(not target.is_absolute() and ".." not in target.parts
+                    and member.rpartition("/")[2] not in ("", ".", "__proto__"), f"Invalid executable: {name}")
+            commands[target.name] = str(target)
+        return commands
+    require(isinstance(bins, dict) and all(isinstance(v, str) for v in bins.values()),
+            f"Invalid executable: {name}")
+    return {command: member.removeprefix("./") for command, member in bins.items()}
 
 
 def package_entry(root, path, raw, lock, index, files, links, checks):
@@ -270,11 +290,7 @@ def package_entry(root, path, raw, lock, index, files, links, checks):
                 or (name == "jsonschema" and key == "README.md")):
             notices[key] = digest(data)
     check_license(path, manifest.get("license"), content, notices)
-    bins = manifest.get("bin", {})
-    if isinstance(bins, str):
-        bins = {name.split("/")[-1]: bins}
-    for command, member in bins.items():
-        member = member.removeprefix("./")
+    for command, member in bin_commands(name, manifest.get("bin", {})).items():
         require(re.fullmatch(r"[\w-][\w.-]*", command) and member in content, f"Invalid executable: {path}")
         # Link keys are relative to the owning package's containing node_modules.
         key = f".bin/{command}"
@@ -292,6 +308,13 @@ def inventory(root, archives, producer, revision, candidate, expected):
     node, npm = toolchain()
     require(all(re.fullmatch("[0-9a-f]{40}", value) for value in (producer, revision)), "Invalid revision")
     app = physical_bytes(root / "package.json")
+    # Probe npm's exact lookup on this volume, including aliases and dangling links.
+    try:
+        (root / "npm-shrinkwrap.json").lstat()
+    except FileNotFoundError:
+        pass
+    else:
+        raise ValueError("Competing root npm-shrinkwrap.json")
     lock = physical_bytes(root / "package-lock.json")
     require(digest(app) == expected["appManifestDigest"] and digest(lock) == expected["packageLockDigest"],
             "App input digest mismatch")

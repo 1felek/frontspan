@@ -14,6 +14,17 @@ The base bundles `jsonschema@1.5.0` (no runtime dependencies) and `js-yaml@5.5.0
 
 All three modes require the OpenAPI build's two unmodified schemas under `dist/resolve/` and copy its verified `LICENSE`, `NOTICE`, and `licenses/` texts to the corresponding archive-root paths. The exact Draft 4 BSD-3-Clause text is separate from the Swagger Apache-2.0 attribution and the `jsonschema` MIT text. The original registry `jsonschema` `LICENSE` and `README.md` also remain byte-identical in the bundle. See the [exact-asset determination](../../docs/research/DRAFT-04-ASSET-LICENSING.md). The packer does not download or regenerate trusted schemas or notices. It marks first-party JavaScript only where it rewrites the packed copy.
 
+## #127 P1 synthetic inventory verification
+
+Run `python3 -B scripts/installed-producer/test_inventory.py` with each pinned Node/npm pair first on `PATH`. On case-insensitive macOS, 44/44 tests passed per pair: Node 24.22.3/npm 11.19.1 (Arborist 9.9.1) and Node 26.13.1/npm 11.20.0 (Arborist 9.9.2). The tests use the local npm copies as references, not as new verifier dependencies.
+
+- `Shrinkwrap.load` selected the root package lock with a derived hidden cache, and the competing shrinkwrap with either exact or case-aliased spelling. The package-lock-only profile refuses any entry at npm's root shrinkwrap lookup, even a dangling symlink. `node_modules/.package-lock.json` may be a physical regular file but supplies no evidence.
+- Arborist `Node.edgesOut` and `Shrinkwrap.metaFromNode`: 138 comparisons per pin (15 declaration masks plus 8 optional-peer variants, each with 2 root and 4 non-root placements). Compare effective spec, destination, missing and `PEER LOCAL` errors; semver satisfaction is separate. A local child cannot satisfy an effective non-root peer, even with an eligible ancestor.
+- Both `bin-links` 6.0.2 copies use `npm-normalize-package-bin` 5.0.0. Ten normalization comparisons per pin include repeated basenames (last wins). Only safe relative array paths are admitted. Raw manifests remain unchanged; sibling ownership follows the exact installed winner, with `frontspan` fixed to the standalone CLI.
+- Node `fs.accessSync` with `X_OK`: five owner modes on each of two links per pin, including refusal of `0641`. This checks access for the invoking identity without executing a bin.
+
+These are synthetic checks of a stable physical tree, not install, carrier, external app or runtime acceptance. They do not model npm scheduling or JavaScript module exports.
+
 ## Reproduce the base producer locally
 
 Requires Python 3, Node `26.13.1`, pnpm `11.29.0`, a populated workspace store, an empty private evidence directory, and a separate #105 Core tarball named `frontspan-core-0.0.0.tgz` matching the fixed digest in the [#105 verification](../../docs/testing/SPRINT-06-PACKAGES.md). Do not substitute a Core pack from the successor's changed workspace. `fetch` is the only step that needs registry access; it obtains the original tarballs and checks each SHA-512 against the frozen lock **before use**. It does not run package scripts. Use those original dependency inputs for offline verification. Obtain the expected producer SHA-256 from an authenticated, exact-build record independent of the archive under test; packaging output alone is not independent evidence.

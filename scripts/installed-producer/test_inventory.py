@@ -5,6 +5,7 @@ import hashlib
 import io
 import json
 import os
+import shutil
 import subprocess
 import tarfile
 import sys
@@ -19,6 +20,19 @@ import package
 
 def encoded(obj):
     return json.dumps(obj, sort_keys=True, separators=(",", ":")).encode()
+
+
+def npm_reference(script, data):
+    # Test-only oracle from the active, pinned npm distribution, never the app.
+    npm = Path(shutil.which("npm")).resolve(strict=True).parents[1]
+    source = """
+        const load = require('node:module').createRequire(process.argv[1]);
+        const input = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));
+        (async () => {
+    """ + script + "\n})().then(value => console.log(JSON.stringify(value)))"
+    return json.loads(subprocess.check_output(
+        ["node", "--no-global-search-paths", "-e", source, str(npm / "package.json")],
+        cwd=npm, input=encoded(data), timeout=15))
 
 
 class InventoryTest(unittest.TestCase):
@@ -178,6 +192,66 @@ class InventoryTest(unittest.TestCase):
         self.refresh_inputs()
         return self.root / path / "run.js"
 
+    def test_bin_access_for_invoking_owner(self):
+        script = self.add_command("tool", "run")
+        link = self.bin.with_name("run")
+        target = "../tool/run.js"
+        link.symlink_to(target)
+        script.chmod(0o700)
+        entry = self.entries["node_modules/tool"]
+        entry["files"][".bin/run"] = {"kind": "bin-link", "length": len(target), "allowedBinLinkTarget": target}
+        entry["installedTreeDigest"] = inv.digest(encoded(entry["files"]))
+        self.assertEqual(self.check(), self.expected)
+        for executable in (self.bin, link):
+            for mode in (0o641, 0o654, 0o644, 0o700, 0o755):
+                with self.subTest(link=executable.name, mode=oct(mode)):
+                    executable.chmod(mode)
+                    allowed = npm_reference("""
+                        const fs = require('node:fs');
+                        try { fs.accessSync(input, fs.constants.X_OK); return true }
+                        catch (e) { if (e.code !== 'EACCES') throw e; return false }
+                    """, str(executable))
+                    self.assertEqual(allowed, bool(mode & 0o100))
+                    if allowed:
+                        self.assertEqual(self.check(), self.expected)
+                    else:
+                        with self.assertRaisesRegex(ValueError, "Invalid executable"):
+                            self.check()
+
+    def test_array_bin_normalization(self):
+        cases = [[], ["bin/run.js"], ["./bin/run.js", "bin/test"], ["bin//./run.js"],
+                 ["a/run", "b/run"], ["b/run", "a/run"], ["run", "run"],
+                 ["a/1", "bin/2", "other/1"], "./run.js", {"tool": "./run.js"}]
+        expected = npm_reference("""
+            const normalize = load('npm-normalize-package-bin');
+            return input.map(bin => normalize({name: '@scope/tool', bin}).bin || {});
+        """, cases)
+        self.assertEqual([inv.bin_commands("@scope/tool", case) for case in cases], expected)
+        for member in (None, 1, {}, "", "/run", "../run", "bin/../run", "bin\\run", "C:/run",
+                       "bad\x00name", "./", "bin/.", "__proto__"):
+            with self.subTest(member=member), self.assertRaisesRegex(ValueError, "Invalid executable"):
+                inv.bin_commands("tool", [member, "run"])
+
+    def test_array_bin_ownership(self):
+        path = "node_modules/@scope/tool"
+        self.app["devDependencies"]["@scope/tool"] = "1.0.0"
+        self.add(path, "1.0.0", declarations={"bin": ["old/run.js", "./bin/run.js", "bin/frontspan"]},
+                 extra_files={"old/run.js": b"old", "bin/run.js": b"winner", "bin/frontspan": b"loser"})
+        self.add_command("sibling", "run.js")
+        entry = self.entries[path]
+        target = "../@scope/tool/bin/run.js"
+        link = self.bin.with_name("run.js")
+        link.symlink_to(target)
+        link.chmod(0o700)
+        entry["files"][".bin/run.js"] = {"kind": "bin-link", "length": len(target), "allowedBinLinkTarget": target}
+        entry["installedTreeDigest"] = inv.digest(encoded(entry["files"]))
+        self.assertEqual(self.check(), self.expected)
+        link.unlink()
+        link.symlink_to("../@scope/tool/old/run.js")
+        link.chmod(0o755)
+        with self.assertRaisesRegex(ValueError, "Unexpected bin link"):
+            self.check()
+
     def test_sibling_bin_winners(self):
         link = self.bin.with_name("tool")
         for name in ("first", "second"):
@@ -269,6 +343,43 @@ class InventoryTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Archive digest mismatch"):
             self.check()
 
+    def test_root_lock_selection(self):
+        hidden = self.root / "node_modules/.package-lock.json"
+        hidden.write_bytes(encoded({"lockfileVersion": 3, "packages": {}}))
+        shrinkwrap = self.root / "npm-shrinkwrap.json"
+
+        def selected():
+            return npm_reference("""
+                const Shrinkwrap = load('@npmcli/arborist/lib/shrinkwrap.js');
+                return (await Shrinkwrap.load({path: input})).filename;
+            """, str(self.root))
+
+        self.assertEqual(selected(), str(self.lockfile))
+        self.assertEqual(self.check(), self.expected)
+        for name in (shrinkwrap, self.root / "NPM-SHRINKWRAP.JSON"):
+            name.write_bytes(hidden.read_bytes())
+            if shrinkwrap.exists():
+                self.assertEqual(selected(), str(shrinkwrap))
+                with self.assertRaisesRegex(ValueError, "Competing root"):
+                    self.check()
+            else:
+                self.assertEqual(selected(), str(self.lockfile))
+                self.assertEqual(self.check(), self.expected)
+            name.unlink()
+        for target in (self.lockfile, hidden, self.root / "missing", shrinkwrap):
+            shrinkwrap.symlink_to(target)
+            with self.subTest(target=target), self.assertRaisesRegex(ValueError, "Competing root"):
+                self.check()
+            shrinkwrap.unlink()
+        shrinkwrap.hardlink_to(self.lockfile)
+        with self.assertRaisesRegex(ValueError, "Competing root"):
+            self.check()
+        shrinkwrap.unlink()
+        hidden.unlink()
+        hidden.symlink_to(self.lockfile)
+        with self.assertRaisesRegex(ValueError, "Unexpected bin link"):
+            self.check()
+
     def test_lock_and_paths(self):
         self.lock[inv.CORE]["version"] = "0.0.1"
         self.lockfile.write_bytes(encoded({"lockfileVersion": 3, "packages": self.lock}))
@@ -315,6 +426,10 @@ class InventoryTest(unittest.TestCase):
               patch.object(inv, "dependencies", return_value=(vendored, report))):
             inv.main()
             self.assertEqual(json.loads(output.getvalue()), self.expected)
+            self.bin.chmod(0o641)
+            with self.assertRaisesRegex(ValueError, "Non-executable installed bin"):
+                inv.main()
+            self.bin.chmod(0o700)
             (extra / "unbound.tgz").touch()
             with self.assertRaisesRegex(ValueError, "archive set differs"):
                 inv.main()
@@ -434,6 +549,67 @@ class InventoryTest(unittest.TestCase):
         self.refresh_inputs()
         with self.assertRaisesRegex(ValueError, "Dependency declaration mismatch"):
             self.check()
+
+    def test_installed_peer_shadow(self):
+        adapter = "node_modules/adapter"
+        local = adapter + "/node_modules/typescript"
+        self.app["dependencies"] = {"adapter": "1.0.0"}
+        self.add(local, "5.0.0")
+        for optional in (False, True):
+            declarations = {"dependencies": {}, "peerDependencies": {"typescript": "^5"},
+                            "peerDependenciesMeta": {"typescript": {"optional": optional}}}
+            self.add(adapter, "1.0.0", {"typescript": local}, declarations=declarations)
+            self.lock[adapter].update(declarations)
+            self.refresh_inputs()
+            with self.subTest(optional=optional), self.assertRaisesRegex(ValueError, "PEER LOCAL"):
+                self.check()
+            self.archives.pop(adapter).unlink()
+        declarations["optionalDependencies"] = {"typescript": "^5"}
+        self.add(adapter, "1.0.0", {"typescript": local}, declarations=declarations)
+        self.lock[adapter].update(declarations)
+        self.refresh_inputs()
+        self.assertEqual(self.check(), self.expected)
+
+    def test_peer_placement_against_arborist(self):
+        fields = ("peerDependencies", "dependencies", "optionalDependencies", "devDependencies")
+        cases = []
+        for mask in range(1, 16):
+            manifest = {field: {"item": f"^{i + 1}"} for i, field in enumerate(fields) if mask & (1 << i)}
+            for optional in range(2 if mask & 1 else 1):
+                if optional:
+                    manifest = {**manifest, "peerDependenciesMeta": {"item": {"optional": True}}}
+                for path, placements in (("", ("absent", "local")), (inv.CORE, ("absent", "local", "ancestor", "both"))):
+                    cases.extend((path, manifest, placement) for placement in placements)
+        oracle = npm_reference("""
+            const {Node} = load('@npmcli/arborist');
+            const Shrinkwrap = load('@npmcli/arborist/lib/shrinkwrap.js');
+            return input.map(([path, pkg, placement]) => {
+                const root = new Node({path: '/fixture', pkg: path ? {} : pkg});
+                const from = path ? new Node({parent: root, name: '@frontspan/core', pkg}) : root;
+                const add = parent => new Node({parent, name: 'item', pkg: {version: '1.0.0'}});
+                if (['ancestor', 'both'].includes(placement)) add(root);
+                if (['local', 'both'].includes(placement)) add(from);
+                const edge = from.edgesOut.get('item');
+                return [Shrinkwrap.metaFromNode(from, root.path), edge?.spec, edge?.to?.location, edge?.error];
+            });
+        """, cases)
+        for (path, manifest, placement), (meta, spec, target, error) in zip(cases, oracle, strict=True):
+            paths = set()
+            if placement in ("local", "both"):
+                paths.add(f"{path}/node_modules/item".lstrip("/"))
+            if placement in ("ancestor", "both"):
+                paths.add("node_modules/item")
+            locked = {path: meta, **{p: {"version": "1.0.0"} for p in paths}}
+            checks = []
+            with self.subTest(path=path, manifest=manifest, placement=placement):
+                if error in ("MISSING", "PEER LOCAL"):
+                    with self.assertRaisesRegex(ValueError, "Missing dependency" if error == "MISSING" else error):
+                        inv.edges(path, manifest, paths, locked, checks)
+                else:
+                    # Range validity is checked separately; compare the exact winning spec here.
+                    result = inv.edges(path, manifest, paths, locked, checks)
+                    self.assertEqual(result, {"item": target} if target else {})
+                    self.assertEqual([check[0] for check in checks], [spec] if spec else [])
 
     def test_effective_edge_precedence(self):
         # Pinned npm Arborist edgesOut, from lowest to highest priority.
