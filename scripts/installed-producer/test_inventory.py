@@ -5,6 +5,7 @@ import hashlib
 import io
 import json
 import os
+import subprocess
 import tarfile
 import sys
 import tempfile
@@ -57,13 +58,15 @@ class InventoryTest(unittest.TestCase):
                          "carrierEntryDigest": inv.digest(b"fixture"),
                          "nodeVersion": self.tools[0], "npmVersion": self.tools[1], "entries": self.entries}
 
-    def add(self, path, version, edges=None, declarations=None, extra_files=None):
+    def add(self, path, version, edges=None, declarations=None, extra_files=None, conventional=True):
         name = path.rsplit("node_modules/", 1)[1]
         manifest = {"name": name, "version": version, "license": "MIT",
                     "dependencies": {k: self.entries[v]["version"] for k, v in (edges or {}).items()}}
         if declarations:
             manifest.update(declarations)
         content = {"LICENSE": b"fixture license", "NOTICE": b"fixture notice"}
+        if not conventional:
+            del content["LICENSE"]
         content.update(extra_files or {})
         if path == inv.HTTP:
             del content["NOTICE"]
@@ -151,7 +154,7 @@ class InventoryTest(unittest.TestCase):
         core = self.root / inv.CORE
         core.rename(self.base / "other")
         core.symlink_to(self.base / "other")
-        with self.assertRaisesRegex(ValueError, "physical regular file"):
+        with self.assertRaisesRegex(ValueError, "Physical resolution mismatch"):
             self.check()
 
     def test_bin(self):
@@ -166,6 +169,95 @@ class InventoryTest(unittest.TestCase):
         self.bin.symlink_to("../@frontspan/cli/./bin/frontspan.mjs")
         with self.assertRaisesRegex(ValueError, "Unexpected bin link"):
             self.check()
+
+    def add_command(self, name, command):
+        path = f"node_modules/{name}"
+        self.app["devDependencies"][name] = "1.0.0"
+        self.add(path, "1.0.0", declarations={"bin": {command: "./run.js"}},
+                 extra_files={"run.js": name.encode(), "other.js": name.encode()})
+        self.refresh_inputs()
+        return self.root / path / "run.js"
+
+    def test_sibling_bin_winners(self):
+        link = self.bin.with_name("tool")
+        for name in ("first", "second"):
+            self.add_command(name, "tool")
+        for name in ("first", "second"):
+            target = f"../{name}/run.js"
+            link.symlink_to(target)
+            link.chmod(0o755)
+            entry = self.entries[f"node_modules/{name}"]
+            with self.subTest(winner=name), patch.dict(entry), patch.dict(entry["files"]):
+                entry["files"][".bin/tool"] = {"kind": "bin-link", "length": len(target),
+                                               "allowedBinLinkTarget": target}
+                entry["installedTreeDigest"] = inv.digest(encoded(entry["files"]))
+                self.assertEqual(self.check(), self.expected)
+                link.unlink()
+                link.symlink_to("../second/run.js" if name == "first" else "../first/run.js")
+                link.chmod(0o755)
+                with self.assertRaisesRegex(ValueError, "inventory differs"):
+                    self.check()
+                link.unlink()
+
+    def test_sibling_bin_refusals(self):
+        script = self.add_command("first", "tool")
+        self.add_command("second", "tool")
+        link = self.bin.with_name("tool")
+        with self.assertRaisesRegex(ValueError, "Missing installed member"):
+            self.check()
+        for target in ("../first/other.js", "../first/missing", "../third/run.js", "../@frontspan/cli/bin/frontspan.mjs",
+                       "../../package.json", "../second/../first/run.js", str(script)):
+            link.symlink_to(target)
+            with self.subTest(target=target), self.assertRaisesRegex(ValueError, "Unexpected bin link"):
+                self.check()
+            link.unlink()
+        link.symlink_to("../first/run.js")
+        script.chmod(0o755)
+        script.write_bytes(b"other")
+        with self.assertRaisesRegex(ValueError, "Installed bytes differ"):
+            self.check()
+        script.unlink()
+        with self.assertRaises(FileNotFoundError):
+            self.check()
+        script.symlink_to("other.js")
+        with self.assertRaisesRegex(ValueError, "physical regular file"):
+            self.check()
+
+    def test_frontspan_must_win(self):
+        self.add_command("other", "frontspan").chmod(0o755)
+        self.assertEqual(self.check(), self.expected)
+        self.bin.unlink()
+        self.bin.symlink_to("../other/run.js")
+        with self.assertRaisesRegex(ValueError, "Wrong frontspan bin"):
+            self.check()
+
+    def test_explicit_license_inventory(self):
+        for name, key, conventional in (("one", "COPYRIGHT", True), ("two", "legal/Terms of Use", False)):
+            path = f"node_modules/{name}"
+            self.app["devDependencies"][name] = "1.0.0"
+            self.add(path, "1.0.0", declarations={"license": "SEE LICENSE IN " + key},
+                     extra_files={key: b"rights", "THIRD-PARTY.txt": b"credits"}, conventional=conventional)
+            self.refresh_inputs()
+            notices = self.entries[path]["licenseAndNoticeDigests"]
+            notices["THIRD-PARTY.txt"] = inv.digest(b"credits")
+            with self.assertRaisesRegex(ValueError, "inventory differs"):
+                self.check()
+            notices[key] = inv.digest(b"rights")
+            self.assertEqual(self.check(), self.expected)
+            installed = self.root / path / key
+            installed.write_bytes(b"edited")
+            with self.assertRaisesRegex(ValueError, "Installed bytes differ"):
+                self.check()
+            installed.write_bytes(b"rights")
+
+    def test_explicit_license_refusals(self):
+        for key in ("", "MISSING", "copyright", "../COPYRIGHT", "./COPYRIGHT", "legal//COPYRIGHT",
+                    "/COPYRIGHT", "C:/COPYRIGHT", "legal\\COPYRIGHT", "COPYRIGHT ", "COPYRIGHT\n", "EMPTY"):
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "Invalid license reference"):
+                inv.check_license("pkg", "SEE LICENSE IN " + key,
+                                  {"LICENSE": b"fallback", "COPYRIGHT": b"rights", "EMPTY": b""}, {"LICENSE": ""})
+        with self.assertRaisesRegex(ValueError, "Invalid license reference"):
+            inv.check_license("pkg", "SEE LICENCE IN COPYRIGHT", {"COPYRIGHT": b"a", "Copyright": b"b"}, {})
 
     def test_same_version_archive_drift(self):
         archive = self.archives[inv.CLI]
@@ -427,6 +519,73 @@ class InventoryTest(unittest.TestCase):
 
     def test_embedded_unrelated_package(self):
         self.assert_embedded_package_refused("unrelated")
+
+    def assert_node_resolves(self, source, name, target):
+        # Resolve a manifest only; do not execute any installed package code.
+        result = subprocess.check_output([
+            "node", "--no-global-search-paths", "-p", "require.resolve(process.argv[1] + '/package.json')", name,
+        ], cwd=self.root / source, text=True).strip()
+        self.assertTrue((self.root / target / "package.json").samefile(result))
+
+    def test_runtime_case_variants(self):
+        for name in ("ZOD", "@frontspan/HTTP"):
+            path = "node_modules/" + name
+            self.add(path, "1.0.0")
+            self.app["devDependencies"][name] = "1.0.0"
+            self.refresh_inputs()
+            if (self.root / path.lower()).exists():
+                self.assert_node_resolves("", name.lower(), path)
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "Wrong runtime graph"):
+                self.check()
+            self.archives.pop(path).unlink()
+            del self.app["devDependencies"][name], self.lock[path], self.entries[path]
+
+    def test_physical_nearest_case_variant(self):
+        parent = "node_modules/parent"
+        near = parent + "/node_modules/TypeScript"
+        self.app["devDependencies"]["parent"] = "1.0.0"
+        self.add(near, "5.0.0")
+        self.add(parent, "1.0.0", {"typescript": near})
+        self.refresh_inputs()
+        if not (self.root / near.lower()).exists():
+            self.assert_node_resolves(parent, "typescript", "node_modules/typescript")
+            with self.assertRaisesRegex(ValueError, "Physical resolution mismatch"):
+                self.check()
+            return
+        self.assert_node_resolves(parent, "typescript", near)
+        self.assertEqual(self.check(), self.expected)
+        self.entries[parent]["dependencies"]["typescript"] = "node_modules/typescript"
+        with self.assertRaisesRegex(ValueError, "inventory differs"):
+            self.check()
+        del self.archives[near], self.entries[near], self.lock[near]
+        self.refresh_inputs()
+        with self.assertRaisesRegex(ValueError, "Physical resolution mismatch"):
+            self.check()
+
+    def test_scoped_case_variant_preserves_raw_identity(self):
+        path = "node_modules/@tools/Builder"
+        self.add(path, "1.0.0")
+        self.app["devDependencies"]["@tools/builder"] = "1.0.0"
+        self.refresh_inputs()
+        if not (self.root / path.lower()).exists():
+            with self.assertRaisesRegex(ValueError, "Physical resolution mismatch"):
+                self.check()
+            return
+        self.assert_node_resolves("", "@tools/builder", path)
+        self.assertEqual(self.check(), self.expected)
+        self.lock[path]["name"] = "@tools/builder"
+        self.refresh_inputs()
+        with self.assertRaisesRegex(ValueError, "Package identity mismatch"):
+            self.check()
+
+    def test_case_ambiguity(self):
+        self.app["devDependencies"]["TypeScript"] = "5.0.0"
+        self.refresh_inputs()
+        with self.assertRaisesRegex(ValueError, "Ambiguous dependency declarations"):
+            self.check()
+        self.archives["node_modules/TypeScript"] = self.archives["node_modules/typescript"]
+        with self.assertRaisesRegex(ValueError, "Ambiguous installed packages"):
+            self.check()
 
     def test_baseline_forbids_nested_runtime_identities(self):
         for name in ("@frontspan/http", "zod"):
