@@ -913,6 +913,131 @@ test.for(["missing", "moved", "replaced"])(
   },
 );
 
+async function caseRename(directory, name, alias) {
+  const original = join(directory, name);
+  const renamed = join(directory, alias);
+  const { dev, ino, birthtimeNs } = await stat(original);
+  await rename(original, renamed);
+  const names = await readdir(directory);
+  expect(names).toContain(alias);
+  expect(names).not.toContain(name);
+  const identity = { dev, ino, birthtimeNs };
+  expect(await stat(renamed)).toMatchObject(identity);
+  // Exercise actual alias lookup on the supported case-insensitive Mac volume.
+  if (process.platform === "darwin")
+    expect(await stat(original)).toMatchObject(identity);
+  return identity;
+}
+
+test.for(
+  ["config", "sync", "first-generation", "transition"].flatMap((kind) =>
+    ["RECOVER", "recover", "absent"].map((suffix) => [kind, suffix]),
+  ),
+)("guard identity: %s after release, %s", async ([kind, suffix], ctx) => {
+  const f = await setup(ctx);
+  const { writers, receipts } = await competingWriters(f);
+  // Discard leaves the exact approved baseline in place for a new transition.
+  // Config and Sync exercise the original committed-cleanup counterexample.
+  f.crash(kind === "transition" ? "ready" : "published");
+  const p = await f.preview();
+  const { id } = await f.receipt();
+  const name = `${id}.recover`;
+  const guard = f.at(`${store}/${id}.${suffix}`);
+  let identity;
+  if (suffix === "absent") {
+    await f.recover(p);
+    await f.clean();
+  } else {
+    f.crash("removed:project.lock", p);
+    await rename(f.reservation, f.reservation + ".saved");
+    if (suffix === "RECOVER")
+      identity = await caseRename(f.at(store), name, `${id}.${suffix}`);
+    else {
+      const { dev, ino, birthtimeNs } = await stat(guard);
+      identity = { dev, ino, birthtimeNs };
+    }
+    expect((await stat(guard)).isDirectory()).toBe(true);
+  }
+  await absent(f.at(mutex));
+  await absent(f.reservation);
+  let apply = writers[0];
+  if (kind === "sync") {
+    const receipt = await sync.prepareSyncTransaction(
+      f.root,
+      [
+        {
+          file: lock,
+          beforeDigest: hash(f.subject.candidateLock),
+          after: f.files[lock],
+        },
+      ],
+      () => true,
+    );
+    apply = () => sync.applySyncTransaction(f.root, receipt);
+  } else if (kind === "first-generation") {
+    // Recreate the prepared receipt's vacant target set, not a stale plan.
+    for (const file of [index, barrel, schemas, service, types, lock])
+      await unlink(f.at(file));
+    apply = writers[2];
+  } else if (kind === "transition") apply = f.apply;
+  const preview = () =>
+    tx.preview(f.root, (req) => ({ ...f.capture(req), approval: null }));
+  if (suffix === "absent") {
+    if (kind === "transition") expect(await preview()).toBe(f.approved);
+    expect(await apply()).toEqual({ status: "applied" });
+    if (kind === "config")
+      expect(await contents(f.at("frontspan.config.json"))).toBe("{ }\n");
+    else if (kind === "transition") await f.verify(5);
+    else expect(await contents(f.at(lock))).toBe(f.files[lock]);
+    await f.clean();
+    return;
+  }
+  const blocked = (attempt) => unchangedEvidence(f.root, () => busy(attempt()));
+  await blocked(apply);
+  if (kind === "transition") {
+    await blocked(preview);
+    await blocked(f.preview);
+    await blocked(() => f.recover(p));
+  } else {
+    const i = ["config", "sync", "first-generation"].indexOf(kind);
+    const inspect = [
+      config.previewTransactionRecovery,
+      sync.previewSyncTransactionRecovery,
+      sync.previewFirstGenerationTransactionRecovery,
+    ][i];
+    await blocked(() => inspect(f.root, receipts[i]));
+    await blocked(writers[i + 3]);
+    if (kind === "first-generation")
+      await blocked(() => sync.observeFirstGenerationWriter(f.root));
+  }
+  expect(await stat(guard)).toMatchObject(identity);
+});
+
+test.for(["admission", "recovery"])(
+  "guard identity: external %s alias",
+  async (kind, ctx) => {
+    const f = await setup(ctx);
+    f.crash("ready");
+    const p = await f.preview();
+    let name = "recovery";
+    if (kind === "admission") {
+      f.crash("admitted", p);
+      name = (await readdir(f.reservation)).find((entry) =>
+        entry.endsWith(".recover"),
+      );
+    } else
+      await writeFile(f.external(name), "uncertain", {
+        flag: "wx",
+        mode: 0o600,
+      });
+    await caseRename(f.reservation, name, name.toUpperCase());
+    await unchangedEvidence(f.root, async () => {
+      await busy(f.preview());
+      await busy(f.recover(p));
+    });
+  },
+);
+
 test("delayed contender cannot publish a guard after successful retirement", async (ctx) => {
   const f = await setup(ctx);
   f.crash("published");

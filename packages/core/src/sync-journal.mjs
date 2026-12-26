@@ -922,9 +922,11 @@ function previewRecovery(root, receipt, kind) {
   return redact(async () => {
     const r = credential(receipt, kind),
       c = await context(root);
+    await c.requireNoGuards();
     check(!(await inspect(c, guard(r.id))), "TX_BUSY");
     const { action, stateDigest } = await recovery(c, r);
     check(!(await inspect(c, guard(r.id))), "TX_BUSY");
+    await c.requireNoGuards();
     return { action, stateDigest };
   });
 }
@@ -1078,8 +1080,10 @@ export async function validateFirstGenerationStoreListing(entries, state) {
     hasIgnore = false,
     pendingManual = false;
   for await (const entry of entries) {
-    if (state === "transition")
-      check(!entry.name.endsWith(".recover"), "TX_BUSY");
+    // Legacy first-generation treats unknown regular files as manual evidence,
+    // but a retained recovery directory excludes every writer.
+    if (state === "transition" || !entry.isFile())
+      check(!fold(entry.name).endsWith(".recover"), "TX_BUSY");
     if (entry.name === "project.lock") {
       check(state === "locked", "TX_BUSY");
       check(!hasLock && entry.isFile(), "TX_MANUAL");

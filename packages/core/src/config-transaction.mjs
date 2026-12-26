@@ -72,6 +72,19 @@ const location = (c, path) => join(c.root, path);
 const scratch = (id) => `${store}/${id}.stage`;
 const guard = (id) => `${store}/${id}.recover`;
 
+// Fold only for exclusion. Never use an alias to authenticate or remove a claim.
+const fold = (s) =>
+  s.normalize("NFC").toUpperCase().toLowerCase().normalize("NFC");
+async function requireAbsent(path) {
+  try {
+    await stat(path);
+  } catch (error) {
+    if (error.code === "ENOENT") return;
+    throw error;
+  }
+  throw new TransactionError("TX_BUSY");
+}
+
 async function context(projectRoot) {
   check(
     typeof projectRoot === "string" &&
@@ -96,20 +109,31 @@ async function context(projectRoot) {
     binding: hash(JSON.stringify([root, ...physical])),
     reservation,
     async requireUnreserved() {
-      try {
-        await stat(reservation);
-        throw new TransactionError("TX_BUSY");
-      } catch (error) {
-        if (error.code !== "ENOENT") throw error;
-      }
+      await requireAbsent(reservation);
       // Recovery guards can outlive both the mutex and external custody.
       // Check before storage creation and again under the apply mutex.
-      const directory = await inspect(this, store);
+      await this.requireNoGuards();
+    },
+    async requireNoGuards(relative = store, includeRecovery = false) {
+      const directory = await inspect(this, relative);
       if (!directory) return;
+      const path = location(this, relative);
+      if (includeRecovery) await requireAbsent(join(path, "recovery"));
       let count = 0;
-      for await (const entry of await opendir(location(this, store)))
-        check(++count <= 1024 && !entry.name.endsWith(".recover"), "TX_BUSY");
-      const end = await inspect(this, store);
+      for await (const entry of await opendir(path)) {
+        const name = fold(entry.name);
+        check(
+          ++count <= 1024 &&
+            !name.endsWith(".recover") &&
+            (!includeRecovery || name !== "recovery"),
+          "TX_BUSY",
+        );
+        // Native lookup can recognize aliases beyond portable Unicode folding.
+        // Probe the reserved spelling without following the final component.
+        const stem = name.split(".", 1)[0];
+        if (uuid(stem)) await requireAbsent(join(path, `${stem}.recover`));
+      }
+      const end = await inspect(this, relative);
       check(
         end && same(directory, end) && directory.ctimeNs === end.ctimeNs,
         "TX_BUSY",
@@ -575,8 +599,10 @@ export function previewTransactionRecovery(projectRoot, receipt) {
   return redact(async () => {
     const r = credential(receipt),
       c = await context(projectRoot);
+    await c.requireNoGuards();
     check(!(await inspect(c, guard(r.id))), "TX_BUSY");
     const { action, stateDigest } = await planRecovery(c, r);
+    await c.requireNoGuards();
     return { action, stateDigest };
   });
 }

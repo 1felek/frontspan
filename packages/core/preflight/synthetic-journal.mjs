@@ -2,7 +2,7 @@
 // authenticated phase lines and staged operations, never Sync apply admission.
 import { Buffer } from "node:buffer";
 import { randomUUID } from "node:crypto";
-import { opendir, rename, rmdir, unlink } from "node:fs/promises";
+import { rename, rmdir, unlink } from "node:fs/promises";
 import { basename } from "node:path";
 import process from "node:process";
 import {
@@ -172,22 +172,13 @@ export async function decodeTransition(c, r) {
   return record;
 }
 
-async function checkGuards(path) {
-  let n = 0;
-  for await (const entry of await opendir(path))
-    check(
-      ++n <= 1024 &&
-        entry.name !== "recovery" &&
-        !entry.name.endsWith(".recover"),
-      "TX_BUSY",
-    );
-}
 export async function noGuard(c) {
-  if (await inspect(c, store)) await checkGuards(location(c, store));
-  const directory = await inspect(c.home, basename(c.reservation));
+  await c.requireNoGuards(store, true);
+  const name = basename(c.reservation);
+  const directory = await inspect(c.home, name);
   if (directory) {
     privateDir(directory);
-    await checkGuards(c.reservation);
+    await c.home.requireNoGuards(name, true);
   }
 }
 
