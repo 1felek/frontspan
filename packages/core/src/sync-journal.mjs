@@ -331,7 +331,7 @@ function unseal(r, label, line) {
 function commitment(kind, proof, root, planDigest) {
   return kind === sync
     ? hash(proof)
-    : hash(JSON.stringify([first, 1, root, planDigest, proof]));
+    : hash(JSON.stringify([kind, 1, root, planDigest, proof]));
 }
 async function journal(c, r) {
   check(await inspect(c, lock), "TX_MANUAL");
@@ -761,7 +761,7 @@ async function mutate(c, record, i, undoing) {
     await checkedPrivate(c, imagePath, e, e.before, e.old);
 }
 
-async function cleanupAndRelease(c, r, record) {
+async function cleanupWorkspace(c, r, record) {
   const { cleanup } = await scan(c, record);
   if (
     record.ready?.workspace &&
@@ -777,6 +777,10 @@ async function cleanupAndRelease(c, r, record) {
     await rmdir(location(c, work(r)));
     await syncDir(c, store);
   }
+}
+
+async function cleanupAndRelease(c, r, record) {
+  await cleanupWorkspace(c, r, record);
   await release(c, r, record);
 }
 
@@ -799,6 +803,7 @@ function applyTransaction(root, receipt, kind, onSafeAbort) {
     try {
       if (kind === first) {
         try {
+          await c.requireUnreserved();
           await idleWriter(c);
         } catch (error) {
           // The read-only guard refused before storage or lock creation was
@@ -806,7 +811,7 @@ function applyTransaction(root, receipt, kind, onSafeAbort) {
           onSafeAbort?.();
           throw error;
         }
-      }
+      } else await c.requireUnreserved();
       const existingStore = await inspect(c, store);
       if (existingStore) await requireRootMount(c, store, existingStore);
       const cache = await inspect(c, ".cache");
@@ -829,6 +834,7 @@ function applyTransaction(root, receipt, kind, onSafeAbort) {
       const files = kind === first ? record.j.entries.map((e) => e.file) : null;
       const generatedRoot = files && validateFirstPaths(files);
       try {
+        await c.requireUnreserved();
         if (files) {
           await observeTargets(c, generatedRoot, files, 0);
           await checkLockedFirstWriter(c, r, record);
@@ -930,6 +936,7 @@ function recoverTransaction(root, receipt, expectedStateDigest, kind) {
     const r = credential(receipt, kind),
       c = await context(root),
       claim = guard(r.id);
+    await c.requireUnreserved();
     check(!(await inspect(c, claim)), "TX_BUSY");
     check(
       (await recovery(c, r)).stateDigest === expectedStateDigest,

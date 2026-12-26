@@ -42,9 +42,11 @@ test("clean Core emission excludes the private runtime preflight from carrier in
   const dist = join(consumer, "node_modules", "@frontspan", "core", "dist");
   const files = readdirSync(dist, { recursive: true });
   expect(files).toContain("sync-journal.mjs");
-  expect(files.filter((file) => file.includes("runtime-preflight"))).toEqual(
-    [],
-  );
+  expect(
+    files.filter((file) =>
+      /runtime-preflight|synthetic|runtime-transition/u.test(file),
+    ),
+  ).toEqual([]);
 });
 
 test("Node ESM consumers get strict JSON only from the dedicated subpath", () => {

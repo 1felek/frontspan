@@ -84,7 +84,7 @@ function operation(
   return Object.freeze({ path, action, beforeDigest, afterDigest });
 }
 
-function planOperations(
+export function planOperations(
   baseline: string,
   candidate: string,
   artifacts: Readonly<Record<string, string>>,

@@ -82,12 +82,27 @@ async function context(projectRoot) {
   const root = await realpath(requested);
   const s = await stat(root);
   check(s.isDirectory());
+  const physical = [s.dev, s.ino, s.birthtimeNs].map(String);
+  // A foreign reservation can outlive the in-tree mutex at either end of
+  // an interrupted writer. Never open, follow, or remove it from a legacy path.
+  const reservation = join(
+    dirname(root),
+    `.frontspan-${hash(JSON.stringify(physical)).slice(7)}`,
+  );
   return {
     root,
     stat: s,
-    binding: hash(
-      JSON.stringify([root, ...[s.dev, s.ino, s.birthtimeNs].map(String)]),
-    ),
+    binding: hash(JSON.stringify([root, ...physical])),
+    reservation,
+    async requireUnreserved() {
+      try {
+        await stat(reservation);
+      } catch (error) {
+        if (error.code === "ENOENT") return;
+        throw error;
+      }
+      throw new TransactionError("TX_BUSY");
+    },
   };
 }
 // Re-walk even private paths before each operation; do not follow a replaced
@@ -460,10 +475,12 @@ export function applyTransaction(
     check(c.binding === j.root);
     active.add(j.id);
     try {
+      await c.requireUnreserved();
       await storage(c);
       await create(c, lock, encode(j), 0o600);
       let started = false;
       try {
+        await c.requireUnreserved();
         let valid;
         try {
           valid = await revalidate();
@@ -563,6 +580,7 @@ export function recoverTransaction(projectRoot, receipt, expectedStateDigest) {
     const r = credential(receipt),
       c = await context(projectRoot);
     const claim = guard(r.id);
+    await c.requireUnreserved();
     await planRecovery(c, r); // no filesystem mutation on invalid evidence or divergence
     try {
       await mkdir(location(c, claim), { mode: 0o700 });
