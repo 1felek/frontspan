@@ -8,6 +8,19 @@ async function* listing(...entries) {
   yield* entries;
 }
 
+test.each([
+  ["foreign.sync", "pending.recover"],
+  ["pending.recover", "foreign.sync"],
+])("only transition prioritizes a recovery guard: %s then %s", async (a, b) => {
+  for (const state of ["transition", "idle", "locked"]) {
+    await expect(
+      validateFirstGenerationStoreListing(listing(entry(a), entry(b)), state),
+    ).rejects.toMatchObject({
+      code: state === "transition" ? "TX_BUSY" : "TX_MANUAL",
+    });
+  }
+});
+
 test("the idle shape permits an empty store or its ignore marker, never a mutex", async () => {
   await expect(
     validateFirstGenerationStoreListing(listing(), "idle"),

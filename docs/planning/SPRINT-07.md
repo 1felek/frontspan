@@ -8,6 +8,10 @@ Offline writes require historical exact-input acceptance, separate exact-plan ap
 
 Prove one synthetic, anonymous, read-only HTTPS GET with a single declared JSON 200 response in a real browser against a running production build of an existing external Next.js App Router app. Use physically installed private packages, generated services and mandatory validators. Keep Core, OpenAPI, Codegen, Sync and shared Fetch framework-independent. The [Sprint 6 exit](../testing/SPRINT-06-EXIT.md) establishes types-only adoption; [HTTP preparation](../testing/SPRINT-06-HTTP-PREP.md) establishes neither runtime authority nor a live call.
 
+## Accepted experimental specification — not sprint credit
+
+S7-00 #125 tracks **one** dedicated item, [S7-LAB #140](https://github.com/1felek/frontspan/issues/140). See the [Option B architecture, issue mapping and gated checklist](../decisions/ADR-017-018-019-020-sprint-07-lab.md). The specification landed in [#139](https://github.com/1felek/frontspan/pull/139). Only read-only capability discovery is authorized, not implementation, staging, installation or execution. Keep the landed S7-01 and S7-02 milestones, prior evidence and the entire operational sequence below. Lab results cannot satisfy S7-03 through S7-07 or close any issue. A reduced exit would need a separate explicit maintainer decision; the roadmap is unchanged.
+
 ## Sequence and evidence
 
 - **S7-00 · Coordinator · [#125](https://github.com/1felek/frontspan/issues/125).** Allocate isolated branches and worktrees, agree handoffs and record blockers. Use the [issue workflow](ISSUE-WORKFLOW.md) and [review policy](AUTONOMOUS-DEVELOPMENT.md). Require current base/head, applicable native CI, independent exact-head review, separate sensitive approvals and landed verification. Recheck changed candidates. Prior Codex exceptions do not transfer.

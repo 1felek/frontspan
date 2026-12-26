@@ -3,6 +3,7 @@ import {
   copyFileSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -35,6 +36,15 @@ beforeAll(() => {
 
 afterAll(() => {
   if (consumer) rmSync(consumer, { force: true, recursive: true });
+});
+
+test("clean Core emission excludes the private runtime preflight from carrier inputs", () => {
+  const dist = join(consumer, "node_modules", "@frontspan", "core", "dist");
+  const files = readdirSync(dist, { recursive: true });
+  expect(files).toContain("sync-journal.mjs");
+  expect(files.filter((file) => file.includes("runtime-preflight"))).toEqual(
+    [],
+  );
 });
 
 test("Node ESM consumers get strict JSON only from the dedicated subpath", () => {
