@@ -21,6 +21,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { normalize } from "../../src/normalize/index.js";
 import { importSwaggerOffline } from "../../src/resolve/index.js";
 import { select } from "../../src/select/index.js";
+import { selectRuntimeSwagger } from "../../preflight/runtime.js";
 import { expectCatalogSelection } from "./catalog-golden.js";
 
 const corpus = fileURLToPath(
@@ -256,7 +257,73 @@ test.skipIf(ready)(
   },
 );
 
+const pilot = new URL(
+  "../../../../scripts/first-generation-local/fixture/frontspan/",
+  import.meta.url,
+);
+const widgetBytes = readFileSync(
+  new URL("contracts/widgets.swagger.json", pilot),
+);
+const widgetEndpoint = {
+  ...JSON.parse(readFileSync(new URL("endpoints/widgets/read.json", pilot))),
+  execution: { mode: "direct" },
+  policies: { validation: "strict", retries: 0 },
+};
+
+test("selects the explicit runtime root only through the pinned sandbox", () => {
+  // The Codegen integration driver supplies its isolated copy of these same
+  // synthetic bytes. Never take a pin, selection or worker from the environment.
+  const local = join(root, "contracts/widgets.swagger.json");
+  writeFileSync(local, widgetBytes);
+  const bridge = process.env.FRONTSPAN_A3_WIDGET_FILE;
+  const selected = selectRuntimeSwagger(
+    bridge ?? local,
+    digest(widgetBytes),
+    widgetEndpoint,
+  );
+  if (ready) {
+    expect(selected?.originalBasePath).toBe("/");
+    expect(selected.rawDigest).toBe(digest(widgetBytes));
+    expect(Object.keys(selected.selectedIR.endpoints)).toEqual([
+      "widgets.read",
+    ]);
+    expect(selected.selectedIR.endpoints["widgets.read"].execution).toEqual({
+      mode: "direct",
+    });
+  } else expect(selected).toBeUndefined();
+  if (bridge) log("A3_WIDGET " + JSON.stringify(selected ?? null));
+});
+
 describe.skipIf(!ready)("real production-import gate on macOS", () => {
+  test.each([undefined, null, "", "/v2", 42])(
+    "rejects an absent or invalid original basePath %j",
+    (basePath) => {
+      const file = join(root, "contracts/widgets.swagger.json");
+      const text = JSON.stringify({ ...JSON.parse(widgetBytes), basePath });
+      writeFileSync(file, text);
+      expect(
+        selectRuntimeSwagger(file, digest(text), widgetEndpoint),
+      ).toBeUndefined();
+    },
+  );
+  test("rejects raw substitution, duplicate root declarations and changed selection", () => {
+    const file = join(root, "contracts/widgets.swagger.json");
+    writeFileSync(file, widgetBytes);
+    expect(
+      selectRuntimeSwagger(file, digest("different"), widgetEndpoint),
+    ).toBeUndefined();
+    expect(
+      selectRuntimeSwagger(file, digest(widgetBytes), {
+        ...widgetEndpoint,
+        source: { method: "GET", path: "/unrelated" },
+      }),
+    ).toBeUndefined();
+    const duplicate = widgetBytes.toString().replace("{", '{"basePath":"/",');
+    writeFileSync(file, duplicate);
+    expect(
+      selectRuntimeSwagger(file, digest(duplicate), widgetEndpoint),
+    ).toBeUndefined();
+  });
   test(
     "replays equivalent Swagger JSON and YAML twice through config and selected IR",
     { timeout: 12_000 },
