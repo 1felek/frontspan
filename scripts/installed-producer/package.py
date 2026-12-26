@@ -6,6 +6,7 @@ import gzip
 import hashlib
 import io
 import json
+import os
 import re
 import tarfile
 from pathlib import Path, PurePosixPath
@@ -74,19 +75,42 @@ def require(condition, message):
         raise ValueError(message)
 
 
+def physical_bytes(path):
+    path = path.absolute()
+    require(path.resolve(strict=True) == path and path.is_file() and path.stat().st_nlink == 1,
+            f"Not a physical regular file: {path.name}")
+    return path.read_bytes()
+
+
+def parse_object(data):
+    def unique(pairs):
+        result = dict(pairs)
+        require(len(result) == len(pairs), "Duplicate JSON key")
+        return result
+
+    value = json.loads(data.decode("utf-8"), object_pairs_hook=unique,
+                       parse_constant=lambda _: require(False, "Invalid JSON number"))
+    require(isinstance(value, dict), "Expected JSON object")
+    return value
+
+
 def read_tar(data):
     """Read regular files without extracting paths or following archive links."""
-    files, seen = {}, set()
+    files, seen, directories = {}, set(), set()
     with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as archive:
         for member in archive:
             parts = member.name.split("/")
-            require(parts[0] == "package" and not {"", ".", ".."}.intersection(parts), "Invalid archive path")
+            require(parts[0] == "package" and "\\" not in member.name and not {"", ".", ".."}.intersection(parts), "Invalid archive path")
             require(member.name not in seen, f"Duplicate archive path: {member.name}")
             seen.add(member.name)
             if member.isdir():
+                directories.add(member.name)
                 continue
-            require(len(parts) > 1 and member.isfile(), f"Nonregular archive member: {member.name}")
+            require(len(parts) > 1 and member.type in (tarfile.REGTYPE, tarfile.AREGTYPE) and not member.sparse, f"Nonregular archive member: {member.name}")
             files["/".join(parts[1:])] = archive.extractfile(member).read()
+    if directories:
+        parents = {str(p) for key in files for p in (PurePosixPath("package") / key).parents}
+        require(directories <= parents, "Unexpected empty archive directory")
     return files
 
 
@@ -113,12 +137,12 @@ def dependencies(directory, fetch=False, pilot=False, standalone=False):
                 raw = response.read(16 * 1024**2 + 1)
             require(len(raw) <= 16 * 1024**2, f"Oversized registry response: {name}")
         else:
-            raw = local.read_bytes()
+            raw = physical_bytes(local)
         actual = "sha512-" + base64.b64encode(hashlib.sha512(raw).digest()).decode("ascii")
         require(actual == expected, f"Registry tarball integrity mismatch: {name}@{version}")
         archive_sha256 = sha256(raw)
         content = read_tar(raw)
-        manifest = json.loads(content["package.json"])
+        manifest = parse_object(content["package.json"])
         require((manifest["name"], manifest["version"]) == (name, version), f"Unexpected manifest: {name}")
         require(not any("node_modules" in PurePosixPath(path).parts for path in content), f"Unexpected bundled dependencies: {name}")
         licenses = {path: sha256(data) for path, data in content.items() if PurePosixPath(path).name.lower().startswith(("license", "licence", "copying", "notice"))}
@@ -269,12 +293,12 @@ def install_bytes(root, bin_links=None):
     for path in sorted(root.rglob("*")):
         relative = path.relative_to(root).as_posix()
         if path.is_symlink():
-            require(bin_links is not None and bin_links.get(relative) == path.readlink().as_posix(),
+            require(bin_links is not None and bin_links.get(relative) == os.readlink(path),
                     f"Unexpected symlink: {relative}")
             continue
         if not path.is_dir():
             require(path.is_file(), f"Nonregular installed member: {path.relative_to(root)}")
-            result[path.relative_to(root).as_posix()] = path.read_bytes()
+            result[relative] = path.read_bytes()
     return result
 
 
@@ -283,13 +307,26 @@ def compare(actual, expected, label):
     require(not changed, f"{label} byte inventory differs: {', '.join(changed[:12])}")
 
 
+def verify_http(files):
+    root = REPO / "packages/http"
+    members = ["package.json", "README.md"] + [
+        f"dist/{module}.{suffix}" for module in ("index", "request", "response") for suffix in ("js", "d.ts")
+    ]
+    expected = {name: physical_bytes(root / name) for name in members}
+    expected["LICENSE"] = physical_bytes(REPO / "LICENSE")
+    # pnpm 11 omits the final LF; keep the original bytes in the inventory.
+    if files.get("package.json") == expected["package.json"].removesuffix(b"\n"):
+        expected["package.json"] = files["package.json"]
+    compare(files, expected, "HTTP build to archive")
+
+
 def verify(args, vendored):
-    raw = args.archive.read_bytes()
+    raw = physical_bytes(args.archive)
     require(sha256(raw) == args.producer_sha256, "Producer archive SHA-256 mismatch")
     files = read_tar(raw)
     compare({key: data for key, data in files.items() if key.startswith("node_modules/")}, vendored, "Registry to bundled dependency")
     compare({key: data for key, data in files.items() if not key.startswith("node_modules/")}, own_files(args.pilot, args.standalone), "Build to archive")
-    core = args.core.read_bytes()
+    core = physical_bytes(args.core)
     require(sha256(core) == CORE_SHA256, "Core archive does not match the #105 handoff")
     if args.consumer:
         modules = args.consumer.absolute() / "node_modules"
@@ -298,18 +335,20 @@ def verify(args, vendored):
                 "Producer archive to installation")
         if args.standalone:
             bin_link = modules / ".bin/frontspan"
-            require(bin_link.is_symlink() and bin_link.readlink().as_posix() == f"../{LOCAL_NAME}/{LOCAL_BIN}"
-                    and bin_link.resolve() == modules / LOCAL_NAME / LOCAL_BIN, "Unexpected pnpm frontspan bin link")
+            require(bin_link.parent.resolve() == bin_link.parent and bin_link.is_symlink() and os.readlink(bin_link) == f"../{LOCAL_NAME}/{LOCAL_BIN}"
+                    and bin_link.resolve() == modules / LOCAL_NAME / LOCAL_BIN, "Unexpected frontspan bin link")
         compare(install_bytes(modules / "@frontspan/core"), read_tar(core), "Core archive to installation")
         if args.pilot or args.standalone:
-            bin_path = LOCAL_BIN if args.standalone else PILOT_BIN
-            require((modules / name / bin_path).stat().st_mode & 0o111, "Non-executable installed bin")
+            executable = bin_link if args.standalone else modules / name / PILOT_BIN
+            require(os.access(executable, os.X_OK, effective_ids=True), "Non-executable installed bin")
     return {path: {"bytes": len(files[path]), "sha256": sha256(files[path])} for path in OPENAPI_ASSETS}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="action", required=True)
+    http = sub.add_parser("verify-http")
+    http.add_argument("archive", type=Path)
     for action in ["fetch", "pack", "verify"]:
         command = sub.add_parser(action)
         command.add_argument("registry_archives", type=Path)
@@ -324,6 +363,11 @@ def main():
             command.add_argument("--producer-sha256", required=True)
             command.add_argument("--consumer", type=Path)
     args = parser.parse_args()
+    if args.action == "verify-http":
+        raw = physical_bytes(args.archive)
+        verify_http(read_tar(raw))
+        print(f"HTTP archive matches build: sha256:{sha256(raw)}")
+        return
     vendored, report = dependencies(args.registry_archives, fetch=args.action == "fetch", pilot=args.pilot, standalone=args.standalone)
     if args.action == "pack":
         path = args.destination / (LOCAL_ARCHIVE if args.standalone else PILOT_ARCHIVE if args.pilot else ARCHIVE)
