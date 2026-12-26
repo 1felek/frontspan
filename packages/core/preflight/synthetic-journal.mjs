@@ -195,7 +195,13 @@ export async function claimValue(c, s) {
   return [identity(await inspect(c, store)), identity(s)];
 }
 
-export async function verifyOwner(c, custody, record, owner) {
+export async function verifyOwner(
+  c,
+  custody,
+  record,
+  owner,
+  expected = owner?.expected,
+) {
   const { r, dir } = custody;
   const names = [".gitignore", "project.lock"];
   if (owner) {
@@ -209,8 +215,8 @@ export async function verifyOwner(c, custody, record, owner) {
   await checkSpelling(c, lock);
   const marker = await read(c, `${store}/.gitignore`, 2);
   check(marker.bytes.equals(Buffer.from("*\n")), "TX_MANUAL");
-  if (record.ready && (await inspect(c, work(r))))
-    names.push(`${r.id}.${kind}`);
+  const dirStat = await workspace(c, r, record.ready?.workspace ?? null, true);
+  if (dirStat) names.push(`${r.id}.${kind}`);
   await listing(c, store, names);
   await unchangedLock(c, r, record);
   const marks = new Map();
@@ -237,7 +243,17 @@ export async function verifyOwner(c, custody, record, owner) {
   if (owner)
     marks.set("recovery", await verifyMark(custody, "recovery", owner.pin));
   await listing(dir, ".", ["receipt", ...marks.keys()]);
-  return marks;
+  const storePin = [identity(await inspect(c, store)), fingerprint(marker.s)];
+  const workspacePin = dirStat ? fingerprint(dirStat) : null;
+  if (expected) {
+    check(
+      canonical(storePin) === canonical(expected.storePin) &&
+        workspacePin === expected.workspacePin &&
+        canonical([...marks]) === canonical([...expected.marks]),
+      "TX_MANUAL",
+    );
+  }
+  return { marks, storePin, workspacePin };
 }
 
 export async function inspectPrefix(c, record, rollingBack = 0) {
@@ -250,7 +266,23 @@ export async function inspectPrefix(c, record, rollingBack = 0) {
       expected.add(e.file);
   }
   await checkGeneratedTree(c, "src/generated", expected);
-  return result;
+  // The authenticated scan records each target followed by its extant slots.
+  // Keep those observations keyed by path across authorized rollback moves.
+  const times = Object.create(null);
+  let offset = 0;
+  for (const entry of record.j.entries) {
+    times[entry.file] = result.evidence[offset++];
+    for (const image of result.cleanup.values())
+      if (image.e === entry) times[image.path] = result.evidence[offset++];
+  }
+  return { ...result, times };
+}
+
+// Only our own removal of a verified slot may advance the directory stamp.
+export async function advanceWorkspace(c, record, owner) {
+  owner.expected.workspacePin = fingerprint(
+    await workspace(c, record.j, record.ready.workspace, false),
+  );
 }
 
 // Capture the exact live target set on both sides of the authenticated scan.
@@ -278,26 +310,23 @@ export async function closeTransaction(
   aborting = false,
 ) {
   const { r } = custody;
-  const marks = await verifyOwner(c, custody, record, owner);
-  const storeId = identity(await inspect(c, store));
-  const marker = fingerprint((await read(c, `${store}/.gitignore`, 2)).s);
+  const { marks, storePin, workspacePin } = await verifyOwner(
+    c,
+    custody,
+    record,
+    owner,
+  );
+  const [storeId, marker] = storePin;
   // A verified pre-stage abort never owns the conflicting live targets.
   if (aborting) check(!record.ready && !record.decision && !owner, "TX_MANUAL");
   const pins = aborting ? null : await targetPins(c, record);
-  const { cleanup: remaining, evidence } = aborting
-    ? { cleanup: new Map(), evidence: [] }
+  const { cleanup: remaining, times } = aborting
+    ? { cleanup: new Map() }
     : await inspectPrefix(c, record);
-  // scan records each target followed by its extant private slots in order.
-  let offset = 0;
-  for (const entry of record.j.entries) {
-    offset++;
-    for (const image of remaining.values())
-      if (image.e === entry) image.ctime = evidence[offset++];
-  }
+  if (owner)
+    check(canonical(times) === canonical(owner.expected.times), "TX_MANUAL");
   const workspacePath = work(r);
-  let staged = Boolean(
-    record.ready?.workspace && (await inspect(c, workspacePath)),
-  );
+  let staged = workspacePin !== null;
   check(staged || !remaining.size, "TX_MANUAL");
   let guarded = Boolean(owner);
   let locked = true;
@@ -314,11 +343,11 @@ export async function closeTransaction(
       for (const image of remaining.values()) {
         const { path, e, bytes, expectedStamp } = image;
         const s = await checkedPrivate(c, path, e, bytes, expectedStamp);
-        check(image.ctime === String(s.ctimeNs), "TX_MANUAL");
+        check(times[path] === String(s.ctimeNs), "TX_MANUAL");
       }
     } else check(!(await inspect(c, workspacePath)), "TX_MANUAL");
     if (locked) {
-      const current = await verifyOwner(c, custody, record, owner);
+      const { marks: current } = await verifyOwner(c, custody, record, owner);
       check(canonical([...current]) === canonical([...marks]), "TX_MANUAL");
     } else {
       const names = [".gitignore"];
@@ -338,12 +367,14 @@ export async function closeTransaction(
     await verify();
     await unlink(location(c, image.path));
     remaining.delete(name);
+    if (owner) await advanceWorkspace(c, record, owner);
   }
   if (staged) {
     await syncDir(c, workspacePath);
     await verify();
     await rmdir(location(c, workspacePath));
     staged = false;
+    if (owner) owner.expected.workspacePin = null;
     await syncDir(c, store);
   }
   await verify();
@@ -367,7 +398,7 @@ export async function closeTransaction(
 // of rename leaves a decision stage/anchor mismatch, never a guessed commit.
 export async function publish(c, custody, record, decision, owner) {
   const { r } = custody;
-  const marks = await verifyOwner(c, custody, record, owner);
+  const { marks } = await verifyOwner(c, custody, record, owner);
   const path = decisionStage(r.id);
   const bytes = Buffer.concat([record.bytes, seal(r, "decision", decision)]);
   check(bytes.length <= maxJournal, "TX_MANUAL");
@@ -379,7 +410,7 @@ export async function publish(c, custody, record, decision, owner) {
       staged.bytes.equals(bytes),
     "TX_MANUAL",
   );
-  await mark(custody, "decision", [
+  const decisionPin = await mark(custody, "decision", [
     marks.get("claim"),
     ...(await claimValue(c, created)),
     sha256Digest(bytes),
@@ -393,5 +424,7 @@ export async function publish(c, custody, record, decision, owner) {
     same(published.s, created) && published.bytes.equals(bytes),
     "TX_MANUAL",
   );
+  if (owner)
+    owner.expected.marks = new Map([["decision", decisionPin], ...marks]);
   return published;
 }

@@ -12,6 +12,7 @@ import {
   lstat,
   mkdir,
   open,
+  opendir,
   realpath,
   rename,
   rmdir,
@@ -97,11 +98,22 @@ async function context(projectRoot) {
     async requireUnreserved() {
       try {
         await stat(reservation);
+        throw new TransactionError("TX_BUSY");
       } catch (error) {
-        if (error.code === "ENOENT") return;
-        throw error;
+        if (error.code !== "ENOENT") throw error;
       }
-      throw new TransactionError("TX_BUSY");
+      // Recovery guards can outlive both the mutex and external custody.
+      // Check before storage creation and again under the apply mutex.
+      const directory = await inspect(this, store);
+      if (!directory) return;
+      let count = 0;
+      for await (const entry of await opendir(location(this, store)))
+        check(++count <= 1024 && !entry.name.endsWith(".recover"), "TX_BUSY");
+      const end = await inspect(this, store);
+      check(
+        end && same(directory, end) && directory.ctimeNs === end.ctimeNs,
+        "TX_BUSY",
+      );
     },
   };
 }

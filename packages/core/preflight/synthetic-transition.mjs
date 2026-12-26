@@ -41,6 +41,7 @@ import {
   ticket,
 } from "./synthetic-custody.mjs";
 import {
+  advanceWorkspace,
   claimValue,
   closeTransaction,
   decodeTransition,
@@ -230,8 +231,11 @@ async function interrupted(c, owner) {
 }
 async function inspectInterrupted(c, custody, record, owner) {
   check(!record.decision || record.decision[0] === "commit", "TX_MANUAL");
-  const marks = await verifyOwner(c, custody, record, owner);
-  const { prefix, cleanup, evidence } = await inspectPrefix(c, record);
+  const expected = await verifyOwner(c, custody, record, owner);
+  const { prefix, cleanup, times } = await inspectPrefix(c, record);
+  await verifyOwner(c, custody, record, owner, expected);
+  expected.times = times;
+  const marks = new Map(expected.marks);
   const action = record.decision ? "cleanup" : prefix ? "rollback" : "discard";
   // Ignore only our authenticated fresh claim when comparing the preview.
   marks.delete("recovery");
@@ -242,18 +246,28 @@ async function inspectInterrupted(c, custody, record, owner) {
   const stateDigest = hash(
     canonical([
       c.binding,
+      custody.r.custody,
       custody.original,
+      expected.storePin,
+      expected.workspacePin,
       [...marks],
       fingerprint(record.s),
       hash(record.bytes),
       action,
       prefix,
-      [...cleanup.keys()],
-      evidence,
+      times,
     ]),
   );
-  await verifyOwner(c, custody, record, owner);
-  return { record, custody, prefix, action, stateDigest, ticketPin };
+  return {
+    record,
+    custody,
+    prefix,
+    action,
+    stateDigest,
+    ticketPin,
+    expected,
+    cleanup,
+  };
 }
 
 export function previewRecovery(root) {
@@ -288,6 +302,7 @@ export function recover(root, preview, consent) {
     // No finally-release. Any failure or cut from here leaves a manual guard.
     const current = await interrupted(c, owner);
     match(current);
+    owner.expected = current.expected;
     const { custody, prefix } = current;
     let { record } = current;
     if (action === "rollback") {
@@ -296,9 +311,27 @@ export function recover(root, preview, consent) {
         .slice(0, prefix);
       for (const i of indexes.reverse()) {
         await verifyOwner(c, custody, record, owner);
+        const { times } = owner.expected;
+        // During rollback the prefix is temporarily not a valid apply scan.
+        // Check even untouched images before consuming the next undo slot.
+        for (const [path, time] of Object.entries(times)) {
+          const s = await inspect(c, path);
+          check((s ? String(s.ctimeNs) : null) === time, "TX_MANUAL");
+        }
         await mutate(c, record, i, true);
+        const entry = record.j.entries[i];
+        if (entry.before) {
+          delete times[current.cleanup.get(`${i}.undo`).path];
+          await advanceWorkspace(c, record, owner);
+        }
+        const restored = await inspect(c, entry.file);
+        times[entry.file] = restored ? String(restored.ctimeNs) : null;
       }
-      await inspectPrefix(c, record, prefix);
+      const restored = await inspectPrefix(c, record, prefix);
+      check(
+        canonical(restored.times) === canonical(owner.expected.times),
+        "TX_MANUAL",
+      );
       record = await publish(c, custody, record, ["rollback", prefix], owner);
     }
     await closeTransaction(c, custody, record, owner);

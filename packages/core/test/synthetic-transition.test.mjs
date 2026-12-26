@@ -13,6 +13,7 @@ import {
   readlink,
   rename,
   rm,
+  rmdir,
   symlink,
   unlink,
   writeFile,
@@ -442,6 +443,8 @@ test.for([
   ["ready", "guard"],
   ["ready", "sync:recovery"],
   ["ready", "guard-drift"],
+  ["removed:5.undo", "guard-marker"],
+  ["removed:5.undo", "guard-workspace"],
   ["ready", "removed:0.next"],
   ["ready", "cleaned"],
   ["renamed:5.next", "renamed:5.undo"],
@@ -453,6 +456,7 @@ test.for([
   ["published", "removed:0.undo"],
   ["published", "cleanup-drift"],
   ["published", "cleanup-target"],
+  ["published", "cleanup-marker"],
   ["published", "cleanup-journal"],
   ["published", "cleanup-stage"],
   ["published", "release-drift"],
@@ -490,6 +494,11 @@ test.for([
     await busy(apply());
   });
   expect(await receipt()).toEqual(original);
+  if (second === "guard-marker" || second === "guard-workspace") {
+    expect(await readdir(at(store))).toContain("project.lock");
+    if (second === "guard-marker") expect(await readdir(workspace)).toEqual([]);
+    else await absent(workspace);
+  }
   if (second.startsWith("cleanup-")) {
     expect(await readdir(at(store))).toContain("project.lock");
     expect((await readdir(workspace)).sort()).toEqual(["1.undo", "5.undo"]);
@@ -646,6 +655,45 @@ test.for([
   });
   expect(await contents(f.at(index))).toBe(f.output[index]);
 });
+
+test.for(["removed", "replaced", "marker", "unchanged"])(
+  "empty committed workspace: %s after preview",
+  async (change, ctx) => {
+    const f = await setup(ctx);
+    f.crash("removed:5.undo");
+    const path = f.at(`${store}/${(await f.receipt()).id}.runtime-transition`);
+    expect(await readdir(path)).toEqual([]);
+    const p = await f.preview();
+    expect(p.action).toBe("cleanup");
+    if (change === "unchanged") {
+      expect(await f.recover(p)).toEqual({ action: "cleanup" });
+      await f.clean();
+    } else {
+      if (change === "removed") await rmdir(path);
+      if (change === "replaced") {
+        await rename(path, f.at("saved"));
+        await mkdir(path, { mode: 0o700 });
+        expect((await stat(path)).ino).not.toBe(
+          (await stat(f.at("saved"))).ino,
+        );
+      }
+      if (change === "marker") {
+        const marker = f.at(`${store}/.gitignore`);
+        const before = await stat(marker);
+        await replace(marker);
+        expect((await stat(marker)).ino).not.toBe(before.ino);
+        expect((await stat(marker)).mode).toBe(before.mode);
+        expect(await contents(marker)).toBe("*\n");
+      }
+      await unchangedEvidence(f.root, async () => {
+        if (change === "replaced") await refused(f.preview());
+        else expect((await f.preview()).stateDigest).not.toBe(p.stateDigest);
+        await refused(f.recover(p));
+      });
+    }
+    await f.verify(5);
+  },
+);
 
 test.for(["decision", "journal", "committed lock"])(
   "unknown commit: replaced %s cannot justify cleanup",
@@ -820,6 +868,50 @@ test.for([
   });
   await f.verify(cut.startsWith("removed:") ? 5 : 0);
 });
+
+test.for(["missing", "moved", "replaced"])(
+  "retained project guard alone excludes all four writers: custody %s",
+  async (change, ctx) => {
+    const f = await setup(ctx);
+    const { writers } = await competingWriters(f);
+    f.crash("published");
+    const guard = f.at(`${store}/${(await f.receipt()).id}.recover`);
+    const p = await f.preview();
+    f.crash(
+      change === "missing" ? "removed:receipt" : "removed:project.lock",
+      p,
+    );
+    await absent(f.at(mutex));
+    const original = await stat(guard);
+    expect(original.isDirectory()).toBe(true);
+    if (change === "missing") await rmdir(f.reservation);
+    else await rename(f.reservation, f.reservation + ".saved");
+    if (change === "replaced") await mkdir(f.reservation, { mode: 0o700 });
+    else await absent(f.reservation);
+    // Use the actual committed lock, not the stale pre-transition Sync plan.
+    const receipt = await sync.prepareSyncTransaction(
+      f.root,
+      [
+        {
+          file: lock,
+          beforeDigest: hash(f.subject.candidateLock),
+          after: f.files[lock],
+        },
+      ],
+      () => true,
+    );
+    const excluded = (attempt) =>
+      unchangedEvidence(f.root, () => busy(attempt()));
+    await excluded(writers[0]); // configuration
+    await excluded(() => sync.applySyncTransaction(f.root, receipt));
+    await excluded(writers[2]); // first generation, before target validation
+    await excluded(f.apply); // synthetic transition, before capture
+    await excluded(f.preview);
+    await excluded(() => f.recover(p));
+    expect((await stat(guard)).ino).toBe(original.ino);
+    await f.verify(5);
+  },
+);
 
 test("delayed contender cannot publish a guard after successful retirement", async (ctx) => {
   const f = await setup(ctx);

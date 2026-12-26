@@ -45,9 +45,16 @@ fs.link = async (from, to) => {
   await link(from, to);
   stop(`linked:${basename(from)}`);
 };
+async function replaceMarker() {
+  const marker = `${root}/.cache/frontspan-transactions/.gitignore`;
+  await fs.copyFile(marker, `${marker}.new`);
+  await rename(`${marker}.new`, marker);
+}
 fs.unlink = async (path) => {
   await unlink(path);
   if (path.endsWith(".ticket")) stop("removed:ticket");
+  if (cut === "cleanup-marker" && basename(path) === "0.undo")
+    await replaceMarker();
   if (cut === "cleanup-target" && basename(path) === "0.undo")
     await fs.writeFile(`${root}/src/generated/widgets/types.ts`, "foreign\n");
   if (cut === "cleanup-journal" && basename(path) === "0.undo")
@@ -76,6 +83,9 @@ fs.mkdir = async (path, options) => {
   if (path.endsWith(".recover")) {
     await barrier("legacy-recovery");
     stop("guard");
+    if (cut === "guard-marker") await replaceMarker();
+    if (cut === "guard-workspace")
+      await rmdir(path.replace(/\.recover$/u, ".runtime-transition"));
     if (cut === "guard-drift")
       await fs.writeFile(`${root}/src/generated/widgets/types.ts`, "foreign\n");
   }
@@ -162,7 +172,8 @@ if (preview) {
     if (cut === "active-recovery") process.exit(0);
   } catch (error) {
     if (cut === "delayed" && error.code === "TX_BUSY") process.exit(73);
-    if (cut === "guard-drift" && error.code === "TX_CONFLICT") process.exit(73);
+    if (cut.startsWith("guard-") && error.code === "TX_CONFLICT")
+      process.exit(73);
     if (
       (cut.startsWith("cleanup-") || cut === "release-drift") &&
       error.code === "TX_MANUAL"
