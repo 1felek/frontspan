@@ -91,12 +91,7 @@ function checkSchema(node, raw, block, invalid) {
     (raw.exclusiveMinimum || raw.exclusiveMaximum)
   )
     invalid("maximum");
-  for (const [flag, bound] of [
-    ["exclusiveMinimum", "minimum"],
-    ["exclusiveMaximum", "maximum"],
-  ]) {
-    if (raw[flag] !== undefined && raw[bound] === undefined) invalid(flag);
-  }
+  // The existing schema normalizer enforces bounds for true exclusivity.
 }
 
 // Resolve only the terminal wire shape, not the schema tree. A pure alias

@@ -58,6 +58,13 @@ function checkExpansion(json, aliases) {
         charge(json.security, 9);
     }
   }
+  // The normalizer materializes even unused security aliases, including
+  // the full OAuth scopes map. Charge them before allocating the catalog.
+  if (json.components?.securitySchemes)
+    charge(
+      json.components.securitySchemes,
+      "/components/securitySchemes".length,
+    );
   for (const [path, item] of Object.entries(json.paths)) {
     if (!path.startsWith("/")) continue;
     charge(item, path.length + 7, true);
@@ -68,12 +75,14 @@ function checkExpansion(json, aliases) {
 // published as raw evidence, nor is a loader granted to the graph.
 export async function captureGraph(request) {
   const negations = [];
+  const declarations = [];
   const expected = new Map();
   const replacements = new Map();
   const aliases = new Map();
   const admitted = await captureWithForms(request, {
-    negation(pointer) {
-      negations.push(pointer);
+    schema(pointer, negated) {
+      declarations.push(pointer);
+      if (negated) negations.push(pointer);
     },
     edge(from, to, { mapping, name, alias }) {
       if (expected.has(from)) invalid();
@@ -133,5 +142,5 @@ export async function captureGraph(request) {
   const notEdges = negations
     .sort()
     .map((pointer) => ({ from: id(pointer), to: id(pointer + "/not") }));
-  return { ok: true, value: { resolved, notEdges } };
+  return { ok: true, value: { resolved, notEdges }, declarations };
 }

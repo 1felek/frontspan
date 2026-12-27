@@ -230,3 +230,115 @@ describe.runIf(process.platform === "darwin")("admitted root graph", () => {
     refused(await admit(input(257)), "normalize", "IR_LIMIT");
   });
 });
+
+describe.runIf(process.platform === "darwin")(
+  "complete declaration coverage",
+  () => {
+    const media = (schema) => ({ "application/json": { schema } });
+    const reusable = (schema) =>
+      doc(
+        {},
+        {
+          responses: {
+            R: { description: "synthetic", content: media(schema) },
+          },
+        },
+      );
+    test.each([
+      { type: "array" },
+      { type: "integer", default: "a" },
+      { type: "string", minLength: 4, maxLength: 1 },
+      { type: "string", readOnly: true, writeOnly: true },
+    ])(
+      "invalid schemas fail regardless of response use: %j",
+      async (schema) => {
+        for (const format of ["json", "yaml"]) {
+          const d = reusable(schema);
+          refused(await admit(d, format), "normalize", "IR_INVALID_STRUCTURE");
+          d.paths["/items"] = {
+            get: { responses: { 200: { $ref: "#/components/responses/R" } } },
+          };
+          refused(await admit(d, format), "normalize", "IR_INVALID_STRUCTURE");
+        }
+      },
+    );
+    test("all reusable schema locations and negations have real identities and blockers", async () => {
+      const declarations = (schema) =>
+        doc(
+          { X: { type: "string", not: schema } },
+          {
+            parameters: { Q: { in: "query", name: "q", schema } },
+            headers: { H: { schema } },
+            requestBodies: { B: { content: media(schema) } },
+            responses: { R: { description: "OK", content: media(schema) } },
+          },
+        );
+      const result = await admit(declarations({ ...scalar, format: "binary" }));
+      const { catalog, notEdges } = result.value;
+      expect(catalog.schemas[notEdges[0].to].origin.pointer).toBe(
+        "/components/schemas/X/not",
+      );
+      for (const part of [
+        "schemas/X/not",
+        "parameters/Q/schema",
+        "headers/H/schema",
+        "requestBodies/B/content/application~1json/schema",
+        "responses/R/content/application~1json/schema",
+      ]) {
+        const pointer = "/components/" + part;
+        expect(
+          catalog.schemas[JSON.stringify(["items", "root", pointer])]
+            .unsupported,
+        ).toContain(pointer + "/format");
+      }
+      const bad = { ...scalar, readOnly: true, writeOnly: true };
+      refused(
+        await admit(doc({ X: { type: "string", not: bad } })),
+        "normalize",
+        "IR_INVALID_STRUCTURE",
+      );
+      for (const [name, map] of Object.entries(declarations(bad).components))
+        refused(
+          await admit(doc({}, { [name]: map })),
+          "normalize",
+          "IR_INVALID_STRUCTURE",
+        );
+    });
+    test.each(["exclusiveMinimum", "exclusiveMaximum"])(
+      "%s only requires a bound when true",
+      async (flag) => {
+        const candidate = (value) =>
+          doc({ N: { type: "number", [flag]: value } });
+        const result = await admit(candidate(false));
+        expect(result.ok).toBe(true);
+        expect(result.diagnostics).toEqual([]);
+        refused(
+          await admit(candidate(true)),
+          "normalize",
+          "IR_INVALID_STRUCTURE",
+        );
+      },
+    );
+    test("OAuth scheme aliases share the transport expansion ceiling", async () => {
+      const scopes = Object.fromEntries(
+        Array.from({ length: 320 }, (_, i) => ["s" + i, "synthetic"]),
+      );
+      const securitySchemes = {
+        Auth: {
+          type: "oauth2",
+          flows: {
+            implicit: { authorizationUrl: "https://example.invalid/", scopes },
+          },
+        },
+      };
+      const input = doc({}, { securitySchemes });
+      for (let i = 0; i < 320; i++) {
+        if (i === 1) expect((await admit(input)).ok).toBe(true);
+        securitySchemes["alias" + i] = {
+          $ref: "#/components/securitySchemes/Auth",
+        };
+      }
+      refused(await admit(input), "resolve", "REF_LIMIT");
+    });
+  },
+);

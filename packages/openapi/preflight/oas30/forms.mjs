@@ -77,8 +77,8 @@ export function validForms(document, collect) {
       return true;
     }
     if (!object(node)) return true; // Container types are checked by the schema.
-    if (collect && kind === "schema" && Object.hasOwn(node, "not"))
-      collect.negation(at);
+    if (collect && kind === "schema")
+      collect.schema(at, Object.hasOwn(node, "not"));
     const slot = (key, child) =>
       !Object.hasOwn(node, key) ||
       visit(
