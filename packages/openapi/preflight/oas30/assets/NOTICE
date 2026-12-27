@@ -1,0 +1,13 @@
+Third-party attribution for private Frontspan OAS 3.0 admission
+
+OpenAPI Initiative, OpenAPI-Specification
+Copyright The Linux Foundation
+OpenAPI 3.0 document schema, revision 2021-09-28 (oas30.schema)
+https://spec.openapis.org/oas/3.0/schema/2021-09-28
+Unchanged from schemas/v3.0/schema.json at 80c781e479f85ac67001ceb3e7e410e25d2a561b
+Git blob 4360553fe52f52ed35e7f46563cc4fd1b49689af
+Apache License, Version 2.0 (see the separate unchanged authoring LICENSE).
+No separate upstream NOTICE was found at that revision.
+
+Draft 4 and jsonschema notices and licenses remain separate (OpenAPI package
+NOTICE and licenses/LICENSE.draft-04.BSD-3-Clause.txt and LICENSE.jsonschema.MIT.txt).
