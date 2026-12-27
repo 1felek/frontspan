@@ -7,9 +7,13 @@ import {
 } from "../../src/normalize/context.ts";
 import { Transport } from "../../src/normalize/transport.ts";
 import { Schemas } from "../../src/normalize/schemas.ts";
-import { schemaIdentity } from "../../src/internal/contracts.ts";
+import {
+  operationIdentity,
+  schemaIdentity,
+} from "../../src/internal/contracts.ts";
 import { normalize } from "../../src/normalize/index.ts";
 import { ResolutionError } from "../../src/resolve/references.ts";
+import { select } from "../../src/select/index.ts";
 import { captureGraph } from "./graph.mjs";
 import { applyPolicy } from "./policy.mjs";
 
@@ -107,10 +111,14 @@ function completeSchemas(resolved, declarations, result) {
   }
   catalog.schemas = ordered(Object.entries({ ...extra, ...catalog.schemas }));
 }
-export async function captureCatalog(request) {
+export function captureCatalog(request) {
+  return configuredCatalog(request);
+}
+
+async function configuredCatalog(request, configured) {
   let phase = "resolve";
   try {
-    const graph = await captureGraph(request);
+    const graph = await captureGraph(request, configured);
     if (!graph.ok) return graph;
     phase = "normalize";
     const { resolved } = graph.value;
@@ -139,5 +147,99 @@ export async function captureCatalog(request) {
       phase === "resolve" ? "REF_INVALID" : "IR_INVALID_STRUCTURE",
       "The admitted document cannot be projected.",
     );
+  }
+}
+
+// Distinct endpoint IDs may expose one operation. The selector copies each
+// endpoint transport into its output, but the graph charged the operation
+// only once. Bound additional copies before canonicalization.
+function withinSelectionLimit(source, intents, findings) {
+  const weights = new Map();
+  let nodes = 100_000;
+  let units = 8 * 1024 ** 2;
+  function charge(value) {
+    if (--nodes < 0) return false;
+    if (typeof value === "string") units -= value.length;
+    if (units < 0) return false;
+    if (value && typeof value === "object") {
+      for (const key of Object.keys(value)) {
+        units -= key.length;
+        if (!charge(value[key])) return false;
+      }
+    }
+    return true;
+  }
+  for (const { operationId } of findings)
+    weights.set(operationId, (weights.get(operationId) ?? 0) + 1);
+  let diagnostics = 0;
+  for (const intent of intents) {
+    const id = operationIdentity(
+      intent.resourceId,
+      intent.source.method,
+      intent.source.path,
+    );
+    const operation = source.operations[id];
+    diagnostics += operation ? (weights.get(id) ?? 0) : 1;
+    if (diagnostics > 256 || !charge(intent)) return false;
+    if (
+      operation &&
+      !charge([operation.parameters, operation.request, operation.responses])
+    )
+      return false;
+  }
+  return true;
+}
+
+export async function captureSelection(request) {
+  let intents;
+  const admitted = await configuredCatalog(request, (endpoints) => {
+    intents = freeze(endpoints);
+  });
+  if (!admitted.ok) return admitted;
+  const { catalog, resolved, operationFindings, notEdges } = admitted.value;
+  const source = catalog.sources[resolved.resourceId];
+  const invalid = () =>
+    failure(
+      "select",
+      "IR_CATALOG_INVALID",
+      "The configured catalog binding is incomplete.",
+    );
+  const limit = () =>
+    failure(
+      "select",
+      "IR_LIMIT",
+      "Selection exceeds the private catalog limits.",
+    );
+  try {
+    if (
+      !intents?.length ||
+      !Array.isArray(operationFindings) ||
+      source?.documentDigest !==
+        resolved.documents[resolved.rootDocumentId].rawDigest ||
+      source.version !== resolved.dialect
+    )
+      return invalid();
+    // IR v1 cannot express negation. Its source node must be a hard blocker
+    // for the existing closure walk; never reinterpret not as a positive edge.
+    for (const { from, to } of notEdges) {
+      const parent = catalog.schemas[from];
+      if (
+        !catalog.schemas[to] ||
+        !parent?.unsupported?.includes(parent.origin.pointer + "/not")
+      )
+        return invalid();
+    }
+    if (!withinSelectionLimit(source, intents, operationFindings))
+      return limit();
+    const selected = select(catalog, intents, operationFindings);
+    if (selected.diagnostics.length > 256) return limit();
+    if (!selected.ok) return freeze(selected);
+    return freeze({
+      ok: true,
+      value: { ...admitted.value, selectedIR: selected.value },
+      diagnostics: admitted.diagnostics,
+    });
+  } catch {
+    return invalid();
   }
 }

@@ -367,6 +367,33 @@ export async function captureWithForms(request, collect) {
         "parse",
       );
     }
+    // Hand off only the endpoint fields covered by the authored/effective
+    // checks above. Selection must never reopen configuration after capture.
+    collect?.configured?.(
+      authored.config.endpoints.map(({ value }, i) => {
+        const {
+          id,
+          domain,
+          name,
+          resourceId,
+          source,
+          execution,
+          query,
+          response,
+        } = value;
+        return {
+          id,
+          domain,
+          name,
+          resourceId,
+          source,
+          execution,
+          query,
+          response,
+          policyRef: effective.config.endpoints[i].id,
+        };
+      }),
+    );
     const value = Object.freeze({
       resourceId: resource.id,
       rootDocumentId: "root",

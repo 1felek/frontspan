@@ -8,25 +8,50 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { captureCatalog } from "../../preflight/oas30/catalog.mjs";
+import {
+  captureCatalog,
+  captureSelection,
+} from "../../preflight/oas30/catalog.mjs";
 
 const digest = (text) =>
   "sha256:" + createHash("sha256").update(text).digest("hex");
 
+function encode(document, format) {
+  return format === "json"
+    ? JSON.stringify(document)
+    : Object.entries(document)
+        .map(
+          ([key, value]) => JSON.stringify(key) + ": " + JSON.stringify(value),
+        )
+        .join("\n");
+}
 export function admit(document, format = "json") {
-  const text =
-    format === "json"
-      ? JSON.stringify(document)
-      : Object.entries(document)
-          .map(
-            ([key, value]) =>
-              JSON.stringify(key) + ": " + JSON.stringify(value),
-          )
-          .join("\n");
-  return admitText(text, format);
+  return admitText(encode(document, format), format);
+}
+export function selectDocument(document, format, endpoints) {
+  return selectText(encode(document, format), format, endpoints);
+}
+export function selectText(text, format, endpoints, overrides) {
+  return configured(text, format, endpoints, (request) =>
+    captureSelection({ ...request, ...overrides }),
+  );
+}
+export function admitText(text, format) {
+  return configured(
+    text,
+    format,
+    [
+      {
+        id: "items.list",
+        name: "listItems",
+        source: { method: "GET", path: "/items" },
+      },
+    ],
+    captureCatalog,
+  );
 }
 
-export async function admitText(text, format) {
+async function configured(text, format, endpoints, capture) {
   const projectRoot = realpathSync.native(
     mkdtempSync(join(tmpdir(), "oas30-catalog-")),
   );
@@ -57,19 +82,20 @@ export async function admitText(text, format) {
       kind: "http",
       contract: { kind: "file", path },
     });
-    put("frontspan/endpoints/items/list.json", {
-      schemaVersion: 1,
-      id: "items.list",
-      domain: "items",
-      name: "listItems",
-      resourceId: "items",
-      source: { method: "GET", path: "/items" },
-      execution: { mode: "types-only" },
-      query: { kind: "none" },
-      response: { kind: "data" },
-    });
+    for (const [i, endpoint] of endpoints.entries()) {
+      const [domain, key] = endpoint.id.split(".");
+      put("frontspan/endpoints/" + domain + "/" + key + "-" + i + ".json", {
+        schemaVersion: 1,
+        domain,
+        resourceId: "items",
+        execution: { mode: "types-only" },
+        query: { kind: "none" },
+        response: { kind: "data" },
+        ...endpoint,
+      });
+    }
     writeFileSync(rootFile, text);
-    return await captureCatalog({
+    return await capture({
       projectRoot,
       rootFile,
       expectedRawDigest: digest(text),
