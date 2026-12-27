@@ -17,7 +17,7 @@ import { URL } from "node:url";
 /** @typedef {{readonly ok: true, readonly value: readonly Source[]} | {readonly ok: false}} Generation */
 /** @typedef {{readonly positive: Source, readonly negative?: Source}} Consumer */
 
-function pinnedCompiler() {
+export function pinnedCompiler() {
   const manifest = new URL("../../../../package.json", import.meta.url);
   const require = createRequire(manifest);
   const pin = JSON.parse(readFileSync(manifest, "utf8")).devDependencies

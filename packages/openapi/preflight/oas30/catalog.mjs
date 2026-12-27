@@ -191,8 +191,9 @@ function withinSelectionLimit(source, intents, findings) {
 }
 
 export async function captureSelection(request) {
-  let intents;
-  const admitted = await configuredCatalog(request, (endpoints) => {
+  let intents, generatedRoot;
+  const admitted = await configuredCatalog(request, (endpoints, root) => {
+    generatedRoot = root;
     intents = freeze(endpoints);
   });
   if (!admitted.ok) return admitted;
@@ -236,7 +237,7 @@ export async function captureSelection(request) {
     if (!selected.ok) return freeze(selected);
     return freeze({
       ok: true,
-      value: { ...admitted.value, selectedIR: selected.value },
+      value: { ...admitted.value, generatedRoot, selectedIR: selected.value },
       diagnostics: admitted.diagnostics,
     });
   } catch {
