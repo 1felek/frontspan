@@ -8,6 +8,7 @@ import { fileURLToPath, URL } from "node:url";
 import { describe, expect, test } from "vitest";
 import { renderTypes, renderBarrels } from "../../src/types/index.js";
 import { finalizeArtifacts } from "../../src/artifacts/index.js";
+import { checkRenderWork } from "../../../../scripts/oas30-work.mjs";
 import { generateDocument, generateText } from "./oas30-fixture.mjs";
 
 const detail = {
@@ -242,6 +243,79 @@ describe.runIf(process.platform === "darwin")(
       },
       30000,
     );
+    test("aggregate work includes repeated property text before rendering", () => {
+      // A small DAG with 4096 leaf uses. Each internal node costs 16
+      // plus two single-character keys at 22 each. Each leaf costs 16,
+      // its key (16 + 6 per unit) and a 16-unit primitive.
+      const schemas = { primitive: { types: ["string"] } };
+      const key = "k".repeat(323);
+      schemas.n0 = { properties: { [key]: "primitive" } };
+      for (let i = 1; i <= 12; i++)
+        schemas["n" + i] = {
+          properties: { a: "n" + (i - 1), b: "n" + (i - 1) },
+        };
+      const ir = { schemas, endpoints: {} };
+      const work = 4095 * 60 + 4096 * (48 + 6 * key.length);
+      const symbol = {
+        role: "model",
+        owner: ["schema", "n12"],
+        exportName: "Model",
+        path: "p".repeat(8 * 1024 * 1024 - work - 64 - 5),
+      };
+      const plan = { symbols: [symbol] };
+      expect(checkRenderWork(ir, plan)).toBe(true);
+      symbol.path += "p";
+      expect(checkRenderWork(ir, plan)).toBe(false);
+    });
+    test("100000 expanded nodes are admitted but not 100001", async () => {
+      const doc = expanding(14, true);
+      const properties = {};
+      // Each referenced binary subtree costs 4 * 2^height - 2 nodes.
+      // Six subtrees = 99988; response object, path parameter and
+      // Problem declaration + message add four. Pad with eight leaves.
+      for (const height of [3, 5, 7, 8, 13, 14])
+        properties["tree" + height] = {
+          $ref: "#/components/schemas/Pool/properties/n" + (14 - height),
+        };
+      for (let i = 0; i < 8; i++) properties["leaf" + i] = { type: "string" };
+      response(doc, { type: "object", properties });
+      const accepted = await generateDocument(doc, "json", [detail]);
+      expect(accepted.ok, JSON.stringify(accepted.diagnostics)).toBe(true);
+      properties.extra = { type: "string" };
+      refused(
+        await generateDocument(doc, "json", [detail]),
+        "GEN_OUTPUT_LIMIT",
+      );
+    }, 30000);
+    test("repeated inline literals share one pre-render work budget", async () => {
+      const doc = expanding(8, true);
+      const leaf = doc.components.schemas.Pool.properties.n8;
+      // 256 occurrences including two quotes each = 1 Mi UTF-16 units.
+      leaf.enum = ["x".repeat(4094)];
+      const result = await generateDocument(doc, "json", [detail]);
+      expect(result.ok, JSON.stringify(result.diagnostics)).toBe(true);
+      expect(
+        result.value.artifacts
+          .find((a) => a.kind === "types")
+          .content.split(leaf.enum[0]),
+      ).toHaveLength(257);
+      // Move 256 units into the parameter, then add exactly one unit.
+      leaf.enum = ["x".repeat(4093)];
+      const parameter = doc.paths[detail.source.path].parameters[0].schema;
+      parameter.enum = ["y".repeat(254)];
+      expect((await generateDocument(doc, "json", [detail])).ok).toBe(true);
+      parameter.enum[0] += "y";
+      refused(
+        await generateDocument(doc, "json", [detail]),
+        "GEN_OUTPUT_LIMIT",
+      );
+      delete parameter.enum;
+      leaf.enum = ["x".repeat(4096)];
+      refused(
+        await generateDocument(doc, "json", [detail]),
+        "GEN_OUTPUT_LIMIT",
+      );
+    });
     test("inline boundary accepts 64 expanded nodes", async () => {
       const result = await generateDocument(expanding(62), "json", [detail]);
       expect(result.ok, JSON.stringify(result.diagnostics)).toBe(true);

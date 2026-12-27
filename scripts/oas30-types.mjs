@@ -5,8 +5,8 @@ import { planGeneration } from "../packages/codegen/src/plan/index.ts";
 import { emitTypeArtifacts } from "../packages/codegen/src/types/index.ts";
 import { finalizeArtifacts } from "../packages/codegen/src/artifacts/index.ts";
 
-function bounded(result) {
-  if (result.diagnostics.length <= 256) return result;
+import { checkRenderWork } from "./oas30-work.mjs";
+function outputLimit() {
   return {
     ok: false,
     diagnostics: [
@@ -14,7 +14,7 @@ function bounded(result) {
         phase: "generate",
         severity: "error",
         code: "GEN_OUTPUT_LIMIT",
-        message: "The generation diagnostic limit was exceeded.",
+        message: "The configured generation work limit was exceeded.",
       },
     ],
   };
@@ -41,10 +41,12 @@ export async function generateConfiguredTypes(request) {
     const input = { ir, generatedRoot };
     const plan = planGeneration(input);
     if (!plan.ok) return plan;
+    if (!checkRenderWork(ir, plan.value)) return outputLimit();
     // The combined emitter runs the same type and barrel renderers with one
     // shared index. Finalization is atomic and never writes to the project.
     const drafts = emitTypeArtifacts(input, plan.value);
-    if (!drafts.ok) return bounded(drafts);
+    if (!drafts.ok)
+      return drafts.diagnostics.length <= 256 ? drafts : outputLimit();
     const output = finalizeArtifacts(plan.value, drafts.value);
     if (!output.ok) return output;
     return {
