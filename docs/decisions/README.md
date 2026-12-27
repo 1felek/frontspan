@@ -1,5 +1,7 @@
 # Decision register
 
+[Sprint 8 amendment](ADR-018-sprint-08-replay.md) (#154): private OpenAPI 3.0 read-only replay and comparison only; no tracked format change.
+
 [Sprint 8 ADR-016/017 amendment](ADR-016-017-sprint-08-admission.md) (#143): conditional private OAS 3.0 structural admission only. No shipped support or carrier change.
 
 [Accepted S7-LAB architecture and acceptance amendment](ADR-017-018-019-020-sprint-07-lab.md) (#128, Option B): specification only, beside R3 and B3. No operational exception, implementation or run approval.
