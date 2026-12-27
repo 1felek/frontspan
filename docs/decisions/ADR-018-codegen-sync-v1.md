@@ -5,6 +5,8 @@ Specifications: [Codegen v1](../specifications/CODEGEN-V1.md), [Sync v1](../spec
 
 [Sprint 7 amendment](ADR-017-018-020-sprint-07-transition.md): approved architecture for one private types-only to validated-service migration (#126), not implementation or runtime authorization.
 
+[Sprint 8 amendment](ADR-018-sprint-08-replay.md) (#154): private OpenAPI 3.0 read-only replay and comparison only; no tracked format change.
+
 ## Accepted decisions
 
 - Keep one modular codegen package with pure internal planner/generators/emitters and separate writer. Hybrid structured emitter and controlled templates, no arbitrary plugin execution. Plan symbols, files and dependencies before rendering.
