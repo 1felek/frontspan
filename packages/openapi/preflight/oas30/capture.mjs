@@ -219,7 +219,11 @@ function offline(config) {
 
 // The caller independently supplies a canonical absolute file grant and pin,
 // not a locator derived from the authored configuration or the contract.
-export async function captureOriginal(request) {
+export function captureOriginal(request) {
+  return captureWithForms(request);
+}
+
+export async function captureWithForms(request, collect) {
   let prepare;
   try {
     // Even Core's authored loader inspects contract path metadata.
@@ -339,7 +343,7 @@ export async function captureOriginal(request) {
     let json;
     try {
       json = decodeOriginal(bytes, format);
-      if (validForms(json) !== true)
+      if (validForms(json, collect) !== true)
         return failure("OAS_ORIGINAL_INVALID", "parse");
     } catch (error) {
       return failure(

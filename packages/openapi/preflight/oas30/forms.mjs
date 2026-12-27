@@ -32,40 +32,67 @@ function fragment(value) {
     !value.startsWith("#") ||
     /[^A-Za-z0-9._~!$&'()*+,;=:@/?%-]/u.test(value.slice(1))
   )
-    return false;
+    return;
   try {
     const pointer = decodeURIComponent(value.slice(1));
-    return (
-      (pointer === "" || pointer.startsWith("/")) && !/~(?![01])/u.test(pointer)
-    );
+    if (
+      (pointer === "" || pointer.startsWith("/")) &&
+      !/~(?![01])/u.test(pointer)
+    )
+      return pointer;
   } catch {
-    return false;
+    return;
   }
 }
 
-export function validForms(document) {
+export function validForms(document, collect) {
   if (!object(document)) return false;
   let remaining = 8 * 1024 ** 2;
   let edges = 10000;
-  // Charge expanded RFC 6901 prefixes without allocating pointer strings.
+  // Structural-only callers (including the worker) need lengths, not strings.
   function prefix(parent, key) {
-    let size = parent + 1 + key.length;
+    let size = (collect ? parent.length : parent) + 1 + key.length;
     for (const char of key) if (char === "/" || char === "~") size++;
     remaining -= size;
+    if (collect && remaining >= 0)
+      return `${parent}/${key.replaceAll("~", "~0").replaceAll("/", "~1")}`;
     return size;
   }
-  function visit(kind, node, at) {
+  function visit(kind, node, at, owner, name) {
     if (remaining < 0) return false;
-    if (kind === "reference" || kind === "mappingValue")
-      return (
-        --edges >= 0 &&
-        typeof node === "string" &&
-        ((kind === "mappingValue" && componentName.test(node)) ||
-          fragment(node))
-      );
+    if (kind === "reference" || kind === "mappingValue") {
+      if (--edges < 0 || typeof node !== "string") return false;
+      if (kind === "mappingValue" && componentName.test(node)) {
+        collect?.edge(at, `/components/schemas/${node}`, {
+          mapping: owner,
+          name,
+        });
+        return true;
+      }
+      const pointer = fragment(node);
+      if (pointer === undefined) return false;
+      collect?.edge(at, pointer, {
+        alias: kind === "reference" ? owner : undefined,
+      });
+      return true;
+    }
     if (!object(node)) return true; // Container types are checked by the schema.
+    if (collect && kind === "schema")
+      collect.schema(at, Object.hasOwn(node, "not"));
+    if (
+      collect &&
+      ["response", "body", "parameter", "encoding"].includes(kind) &&
+      !Object.hasOwn(node, "$ref")
+    )
+      collect.transport(at, kind, node);
     const slot = (key, child) =>
-      !Object.hasOwn(node, key) || visit(child, node[key], prefix(at, key));
+      !Object.hasOwn(node, key) ||
+      visit(
+        child,
+        node[key],
+        prefix(at, key),
+        key === "$ref" && kind !== "schema" ? node : undefined,
+      );
     function entries(key, child, accept = () => true) {
       const values = node[key];
       if (!object(values) && !Array.isArray(values)) return true;
@@ -73,7 +100,8 @@ export function validForms(document) {
       if (remaining < 0) return false;
       for (const name in values) {
         if (!Object.hasOwn(values, name) || !accept(name)) continue;
-        if (!visit(child, values[name], prefix(base, name))) return false;
+        if (!visit(child, values[name], prefix(base, name), values, name))
+          return false;
       }
       return true;
     }
@@ -155,5 +183,5 @@ export function validForms(document) {
         return false;
     }
   }
-  return visit("document", document, 0) && remaining >= 0;
+  return visit("document", document, collect ? "" : 0) && remaining >= 0;
 }
