@@ -342,3 +342,68 @@ describe.runIf(process.platform === "darwin")(
     });
   },
 );
+
+describe.runIf(process.platform === "darwin")(
+  "transport declaration identity",
+  () => {
+    const h = { schema: scalar };
+    const r = { description: "ok" };
+    const invalid = { invalid: h };
+    const collision = { "application/json": h, "APPLICATION/JSON": h };
+    const query = { name: "q", in: "query" };
+    const bad = "IR_INVALID_STRUCTURE";
+    test.each([
+      ["responses", { ...r, content: invalid }, bad],
+      ["responses", { ...r, content: collision }, "IR_MEDIA_COLLISION"],
+      [
+        "responses",
+        { ...r, headers: { "X-Test": h, "x-test": h } },
+        "IR_HEADER_COLLISION",
+      ],
+      ["responses", { ...r, headers: { "bad name": h } }, bad],
+      ["requestBodies", { content: collision }, "IR_MEDIA_COLLISION"],
+      ["requestBodies", { content: invalid }, bad],
+      ["parameters", { ...query, content: invalid }, bad],
+      ["parameters", { name: "bad name", in: "header", schema: scalar }, bad],
+      ["headers", { content: invalid }, bad],
+    ])("%s: %j fails with or without a use", async (group, value, code) => {
+      const input = doc({}, { [group]: { R: value } });
+      const ref = { $ref: "#/components/" + group + "/R" };
+      const op = { responses: { 200: r } };
+      if (group === "responses") op.responses[200] = ref;
+      if (group === "headers")
+        op.responses[200] = { ...r, headers: { X: ref } };
+      if (group === "requestBodies") op.requestBody = ref;
+      if (group === "parameters") op.parameters = [ref];
+      for (const format of ["json", "yaml"]) {
+        refused(await admit(input, format), "normalize", code);
+        refused(
+          await admit({ ...input, paths: { "/items": { post: op } } }, format),
+          "normalize",
+          code,
+        );
+      }
+    });
+    test("valid unused non-JSON content and opaque examples do not poison the catalog", async () => {
+      const result = await admit(
+        doc(
+          {},
+          {
+            responses: {
+              R: {
+                ...r,
+                headers: { "X-Test": h },
+                content: {
+                  "text/plain": { ...h, example: { content: collision } },
+                },
+              },
+            },
+            parameters: { Q: { ...query, content: { "text/plain": h } } },
+          },
+        ),
+      );
+      expect(result.ok).toBe(true);
+      expect(result.value.operationFindings).toEqual([]);
+    });
+  },
+);

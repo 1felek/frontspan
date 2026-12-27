@@ -76,10 +76,14 @@ function checkExpansion(json, aliases) {
 export async function captureGraph(request) {
   const negations = [];
   const declarations = [];
+  const transports = new Map();
   const expected = new Map();
   const replacements = new Map();
   const aliases = new Map();
   const admitted = await captureWithForms(request, {
+    transport(pointer, kind, node) {
+      transports.set(pointer, { kind, node });
+    },
     schema(pointer, negated) {
       declarations.push(pointer);
       if (negated) negations.push(pointer);
@@ -142,5 +146,5 @@ export async function captureGraph(request) {
   const notEdges = negations
     .sort()
     .map((pointer) => ({ from: id(pointer), to: id(pointer + "/not") }));
-  return { ok: true, value: { resolved, notEdges }, declarations };
+  return { ok: true, value: { resolved, notEdges }, declarations, transports };
 }
