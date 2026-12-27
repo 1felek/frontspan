@@ -1,5 +1,7 @@
 # Decision register
 
+[Sprint 8 ADR-016/017 amendment](ADR-016-017-sprint-08-admission.md) (#143): conditional private OAS 3.0 structural admission only. No shipped support or carrier change.
+
 [Accepted S7-LAB architecture and acceptance amendment](ADR-017-018-019-020-sprint-07-lab.md) (#128, Option B): specification only, beside R3 and B3. No operational exception, implementation or run approval.
 
 [Accepted B3 amendment](ADR-017-018-019-020-sprint-07-b3.md) (#128): historical generation acceptance and isolated local HTTPS for the private pilot only. See the [maintainer decision](https://github.com/1felek/frontspan/pull/132#issuecomment-8076915410) and [#125 acceptance addendum](https://github.com/1felek/frontspan/issues/125#issuecomment-8076926762). R3 otherwise stands. No implementation or runtime admission implied.
