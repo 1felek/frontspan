@@ -73,7 +73,7 @@ function checkExpansion(json, aliases) {
 
 // Private handoff from captureOriginal only. The temporary root is never
 // published as raw evidence, nor is a loader granted to the graph.
-export async function captureGraph(request) {
+export async function captureGraph(request, configured) {
   const negations = [];
   const declarations = [];
   const transports = new Map();
@@ -81,6 +81,7 @@ export async function captureGraph(request) {
   const replacements = new Map();
   const aliases = new Map();
   const admitted = await captureWithForms(request, {
+    configured,
     transport(pointer, kind, node) {
       transports.set(pointer, { kind, node });
     },
