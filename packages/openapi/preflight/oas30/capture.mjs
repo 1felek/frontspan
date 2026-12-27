@@ -6,12 +6,14 @@ import {
   fstatSync,
   lstatSync,
   openSync,
+  opendirSync,
   readSync,
   realpathSync,
 } from "node:fs";
 import { extname, isAbsolute, join, resolve, sep } from "node:path";
-import { isDeepStrictEqual } from "node:util";
+import { isDeepStrictEqual, TextDecoder } from "node:util";
 import { loadConfig, loadEffectiveConfig } from "@frontspan/core/config";
+import { parseStrictJson } from "@frontspan/core/strict-json";
 import { decodeOriginal } from "./decode.mjs";
 import { validForms } from "./forms.mjs";
 import { createValidator } from "./validator.mjs";
@@ -79,9 +81,7 @@ function sameFile(a, b) {
   );
 }
 
-function capture(file) {
-  const before = lstatSync(file, { bigint: true });
-  requireLocation(before.isFile() && realpathSync.native(file) === file);
+function capture(file, before) {
   if (before.size > 1048576n) return failure("REF_LIMIT");
   const { O_RDONLY, O_NOFOLLOW, O_NONBLOCK } = constants;
   requireLocation(
@@ -104,6 +104,98 @@ function capture(file) {
   } finally {
     closeSync(fd);
   }
+}
+
+// Core discovers custom directories from the root document. Only project its
+// paths here; Core still owns all document loading, validation and policy.
+function separateInputs(projectRoot, rootFile, grant, evidence) {
+  const inputs = new Map();
+  function inspect(path, directory = false, optional = false) {
+    const stat = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+    if (!stat && optional) {
+      inputs.set(path, undefined);
+      return;
+    }
+    requireLocation(directory ? stat.isDirectory() : stat.isFile());
+    requireLocation(stat.dev !== grant.dev || stat.ino !== grant.ino);
+    inputs.set(path, stat);
+    return stat;
+  }
+  function directory(relative, optional = false) {
+    requireLocation(
+      typeof relative === "string" &&
+        relative.length <= 1024 &&
+        relative.isWellFormed(),
+    );
+    let path = projectRoot;
+    for (const part of relative.split("/")) {
+      requireLocation(part && part !== "." && part !== "..");
+      path = join(path, part);
+      if (!inspect(path, true, optional)) return;
+    }
+    requireLocation(realpathSync.native(path) === path);
+    return path;
+  }
+  const file = join(projectRoot, "frontspan.config.json");
+  const config = inspect(file);
+  for (const entry of evidence) {
+    const path = directory(
+      Object.getOwnPropertyDescriptor(entry, "packageDirectory")?.value,
+    );
+    requireLocation(!rootFile.startsWith(path + sep));
+    inspect(join(path, "package.json"));
+    inspect(join(path, "frontspan-preset.json"));
+  }
+  requireLocation(config.size <= 256n * 1024n);
+  const raw = capture(file, config);
+  requireLocation(raw.ok);
+  const { paths } = parseStrictJson(
+    new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
+      raw.bytes,
+    ),
+  );
+
+  // Match Core's aggregate listing bound and endpoint depth. Stat only: no
+  // document contents, symlink traversal or unbounded directory snapshots.
+  let remaining = 1024;
+  function scan(path, domains) {
+    if (!path) return;
+    const dir = opendirSync(path);
+    try {
+      for (let entry; (entry = dir.readSync());) {
+        requireLocation(remaining-- > 0);
+        const child = join(path, entry.name);
+        inspect(child, domains);
+        if (domains) scan(child, false);
+      }
+    } finally {
+      dir.closeSync();
+    }
+  }
+  for (const kind of ["resources", "endpoints", "environments"]) {
+    scan(
+      directory(paths?.[kind] ?? `frontspan/${kind}`, true),
+      kind === "endpoints",
+    );
+  }
+
+  // The public loaders reopen paths. Refuse substitutions across each await,
+  // including a newly populated optional directory or a same-byte replacement.
+  return () => {
+    requireLocation(sameFile(grant, lstatSync(rootFile, { bigint: true })));
+    for (const [path, before] of inputs) {
+      const now = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+      if (!before) requireLocation(!now);
+      else if (before.isDirectory())
+        requireLocation(
+          now.isDirectory() &&
+            before.dev === now.dev &&
+            before.ino === now.ino &&
+            before.ctimeNs === now.ctimeNs,
+        );
+      else requireLocation(sameFile(before, now));
+    }
+  };
 }
 
 function offline(config) {
@@ -174,28 +266,36 @@ export async function captureOriginal(request) {
     const parent = resolve(rootFile, "..");
     const dirs = directories(parent);
     fallback = "OAS_RESOURCE_INVALID";
+    const grant = lstatSync(rootFile, { bigint: true, throwIfNoEntry: false });
+    if (!grant) return failure("REF_FORBIDDEN");
+    requireLocation(
+      grant.isFile() && realpathSync.native(rootFile) === rootFile,
+    );
+    const checkMetadata = separateInputs(
+      projectRoot,
+      rootFile,
+      grant,
+      evidence,
+    );
+    function checkInputs() {
+      requireLocation(
+        root === directories(projectRoot) && dirs === directories(parent),
+      );
+      checkMetadata();
+    }
+    checkInputs();
     const authored = await loadConfig(projectRoot);
+    checkInputs();
     if (!authored.ok || !offline(authored.config)) return failure(fallback);
     const resource = authored.config.resources[0].value;
     if (join(projectRoot, resource.contract.path) !== rootFile)
       return failure("REF_FORBIDDEN");
-    // Preset verification must never open the contract as installation metadata.
-    for (const entry of evidence) {
-      const directory = Object.getOwnPropertyDescriptor(
-        entry,
-        "packageDirectory",
-      )?.value;
-      if (
-        typeof directory !== "string" ||
-        resource.contract.path.startsWith(directory + "/")
-      )
-        return failure(fallback);
-    }
     const effective = await loadEffectiveConfig(projectRoot, {
       evidence,
       profile,
       environmentProfile,
     });
+    checkInputs();
     if (
       !effective.ok ||
       effective.config.resources.length !== 1 ||
@@ -213,6 +313,7 @@ export async function captureOriginal(request) {
     // The public effective loader owns a separate authored read. Reject drift
     // in fields not exposed by effective policy (notably source method/path).
     const current = await loadConfig(projectRoot);
+    checkInputs();
     if (!current.ok || !isDeepStrictEqual(current.config, authored.config))
       return failure(fallback);
 
@@ -220,14 +321,10 @@ export async function captureOriginal(request) {
     if (![".json", ".yaml", ".yml"].includes(ext))
       return failure("REF_DOCUMENT_FORMAT");
     const format = ext === ".json" ? "json" : "yaml";
-    fallback = "REF_FORBIDDEN";
-    requireLocation(
-      root === directories(projectRoot) && dirs === directories(parent),
-    );
     fallback = "REF_UNRESOLVED";
-    const raw = capture(rootFile);
+    const raw = capture(rootFile, grant);
     if (!raw.ok) return raw;
-    requireLocation(dirs === directories(parent));
+    checkInputs();
     const { bytes } = raw;
     const rawDigest = `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
     if (rawDigest !== expectedRawDigest) return failure("OAS_RAW_PIN_MISMATCH");

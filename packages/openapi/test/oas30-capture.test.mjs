@@ -1,13 +1,21 @@
 import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
 import {
+  fstatSync,
+  linkSync,
+  lstatSync,
   mkdirSync,
+  readFileSync,
+  readSync,
+  renameSync,
   mkdtempSync,
   realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
+import { open } from "node:fs/promises";
+import { TextDecoder } from "node:util";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
@@ -22,6 +30,11 @@ const { createValidator, validate, validForms } = vi.hoisted(() => ({
 }));
 vi.mock("../preflight/oas30/validator.mjs", () => ({ createValidator }));
 vi.mock("../preflight/oas30/forms.mjs", () => ({ validForms }));
+
+vi.mock("node:fs", async (original) => {
+  const fs = await original();
+  return { ...fs, readSync: vi.fn(fs.readSync) };
+});
 
 function frozen(value) {
   if (value && typeof value === "object") {
@@ -195,7 +208,10 @@ describe("configured original capture", () => {
     validate.mockReturnValue(true);
     validForms.mockReturnValue(true);
   });
-  afterEach(() => rmSync(projectRoot, { recursive: true, force: true }));
+  afterEach(() => {
+    vi.restoreAllMocks();
+    rmSync(projectRoot, { recursive: true, force: true });
+  });
   async function refusal(input, code, phase = "load") {
     const result = await captureOriginal(input);
     expect(result).toEqual({
@@ -208,6 +224,166 @@ describe("configured original capture", () => {
     expect(JSON.stringify(result)).not.toContain(projectRoot);
     expect(JSON.stringify(result)).not.toContain("SECRET");
   }
+  // Observe both Core's asynchronous descriptor reads and the synchronous capture.
+  async function observe(file, text, onRead) {
+    const target = lstatSync(file, { bigint: true });
+    const events = [];
+    function record(stat, count) {
+      if (stat.dev === target.dev && stat.ino === target.ino && count)
+        events.push(["read", count]);
+    }
+    const handle = await open(file);
+    const prototype = Object.getPrototypeOf(handle);
+    await handle.close();
+    const read = prototype.read;
+    vi.spyOn(prototype, "read").mockImplementation(async function (...args) {
+      const result = await read.apply(this, args);
+      record(fstatSync(this.fd, { bigint: true }), result.bytesRead);
+      onRead?.();
+      return result;
+    });
+    const fs = await vi.importActual("node:fs");
+    readSync.mockImplementation((fd, ...args) => {
+      const count = fs.readSync(fd, ...args);
+      record(fstatSync(fd, { bigint: true }), count);
+      return count;
+    });
+    const decode = TextDecoder.prototype.decode;
+    vi.spyOn(TextDecoder.prototype, "decode").mockImplementation(function (
+      bytes,
+      ...args
+    ) {
+      if (bytes && Buffer.from(bytes).equals(Buffer.from(text)))
+        events.push("decode");
+      return decode.call(this, bytes, ...args);
+    });
+    return events;
+  }
+  const manifest =
+    '{"name":"@synthetic/offline","version":"1.0.0","exports":{"./frontspan-preset.json":"./frontspan-preset.json"}}';
+  const preset = '{"schemaVersion":1,"defaults":{},"policy":{}}';
+  function withPreset(input, packageDirectory = "installed") {
+    const pin = { package: "@synthetic/offline", version: "1.0.0" };
+    put("frontspan.config.json", { ...config, presets: [pin] });
+    put(join(packageDirectory, "package.json"), manifest);
+    put(join(packageDirectory, "frontspan-preset.json"), preset);
+    input.evidence = [
+      { ...pin, packageDirectory, expectedDigest: digest(preset) },
+    ];
+  }
+  test.each([
+    "frontspan.config.json",
+    resourcePath,
+    endpointPath,
+    "frontspan/environments/dev.json",
+    "installed/package.json",
+    "installed/frontspan-preset.json",
+  ])("does not read or decode a grant hard-linked to %s", async (path) => {
+    const input = project();
+    withPreset(input);
+    if (path.includes("environments")) put(path, "SECRET");
+    const file = join(projectRoot, path);
+    rmSync(input.rootFile);
+    linkSync(file, input.rootFile);
+    const events = await observe(file, readFileSync(file));
+    const result = await captureOriginal(input);
+    expect(events).toEqual([]);
+    expect(result.diagnostics[0].code).toBe("OAS_RESOURCE_INVALID");
+    expect(validate).not.toHaveBeenCalled();
+  });
+  test.for([
+    ["installed", "INSTALLED"],
+    ["café", "cafe\u0301"],
+  ])(
+    "checks real filesystem aliases of %s before metadata reads",
+    async ([stored, alias], { skip }) => {
+      const input = project(`${stored}/package.json`);
+      withPreset(input, stored);
+      const alternate = join(projectRoot, alias, "package.json");
+      const stat = lstatSync(alternate, {
+        bigint: true,
+        throwIfNoEntry: false,
+      });
+      if (!stat) return skip("volume distinguishes these names");
+      expect(stat.ino).toBe(lstatSync(input.rootFile, { bigint: true }).ino);
+      input.rootFile = realpathSync.native(input.rootFile);
+      input.evidence[0].packageDirectory = alias;
+      const events = await observe(input.rootFile, manifest);
+      await refusal(input, "OAS_RESOURCE_INVALID");
+      expect(events).toEqual([]);
+    },
+  );
+  test("checks custom config directories before Core can decode the grant", async () => {
+    const input = project("custom/domain/other.json");
+    put("frontspan.config.json", { ...config, paths: { endpoints: "custom" } });
+    const events = await observe(input.rootFile, source);
+    await refusal(input, "OAS_RESOURCE_INVALID");
+    expect(events).toEqual([]);
+  });
+  test("refuses replacement of the grant during configuration even with matching bytes", async () => {
+    const input = project();
+    put("replacement", source);
+    const change = vi
+      .fn()
+      .mockImplementationOnce(() =>
+        renameSync(join(projectRoot, "replacement"), input.rootFile),
+      );
+    const events = await observe(input.rootFile, source, change);
+    await refusal(input, "OAS_RESOURCE_INVALID");
+    expect(change).toHaveBeenCalled();
+    expect(events).toEqual([]);
+  });
+  test.each(["directory", "manifest"])(
+    "refuses %s substitution before capture",
+    async (kind) => {
+      const input = project();
+      withPreset(input);
+      const change = vi.fn().mockImplementationOnce(() => {
+        if (kind === "directory") {
+          const dir = dirname(input.rootFile);
+          renameSync(dir, join(projectRoot, "old"));
+          mkdirSync(dir);
+          renameSync(join(projectRoot, "old/items.json"), input.rootFile);
+        } else {
+          const file = join(projectRoot, "installed/package.json");
+          renameSync(file, join(projectRoot, "old"));
+          linkSync(input.rootFile, file);
+        }
+      });
+      const events = await observe(input.rootFile, source, change);
+      await refusal(input, "OAS_RESOURCE_INVALID");
+      expect(change).toHaveBeenCalled();
+      expect(events).toEqual([]);
+    },
+  );
+  test("reads once, decodes only on pin match, and permits unrelated hard links", async () => {
+    const input = project();
+    withPreset(input);
+    renameSync(
+      join(projectRoot, "frontspan/resources"),
+      join(projectRoot, "custom"),
+    );
+    put("frontspan.config.json", {
+      ...config,
+      paths: { resources: "custom" },
+      presets: [{ package: "@synthetic/offline", version: "1.0.0" }],
+    });
+    linkSync(input.rootFile, join(projectRoot, "unrelated"));
+    const events = await observe(input.rootFile, source);
+    await refusal(
+      { ...input, expectedRawDigest: digest("wrong") },
+      "OAS_RAW_PIN_MISMATCH",
+    );
+    expect(events).toEqual([["read", Buffer.byteLength(source)]]);
+    events.length = 0;
+    expect((await captureOriginal(input)).ok).toBe(true);
+    expect(events).toEqual([
+      ["read", Buffer.byteLength(source)],
+      "decode",
+      "decode",
+    ]);
+    expect(validate).toHaveBeenCalledTimes(1);
+  });
   test("preflights even before reading input options", async () => {
     createValidator.mockImplementation(() => {
       throw new Error(projectRoot);

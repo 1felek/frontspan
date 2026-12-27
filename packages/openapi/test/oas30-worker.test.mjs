@@ -1,6 +1,7 @@
 import { Buffer } from "node:buffer";
 import {
   cpSync,
+  existsSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -205,6 +206,67 @@ test.runIf(mac)(
       expect(validate(frame())).toBe(true);
     }),
   30000,
+);
+
+function checkDenial(dir, validate, body) {
+  // The real worker rejects this frame. Only an observed denial should flip it.
+  const input = frame({});
+  expect(validate(input)).toBe(false);
+  writeFileSync(
+    join(dir, "worker.mjs"),
+    'import process from "node:process"; for await (const chunk of process.stdin) {}\n' +
+      body,
+  );
+  expect(validate(input)).toBe(true);
+}
+
+test.runIf(mac)("OAS 3.0 launch denies a synthetic file write", () =>
+  isolatedCopy((dir, validate) => {
+    checkDenial(
+      dir,
+      validate,
+      `
+      import { writeFileSync } from "node:fs";
+      try {
+        writeFileSync(new URL("./synthetic.txt", import.meta.url), "synthetic", { flag: "wx" });
+        process.stdout.write("0\\n");
+      } catch (error) {
+        if (error.code !== "ERR_ACCESS_DENIED" || error.permission !== "FileSystemWrite") throw error;
+        process.stdout.write("1\\n");
+      }
+    `,
+    );
+    expect(existsSync(join(dir, "synthetic.txt"))).toBe(false);
+  }),
+);
+
+test.runIf(mac)("OAS 3.0 launch denies an ephemeral loopback bind", () =>
+  isolatedCopy((dir, validate) => {
+    checkDenial(
+      dir,
+      validate,
+      `
+      import { createServer } from "node:net";
+      const server = createServer();
+      // Node 26 throws from async listen setup before the OS bind.
+      if (process.versions.node.startsWith("26.")) {
+        process.once("uncaughtException", (error) => {
+          if (error.code !== "ERR_ACCESS_DENIED" || error.permission !== "Net") throw error;
+          process.stdout.write("1\\n");
+        });
+      } else {
+        server.once("error", (error) => {
+          if (error.syscall !== "listen" || !["EPERM", "EACCES"].includes(error.code)) throw error;
+          process.stdout.write("1\\n");
+        });
+      }
+      server.listen(0, "127.0.0.1", () => {
+        server.close();
+        process.stdout.write("0\\n");
+      });
+    `,
+    );
+  }),
 );
 
 test.runIf(mac)(

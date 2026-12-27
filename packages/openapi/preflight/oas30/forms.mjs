@@ -47,7 +47,6 @@ export function validForms(document) {
   if (!object(document)) return false;
   let remaining = 8 * 1024 ** 2;
   let edges = 10000;
-  const edge = (value) => --edges >= 0 && fragment(value);
   // Charge expanded RFC 6901 prefixes without allocating pointer strings.
   function prefix(parent, key) {
     let size = parent + 1 + key.length;
@@ -57,6 +56,13 @@ export function validForms(document) {
   }
   function visit(kind, node, at) {
     if (remaining < 0) return false;
+    if (kind === "reference" || kind === "mappingValue")
+      return (
+        --edges >= 0 &&
+        typeof node === "string" &&
+        ((kind === "mappingValue" && componentName.test(node)) ||
+          fragment(node))
+      );
     if (!object(node)) return true; // Container types are checked by the schema.
     const slot = (key, child) =>
       !Object.hasOwn(node, key) || visit(child, node[key], prefix(at, key));
@@ -64,10 +70,12 @@ export function validForms(document) {
       const values = node[key];
       if (!object(values) && !Array.isArray(values)) return true;
       const base = prefix(at, key);
-      return Object.keys(values).every(
-        (name) =>
-          !accept(name) || visit(child, values[name], prefix(base, name)),
-      );
+      if (remaining < 0) return false;
+      for (const name in values) {
+        if (!Object.hasOwn(values, name) || !accept(name)) continue;
+        if (!visit(child, values[name], prefix(base, name))) return false;
+      }
+      return true;
     }
     if (kind === "document")
       return (
@@ -83,7 +91,7 @@ export function validForms(document) {
       );
     if (kind === "path")
       return (
-        (!Object.hasOwn(node, "$ref") || edge(node.$ref)) &&
+        slot("$ref", "reference") &&
         entries("parameters", "parameter") &&
         methods.every((key) => slot(key, "operation"))
       );
@@ -101,30 +109,29 @@ export function validForms(document) {
         entries("encoding", "encoding")
       );
     if (kind === "encoding") return entries("headers", "parameter");
+    if (kind === "discriminator") return entries("mapping", "mappingValue");
+    // A Callback map may itself have a Path Item named "$ref".
+    if (
+      kind === "callback" &&
+      (!Object.hasOwn(node, "$ref") || object(node.$ref))
+    )
+      return Object.keys(node).every(
+        (key) => key.startsWith("x-") || slot(key, "path"),
+      );
     // Only the remaining typed alternatives admit Reference Objects. In
     // particular, never inspect arbitrary example, default or extension data.
     if (Object.hasOwn(node, "$ref"))
-      return Object.keys(node).length === 1 && edge(node.$ref);
+      return Object.keys(node).length === 1 && slot("$ref", "reference");
     switch (kind) {
-      case "schema": {
-        const mapping = node.discriminator?.mapping;
-        if (
-          object(mapping) &&
-          !Object.values(mapping).every(
-            (value) =>
-              typeof value === "string" &&
-              (componentName.test(value) || edge(value)),
-          )
-        )
-          return false;
+      case "schema":
         return (
+          slot("discriminator", "discriminator") &&
           entries("properties", "schema") &&
           ["items", "not", "additionalProperties"].every((key) =>
             slot(key, "schema"),
           ) &&
           ["oneOf", "allOf", "anyOf"].every((key) => entries(key, "schema"))
         );
-      }
       case "response":
         return (
           entries("headers", "parameter") &&
@@ -139,12 +146,8 @@ export function validForms(document) {
         );
       case "body":
         return entries("content", "media");
-      case "callback":
-        return Object.keys(node).every(
-          (key) => key.startsWith("x-") || slot(key, "path"),
-        );
       case "link":
-        return !Object.hasOwn(node, "operationRef") || edge(node.operationRef);
+        return slot("operationRef", "reference");
       case "example":
       case "security":
         return true;
