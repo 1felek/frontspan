@@ -336,45 +336,74 @@ it("rejects stale or cross-role evidence and carrier drift", () =>
     expect(await replay()).toBeUndefined();
   }));
 
-it("refuses even Core-valid changes with independently refreshed candidate pins", () =>
-  fixture(async ({ root, resource, endpoint, staged, after, replay }) => {
-    for (const [path, original, change] of [
-      [rootPath, root, (r) => (r.project.name = "another")],
-      [rootPath, root, (r) => (r.modules.validation = false)],
-      [rootPath, root, (r) => (r.modules.query = true)],
-      [
-        resourcePath,
-        resource,
-        (r) => (r.upstream.auth = { kind: "forward", adapterId: "session" }),
-      ],
-      [
-        resourcePath,
-        resource,
-        (r) => (r.direct.publicBaseUrl.value = "http://widgets.test"),
-      ],
-      [
-        resourcePath,
-        resource,
-        (r) => (r.upstream.baseUrl.value = "https://backend.test:8443"),
-      ],
-      [resourcePath, resource, (r) => (r.defaults = { timeoutMs: 15000 })],
-      [endpointPath, endpoint, (e) => (e.policies.validation = "warn")],
-      [endpointPath, endpoint, (e) => (e.policies.retries = 1)],
-      [endpointPath, endpoint, (e) => (e.name = "otherName")],
-      [endpointPath, endpoint, (e) => (e.source.path = "/changed/{id}")],
-      [endpointPath, endpoint, (e) => (e.response.mapping = { data: "/id" })],
-    ]) {
+// Each mutation starts from the same clean pair, never another case's pins.
+it.each([
+  ["project name", rootPath, "root", (r) => (r.project.name = "another")],
+  ["validation", rootPath, "root", (r) => (r.modules.validation = false)],
+  ["query", rootPath, "root", (r) => (r.modules.query = true)],
+  [
+    "auth",
+    resourcePath,
+    "resource",
+    (r) => (r.upstream.auth = { kind: "forward", adapterId: "session" }),
+  ],
+  [
+    "public URL",
+    resourcePath,
+    "resource",
+    (r) => (r.direct.publicBaseUrl.value = "http://widgets.test"),
+  ],
+  [
+    "upstream port",
+    resourcePath,
+    "resource",
+    (r) => (r.upstream.baseUrl.value = "https://backend.test:8443"),
+  ],
+  [
+    "timeout",
+    resourcePath,
+    "resource",
+    (r) => (r.defaults = { timeoutMs: 15000 }),
+  ],
+  [
+    "validation policy",
+    endpointPath,
+    "endpoint",
+    (e) => (e.policies.validation = "warn"),
+  ],
+  ["retries", endpointPath, "endpoint", (e) => (e.policies.retries = 1)],
+  ["endpoint name", endpointPath, "endpoint", (e) => (e.name = "otherName")],
+  [
+    "source path",
+    endpointPath,
+    "endpoint",
+    (e) => (e.source.path = "/changed/{id}"),
+  ],
+  [
+    "response mapping",
+    endpointPath,
+    "endpoint",
+    (e) => (e.response.mapping = { data: "/id" }),
+  ],
+])(
+  "refuses Core-valid %s change with independently refreshed candidate pins",
+  (_, path, key, change) =>
+    fixture(async (pair) => {
+      const { staged, after, replay } = pair;
+      const original = pair[key];
       const copy = JSON.parse(JSON.stringify(original));
       change(copy);
       const file = join(staged, path);
       await writeFile(file, bytes(copy));
-      Object.assign(after, await settings(staged), {
-        revision: (await inspectRevision(staged, options)).revision,
-      });
+      const refreshed = await settings(staged);
+      const { revision } = await inspectRevision(staged, options);
+      expect(revision).toBeTypeOf("string");
+      expect(revision).not.toBe(after.revision);
+      Object.assign(after, refreshed, { revision });
       expect(await replay(), canonical(copy)).toBeUndefined();
       await writeFile(file, bytes(original));
-    }
-  }));
+    }),
+);
 
 it("binds both destination references even when the policy digest is unchanged", () =>
   fixture(async ({ resource, staged, after, replay }) => {
@@ -414,24 +443,30 @@ it("rejects ambiguous or missing direct eligibility before replay", () =>
     }
   }));
 
-it("rejects raw, snapshot, lock and generated before-image drift on either checkout", () =>
-  fixture(async ({ original, staged, replay, snapshotPath }) => {
-    for (const dir of [original, staged]) {
-      for (const path of [
-        rawPath,
-        snapshotPath,
-        lockPath,
-        "src/generated/index.ts",
-        "src/generated/widgets/types.ts",
-        "src/generated/widgets/index.ts",
-      ]) {
-        const file = join(dir, path);
-        const saved = await readFile(file);
-        await writeFile(file, Buffer.concat([saved, Buffer.from(" ")]));
-        expect(await replay()).toBeUndefined();
-        await writeFile(file, saved);
-      }
-    }
+for (const role of ["original", "staged"]) {
+  it.each([
+    rawPath,
+    "snapshot",
+    lockPath,
+    "src/generated/index.ts",
+    "src/generated/widgets/types.ts",
+    "src/generated/widgets/index.ts",
+  ])("rejects " + role + " before-image drift: %s", (path) =>
+    fixture(async (pair) => {
+      const file = join(
+        pair[role],
+        path === "snapshot" ? pair.snapshotPath : path,
+      );
+      const saved = await readFile(file);
+      await writeFile(file, Buffer.concat([saved, Buffer.from(" ")]));
+      expect(await pair.replay()).toBeUndefined();
+      await writeFile(file, saved);
+    }),
+  );
+}
+
+it("rejects an occupied staged service file", () =>
+  fixture(async ({ staged, replay }) => {
     await create(staged, "src/generated/widgets/service.ts", "occupied");
     expect(await replay()).toBeUndefined();
   }));

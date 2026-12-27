@@ -393,6 +393,7 @@ export async function captureWithForms(request, collect) {
           policyRef: effective.config.endpoints[i].id,
         };
       }),
+      authored.config.paths.generated,
     );
     const value = Object.freeze({
       resourceId: resource.id,
