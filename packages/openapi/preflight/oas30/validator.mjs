@@ -1,6 +1,14 @@
 import { Buffer } from "node:buffer";
 import { spawnSync } from "node:child_process";
-import { readFileSync, realpathSync, statSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  openSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+} from "node:fs";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
 import process from "node:process";
@@ -54,7 +62,7 @@ export class ValidationError extends Error {
   }
 }
 
-function launchArguments() {
+function launchArguments(grant) {
   const openapi = fileURLToPath(new URL("../../", import.meta.url)).replace(
     /\/$/u,
     "",
@@ -76,31 +84,35 @@ function launchArguments() {
     join(core, "dist/strict-json.js"),
   ]);
   function requireFile(path) {
-    if (realpathSync(path) !== path || !statSync(path).isFile())
+    const stat = statSync(path, { bigint: true });
+    if (
+      realpathSync(path) !== path ||
+      !stat.isFile() ||
+      (grant && stat.dev === grant.dev && stat.ino === grant.ino)
+    )
       throw new ValidationError("OAS_VALIDATOR_UNAVAILABLE");
+    return stat;
   }
   for (const path of reads) requireFile(path);
-  function verifyManifest(root, name, version) {
+  const manifests = [];
+  function registerManifest(root, name, version) {
     const path = join(root, "package.json");
-    requireFile(path);
-    const manifest = JSON.parse(readFileSync(path, "utf8"));
-    if (manifest.name !== name || manifest.version !== version)
-      throw new ValidationError("OAS_VALIDATOR_UNAVAILABLE");
+    manifests.push({ path, name, version, stat: requireFile(path) });
   }
-  verifyManifest(openapi, "@frontspan/openapi", "0.0.0");
-  verifyManifest(core, "@frontspan/core", "0.0.0");
+  registerManifest(openapi, "@frontspan/openapi", "0.0.0");
+  registerManifest(core, "@frontspan/core", "0.0.0");
   if (realpathSync(join(localModules, "@frontspan/core")) !== core)
     throw new ValidationError("OAS_VALIDATOR_UNAVAILABLE");
 
   // Workspace only. Grant each runtime package and its resolution spelling,
   // never the store, the workspace, or js-yaml's CLI dependency.
-  function verifyPackage(modules, name, version, grant) {
+  function verifyPackage(modules, name, version, allowRead) {
     const link = join(modules, name);
     const root = realpathSync(link);
     if (root !== join(store, name + "@" + version, "node_modules", name))
       throw new ValidationError("OAS_VALIDATOR_UNAVAILABLE");
-    verifyManifest(root, name, version);
-    if (grant) {
+    registerManifest(root, name, version);
+    if (allowRead) {
       reads.add(link);
       reads.add(root);
     }
@@ -113,6 +125,29 @@ function launchArguments() {
     "3.0.4",
     false,
   );
+
+  // Inventory every manifest before consuming any. Bind each read to the
+  // checked inode, under the same stable-directory assumption as capture.
+  for (const { path, name, version, stat } of manifests) {
+    const fd = openSync(
+      path,
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+    );
+    try {
+      const opened = fstatSync(fd, { bigint: true });
+      if (
+        !opened.isFile() ||
+        opened.dev !== stat.dev ||
+        opened.ino !== stat.ino
+      )
+        throw new ValidationError("OAS_VALIDATOR_UNAVAILABLE");
+      const manifest = JSON.parse(readFileSync(fd, "utf8"));
+      if (manifest.name !== name || manifest.version !== version)
+        throw new ValidationError("OAS_VALIDATOR_UNAVAILABLE");
+    } finally {
+      closeSync(fd);
+    }
+  }
 
   // Node interprets a wildcard in a permission path as a pattern.
   const readFlags = [...reads].map((path) => {
@@ -161,10 +196,13 @@ function run(args, input) {
 }
 
 export function createValidator() {
+  return preflightValidator()();
+}
+
+export function preflightValidator() {
   if (process.platform !== "darwin") {
     throw new ValidationError("OAS_VALIDATOR_UNAVAILABLE");
   }
-  let args;
   try {
     // Test actual sandbox and Node flag availability before any filesystem
     // setup. The probe does not load validator modules or consume a document.
@@ -177,7 +215,16 @@ export function createValidator() {
       Buffer.alloc(0),
     );
     if (!available) throw new ValidationError("OAS_VALIDATOR_UNAVAILABLE");
-    args = launchArguments();
+    return prepareValidator;
+  } catch {
+    throw new ValidationError("OAS_VALIDATOR_UNAVAILABLE");
+  }
+}
+
+function prepareValidator(grant) {
+  let args;
+  try {
+    args = launchArguments(grant);
   } catch {
     throw new ValidationError("OAS_VALIDATOR_UNAVAILABLE");
   }

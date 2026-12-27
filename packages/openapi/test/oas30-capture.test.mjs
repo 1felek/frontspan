@@ -23,12 +23,12 @@ import { decodeOriginal } from "../preflight/oas30/decode.mjs";
 import { captureOriginal } from "../preflight/oas30/capture.mjs";
 
 // Capture orchestration only. Neither double is structural admission evidence.
-const { createValidator, validate, validForms } = vi.hoisted(() => ({
-  createValidator: vi.fn(),
+const { preflightValidator, validate, validForms } = vi.hoisted(() => ({
+  preflightValidator: vi.fn(),
   validate: vi.fn(),
   validForms: vi.fn(),
 }));
-vi.mock("../preflight/oas30/validator.mjs", () => ({ createValidator }));
+vi.mock("../preflight/oas30/validator.mjs", () => ({ preflightValidator }));
 vi.mock("../preflight/oas30/forms.mjs", () => ({ validForms }));
 
 vi.mock("node:fs", async (original) => {
@@ -204,7 +204,7 @@ describe("configured original capture", () => {
   beforeEach(() => {
     projectRoot = realpathSync.native(mkdtempSync(join(tmpdir(), "oas30-")));
     vi.resetAllMocks();
-    createValidator.mockReturnValue(validate);
+    preflightValidator.mockReturnValue(() => validate);
     validate.mockReturnValue(true);
     validForms.mockReturnValue(true);
   });
@@ -385,7 +385,7 @@ describe("configured original capture", () => {
     expect(validate).toHaveBeenCalledTimes(1);
   });
   test("preflights even before reading input options", async () => {
-    createValidator.mockImplementation(() => {
+    preflightValidator.mockImplementation(() => {
       throw new Error(projectRoot);
     });
     const get = vi.fn();

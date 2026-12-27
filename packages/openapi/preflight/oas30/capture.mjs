@@ -16,7 +16,7 @@ import { loadConfig, loadEffectiveConfig } from "@frontspan/core/config";
 import { parseStrictJson } from "@frontspan/core/strict-json";
 import { decodeOriginal } from "./decode.mjs";
 import { validForms } from "./forms.mjs";
-import { createValidator } from "./validator.mjs";
+import { preflightValidator } from "./validator.mjs";
 
 const messages = {
   OAS_RAW_PIN_REQUIRED: "A valid raw input pin is required.",
@@ -220,11 +220,11 @@ function offline(config) {
 // The caller independently supplies a canonical absolute file grant and pin,
 // not a locator derived from the authored configuration or the contract.
 export async function captureOriginal(request) {
-  let validate;
+  let prepare;
   try {
     // Even Core's authored loader inspects contract path metadata.
-    validate = createValidator();
-    if (typeof validate !== "function") throw new Error();
+    prepare = preflightValidator();
+    if (typeof prepare !== "function") throw new Error();
   } catch {
     return failure("OAS_VALIDATOR_UNAVAILABLE", "parse");
   }
@@ -271,6 +271,13 @@ export async function captureOriginal(request) {
     requireLocation(
       grant.isFile() && realpathSync.native(rootFile) === rootFile,
     );
+    let validate;
+    try {
+      validate = prepare(grant);
+      if (typeof validate !== "function") throw new Error();
+    } catch {
+      return failure("OAS_VALIDATOR_UNAVAILABLE", "parse");
+    }
     const checkMetadata = separateInputs(
       projectRoot,
       rootFile,
