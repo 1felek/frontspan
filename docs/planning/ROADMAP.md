@@ -12,7 +12,7 @@ Logical sprint groups, not calendar commitments. Status reflects verified delive
 | 5         | Local Studio read-only milestone; bounded config editing conditional                       | Deferred; see the [backlog](STUDIO-FUTURE-BACKLOG.md)                                          |
 | 6         | Private types-only adoption in an existing Next.js app (reduced scope)                     | Implemented and verified on macOS; [exit record](../testing/SPRINT-06-EXIT.md)                 |
 | 7         | Verified Runtime Engineering Foundations                                                   | [Reduced exit approved](../testing/SPRINT-07-EXIT.md) at `bb67b79`; runtime remains in R1      |
-| 8         | Offline OpenAPI 3.0.x Import to Deterministic TypeScript                                   | [Private workspace verified](../testing/SPRINT-08-EXIT.md); [exit pending](SPRINT-08.md)       |
+| 8         | Offline OpenAPI 3.0.x Import to Deterministic TypeScript                                   | [Private workspace verified](../testing/SPRINT-08-EXIT.md); [complete](SPRINT-08.md)           |
 | 9         | Platform compatibility, CLI usability and private package/release readiness                | Isolation, byte identity, diagnostics and physical verification; not publication               |
 | 10        | Local Studio workflow validation and developer experience                                  | [Compare the guarded stub with CLI first](STUDIO-FUTURE-BACKLOG.md); no activation             |
 | R1        | Installed Runtime Delivery and Operational Acceptance                                      | [Original runtime objective](SPRINT-07.md); independently gated, not scheduled after Sprint 10 |

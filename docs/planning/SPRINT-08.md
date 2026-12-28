@@ -1,8 +1,8 @@
 # Sprint 8 — Offline OpenAPI 3.0.x Import to Deterministic TypeScript
 
-**S8-01 through S8-08 accepted. [S8-09](https://github.com/1felek/frontspan/issues/160) exit review pending.** The [support matrix and acceptance record](../testing/SPRINT-08-EXIT.md) covers the private macOS workspace only. The [Swagger importer](../decisions/ADR-017-sprint-02-import-addendum.md) and installed product boundary have not expanded.
+**Sprint 8 complete within the verified private scope. [S8-09 exit approved](https://github.com/1felek/frontspan/issues/160#issuecomment-8159388809).** The [support matrix and acceptance record](../testing/SPRINT-08-EXIT.md) covers the private macOS workspace only. The [Swagger importer](../decisions/ADR-017-sprint-02-import-addendum.md) and installed product boundary have not expanded.
 
-The requirements below describe the verified sequence from configured original bytes to typed consumer compilation and read-only comparison. The [admission amendment](../decisions/ADR-016-017-sprint-08-admission.md) and [private replay amendment and clarification](../decisions/ADR-018-sprint-08-replay.md) landed before their respective implementations. [Review gates](AUTONOMOUS-DEVELOPMENT.md) still apply; sprint completion requires separate explicit approval.
+The requirements below describe the verified sequence from configured original bytes to typed consumer compilation and read-only comparison. The [admission amendment](../decisions/ADR-016-017-sprint-08-admission.md) and [private replay amendment and clarification](../decisions/ADR-018-sprint-08-replay.md) landed before their respective implementations. [Review gates](AUTONOMOUS-DEVELOPMENT.md) were satisfied, including explicit sprint completion approval.
 
 ## S8-01 — Decide structural validation first
 
