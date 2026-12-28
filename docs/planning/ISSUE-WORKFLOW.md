@@ -11,6 +11,8 @@ Maintainer decision: GitHub Issues and repository planning documents are suffici
 
 ## Lifecycle
 
+ChatGPT (Codex) owns the GitHub actions below. Claude returns local changes and evidence through the [assignment and handoff procedure](AGENT-WORKFLOW.md).
+
 Use issue comments with a consistent prefix (Status: Backlog, Ready, In Progress, In Review, Blocked or Done). An open issue without a status is Backlog. Use equivalent labels when configured; labels and milestones are optional, never prerequisites. A closed issue is Done only when completion evidence exists; canceled/duplicate tasks must state the reason.
 
 Before starting: inspect the active sprint, existing open PRs, issue comments and dependencies. Only claim a ready task; post status and intended scope. Avoid duplicate claims. For concurrent agents, the maintainer/coordinator allocates issues explicitly; comments are not atomic locks.
