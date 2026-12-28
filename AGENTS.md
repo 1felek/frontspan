@@ -6,7 +6,9 @@ Read README.md, docs/product/PRD.md, docs/product/SCOPE.md, docs/architecture/AR
 
 ## Task coordination
 
-GitHub Issues are the task system of record; GitHub Projects is not required. Follow [the issue workflow](docs/planning/ISSUE-WORKFLOW.md) and the active sprint plan. Check prerequisites and claim work in the issue before editing. Keep status and verification evidence in the issue; do not treat an unmerged PR as completed work.
+Follow the [ChatGPT and Claude workflow](docs/planning/AGENT-WORKFLOW.md). ChatGPT (Codex) manages GitHub issues, branches, PRs, review coordination and eligible merges. Claude owns local implementation and verification for one assigned issue. Management claims work before Claude edits. Route findings back to Claude and preserve maintainer-only decisions.
+
+GitHub Issues are the task system of record; GitHub Projects is not required. Follow [the issue workflow](docs/planning/ISSUE-WORKFLOW.md) and the active sprint plan. As coordinator, check prerequisites and claim work in the issue before editing. Keep status and verification evidence in the issue; do not treat an unmerged PR as completed work.
 
 ## Work boundaries
 
