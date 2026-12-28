@@ -32,6 +32,20 @@ function prepare(input, role, key) {
   return { bytes: copy, pins: pins.value };
 }
 
+function roleEvidence({
+  bindingDigest,
+  contextDigest,
+  generationDigest,
+  resourcePin,
+}) {
+  return {
+    bindingDigest,
+    contextDigest,
+    generationDigest,
+    snapshotDigest: resourcePin.snapshotDigest,
+  };
+}
+
 function localeProof(old, next) {
   const endpointId = "catalog.detail";
   const endpoint = next.selectedIR.endpoints[endpointId];
@@ -76,8 +90,8 @@ function localeProof(old, next) {
   );
   requireValid(changed.length === 1);
   return {
-    baseline: old.resourcePin.snapshotDigest,
-    candidate: next.resourcePin.snapshotDigest,
+    baseline: roleEvidence(old),
+    candidate: roleEvidence(next),
     operationId,
     endpointId,
     parameterIndex,

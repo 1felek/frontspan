@@ -148,6 +148,20 @@ describe.runIf(process.platform === "darwin")("private replay invalid", () => {
     }
   }, 20000);
 
+  test.each([
+    "/Volumes/synthetic/private.pem",
+    "/etc/synthetic/token",
+    "/opt/local/private",
+    "/paths/not-a-pointer-here",
+  ])(
+    "refuses absolute host literal %s even in unused schemas",
+    async (literal) => {
+      const doc = extended();
+      doc.components.schemas.Unused = { type: "string", enum: [literal] };
+      await expect(capture(doc)).rejects.toThrow(refusal);
+    },
+  );
+
   test("rejects malformed and noncanonical bytes even with a matching byte pin", () => {
     const text = snapshotUtf8(base.bytes);
     const body = text.slice(0, -1);

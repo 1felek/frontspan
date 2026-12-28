@@ -44,20 +44,27 @@ const toolchain = Object.freeze({
 function bounded(value, snapshot = false) {
   let nodes = 100_000,
     units = 8 * 1024 ** 2;
-  function charge(text) {
+  function charge(text, slot) {
     units -= text.length;
     requireValid(units >= 0);
     // Do not silently rewrite credential, URL or machine-path literals in semantic slots.
     if (snapshot)
       requireValid(
-        !/(:\/\/|file:|^\\\\|^\/\/|^\/(?:Users|home|private|tmp|var)\/|^[a-z]:[\\/])/iu.test(
-          text,
-        ) && !/\b(?:basic|bearer)\s+\S/iu.test(text),
+        !/(:\/\/|file:|^\\\\|^\/\/|^[a-z]:[\\/])/iu.test(text) &&
+          (!/^\s*\//u.test(text) ||
+            [
+              "path",
+              "pointer",
+              "fromPointer",
+              "toPointer",
+              "unsupported",
+            ].includes(slot)) &&
+          !/\b(?:basic|bearer)\s+\S/iu.test(text),
       );
   }
-  function visit(item, depth) {
+  function visit(item, depth, slot) {
     requireValid(--nodes >= 0 && depth <= 64 && !isProxy(item));
-    if (typeof item === "string") charge(item);
+    if (typeof item === "string") charge(item, slot);
     if (item === null || typeof item !== "object") {
       requireValid(
         item === null ||
@@ -85,7 +92,7 @@ function bounded(value, snapshot = false) {
       const field = Object.getOwnPropertyDescriptor(item, key);
       requireValid(field.enumerable && Object.hasOwn(field, "value"));
       charge(key);
-      visit(field.value, depth + 1);
+      visit(field.value, depth + 1, array ? slot : key);
     }
   }
   visit(value, 0);
@@ -349,6 +356,7 @@ export function verify(role, bytes, pins) {
       snapshot,
       selectedIR,
       artifacts: rendered.artifacts,
+      bindingDigest: actual.bindingDigest,
       resourcePin: { rawDigest, sourceDigest: semantic, snapshotDigest },
       contextDigest,
       generationDigest,

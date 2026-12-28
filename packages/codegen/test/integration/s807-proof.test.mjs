@@ -1,11 +1,15 @@
 import process from "node:process";
 import { beforeAll, describe, expect, test } from "vitest";
-import { verify } from "../../../../scripts/oas30-replay-codec.mjs";
+import { appendFileSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { configured } from "../../../../scripts/oas30-fixture.mjs";
+import { byteDigest } from "../../src/sync/snapshot-bytes.mjs";
+import { provision, verify } from "../../../../scripts/oas30-replay-codec.mjs";
 import { comparePrivateReplay, compareSync } from "../../src/sync/diff.js";
 import { observePublicSurface } from "../../src/sync/public-surface.js";
 import { verifySnapshot } from "../../src/sync/snapshot.js";
 import { bytes, changeText, fixture, resource } from "../sync/diff-fixture.mjs";
-import { side } from "./s807-fixture.mjs";
+import { side, document, endpoints } from "./s807-fixture.mjs";
 
 const invalid = { classification: "invalid", usablePlan: false };
 async function verified(role, kind) {
@@ -24,6 +28,20 @@ function changedExports(old, next) {
     .sort();
 }
 
+function roleEvidence({
+  bindingDigest,
+  contextDigest,
+  generationDigest,
+  resourcePin,
+}) {
+  return {
+    bindingDigest,
+    contextDigest,
+    generationDigest,
+    snapshotDigest: resourcePin.snapshotDigest,
+  };
+}
+
 function bindings(old, next) {
   const endpoint = next.selectedIR.endpoints["catalog.detail"];
   const { operationId } = endpoint.source;
@@ -39,8 +57,8 @@ function bindings(old, next) {
       ),
   );
   return {
-    baseline: old.resourcePin.snapshotDigest,
-    candidate: next.resourcePin.snapshotDigest,
+    baseline: roleEvidence(old),
+    candidate: roleEvidence(next),
     operationId,
     endpointId: endpoint.id,
     parameterIndex,
@@ -100,6 +118,55 @@ describe.runIf(process.platform === "darwin")("private replay proof", () => {
         candidate: proof.baseline,
       }),
     ).toStrictEqual(invalid);
+  });
+
+  test("identical snapshots with different verified preset inputs cannot reuse the original proof", async () => {
+    async function changed(role, kind) {
+      return configured(
+        JSON.stringify(document(kind)),
+        "json",
+        endpoints,
+        async (request) => {
+          const path = join(
+            request.projectRoot,
+            "installed/frontspan-preset.json",
+          );
+          appendFileSync(path, " ");
+          request.evidence[0].expectedDigest = byteDigest(readFileSync(path));
+          const { bytes, pins } = await provision(role, request);
+          return verify(role, bytes, pins);
+        },
+        undefined,
+        "inventory",
+      );
+    }
+    const a = await changed("baseline", "base"),
+      b = await changed("candidate", "optional");
+    for (const [original, updated] of [
+      [old, a],
+      [next, b],
+    ]) {
+      expect(updated.resourcePin).toEqual(original.resourcePin);
+      for (const key of ["bindingDigest", "contextDigest", "generationDigest"])
+        expect(updated[key]).not.toBe(original[key]);
+    }
+    const rebound = bindings(a, b);
+    expect(comparePrivateReplay(a, b, rebound).classification).toBe(
+      "compatible",
+    );
+    expect(comparePrivateReplay(a, b, proof)).toStrictEqual(invalid);
+    for (const role of ["baseline", "candidate"])
+      for (const field of [
+        "bindingDigest",
+        "contextDigest",
+        "generationDigest",
+      ])
+        expect(
+          comparePrivateReplay(a, b, {
+            ...rebound,
+            [role]: { ...rebound[role], [field]: proof[role][field] },
+          }),
+        ).toStrictEqual(invalid);
   });
 
   test("missing, inconsistent and surplus proof fields refuse atomically", () => {
@@ -211,7 +278,7 @@ describe.runIf(process.platform === "darwin")("private replay proof", () => {
     expect(
       comparePrivateReplay(old, combined, {
         ...proof,
-        candidate: combined.resourcePin.snapshotDigest,
+        candidate: roleEvidence(combined),
       }),
     ).toStrictEqual(invalid);
   });

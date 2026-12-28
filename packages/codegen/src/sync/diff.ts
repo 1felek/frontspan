@@ -49,12 +49,13 @@ type PrivateSide = Readonly<{
     sourceDigest: string;
     snapshotDigest: string;
   };
+  bindingDigest: string;
   contextDigest: string;
   generationDigest: string;
 }>;
 type LocaleProof = Readonly<{
-  baseline: string;
-  candidate: string;
+  baseline: ReturnType<typeof proofRole>;
+  candidate: ReturnType<typeof proofRole>;
   operationId: string;
   endpointId: string;
   parameterIndex: number;
@@ -206,6 +207,7 @@ function privateView(side: PrivateSide): Evidence<PrivateSide> {
       resourcePin.rawDigest,
       resourcePin.sourceDigest,
       resourcePin.snapshotDigest,
+      side.bindingDigest,
       contextDigest,
       generationDigest,
     ].every((value) => typeof value === "string" && sha.test(value))
@@ -355,6 +357,16 @@ function widenedState(
   );
 }
 
+function proofRole(side: PrivateSide) {
+  const { bindingDigest, contextDigest, generationDigest, resourcePin } = side;
+  return {
+    bindingDigest,
+    contextDigest,
+    generationDigest,
+    snapshotDigest: resourcePin.snapshotDigest,
+  };
+}
+
 // Reconstruct the only permitted delta rather than accepting a verdict or a list
 // of findings to ignore. The codec separately attests generation and old uses.
 function verifyLocale(
@@ -500,8 +512,8 @@ function verifyLocale(
   )
     throw new Error("Unexplained public delta");
   const expected = {
-    baseline: old.resourcePin.snapshotDigest,
-    candidate: next.resourcePin.snapshotDigest,
+    baseline: proofRole(old),
+    candidate: proofRole(next),
     operationId,
     endpointId: endpoint.id,
     parameterIndex: index,
