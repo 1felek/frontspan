@@ -18,6 +18,8 @@ import { decodeOriginal } from "./decode.mjs";
 import { validForms } from "./forms.mjs";
 import { preflightValidator } from "./validator.mjs";
 
+export { parseStrictJson };
+
 const messages = {
   OAS_RAW_PIN_REQUIRED: "A valid raw input pin is required.",
   OAS_RAW_PIN_MISMATCH: "The captured input does not match the raw pin.",
@@ -367,8 +369,8 @@ export async function captureWithForms(request, collect) {
         "parse",
       );
     }
-    // Hand off only the endpoint fields covered by the authored/effective
-    // checks above. Selection must never reopen configuration after capture.
+    // Selection uses only the mapped endpoint fields. Private provisioning
+    // fingerprints the same validated inputs without reopening configuration.
     collect?.configured?.(
       authored.config.endpoints.map(({ value }, i) => {
         const {
@@ -394,6 +396,9 @@ export async function captureWithForms(request, collect) {
         };
       }),
       authored.config.paths.generated,
+      authored.config,
+      effective.config,
+      { evidence, profile, environmentProfile },
     );
     const value = Object.freeze({
       resourceId: resource.id,

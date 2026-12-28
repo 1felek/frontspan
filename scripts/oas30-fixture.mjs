@@ -20,7 +20,14 @@ export function encode(document, format) {
         )
         .join("\n");
 }
-export async function configured(text, format, endpoints, capture, paths) {
+export async function configured(
+  text,
+  format,
+  endpoints,
+  capture,
+  paths,
+  resourceId = "items",
+) {
   const projectRoot = realpathSync.native(
     mkdtempSync(join(tmpdir(), "oas30-catalog-")),
   );
@@ -30,7 +37,7 @@ export async function configured(text, format, endpoints, capture, paths) {
     writeFileSync(file, JSON.stringify(value));
   }
   try {
-    const path = "items." + format;
+    const path = resourceId + "." + format;
     const rootFile = join(projectRoot, path);
     const pin = { package: "@synthetic/offline", version: "1.0.0" };
     const preset = { schemaVersion: 1, defaults: {}, policy: {} };
@@ -46,9 +53,9 @@ export async function configured(text, format, endpoints, capture, paths) {
       paths,
       presets: [pin],
     });
-    put("frontspan/resources/items.json", {
+    put("frontspan/resources/" + resourceId + ".json", {
       schemaVersion: 1,
-      id: "items",
+      id: resourceId,
       kind: "http",
       contract: { kind: "file", path },
     });
@@ -57,7 +64,7 @@ export async function configured(text, format, endpoints, capture, paths) {
       put("frontspan/endpoints/" + domain + "/" + key + "-" + i + ".json", {
         schemaVersion: 1,
         domain,
-        resourceId: "items",
+        resourceId,
         execution: { mode: "types-only" },
         query: { kind: "none" },
         response: { kind: "data" },

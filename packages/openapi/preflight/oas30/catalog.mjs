@@ -190,15 +190,54 @@ function withinSelectionLimit(source, intents, findings) {
   return true;
 }
 
-export async function captureSelection(request) {
+export function captureSelection(request) {
+  return captureConfiguredSelection(request);
+}
+
+export async function captureConfiguredSelection(request, onConfigured) {
   let intents, generatedRoot;
-  const admitted = await configuredCatalog(request, (endpoints, root) => {
-    generatedRoot = root;
-    intents = freeze(endpoints);
-  });
+  const admitted = await configuredCatalog(
+    request,
+    (endpoints, root, ...config) => {
+      onConfigured?.(...config);
+      generatedRoot = root;
+      intents = freeze(endpoints);
+    },
+  );
   if (!admitted.ok) return admitted;
   const { catalog, resolved, operationFindings, notEdges } = admitted.value;
   const source = catalog.sources[resolved.resourceId];
+  const selected = reselect({
+    source,
+    schemas: catalog.schemas,
+    intents,
+    operationFindings,
+    notEdges,
+    rawDigest: resolved.documents[resolved.rootDocumentId].rawDigest,
+    dialect: resolved.dialect,
+  });
+  if (!selected.ok) return selected;
+  return freeze({
+    ok: true,
+    value: {
+      ...admitted.value,
+      generatedRoot,
+      ...(onConfigured && { intents }),
+      selectedIR: selected.value,
+    },
+    diagnostics: admitted.diagnostics,
+  });
+}
+
+export function reselect({
+  source,
+  schemas,
+  intents,
+  operationFindings,
+  notEdges,
+  rawDigest,
+  dialect,
+}) {
   const invalid = () =>
     failure(
       "select",
@@ -215,11 +254,11 @@ export async function captureSelection(request) {
     if (
       !intents?.length ||
       !Array.isArray(operationFindings) ||
-      source?.documentDigest !==
-        resolved.documents[resolved.rootDocumentId].rawDigest ||
-      source.version !== resolved.dialect
+      source?.documentDigest !== rawDigest ||
+      source.version !== dialect
     )
       return invalid();
+    const catalog = { sources: { [source.resourceId]: source }, schemas };
     // IR v1 cannot express negation. Its source node must be a hard blocker
     // for the existing closure walk; never reinterpret not as a positive edge.
     for (const { from, to } of notEdges) {
@@ -234,12 +273,7 @@ export async function captureSelection(request) {
       return limit();
     const selected = select(catalog, intents, operationFindings);
     if (selected.diagnostics.length > 256) return limit();
-    if (!selected.ok) return freeze(selected);
-    return freeze({
-      ok: true,
-      value: { ...admitted.value, generatedRoot, selectedIR: selected.value },
-      diagnostics: admitted.diagnostics,
-    });
+    return freeze(selected);
   } catch {
     return invalid();
   }
