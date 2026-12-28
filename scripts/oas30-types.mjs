@@ -37,6 +37,20 @@ export async function generateConfiguredTypes(request) {
   if (!selection.ok) return selection;
   try {
     const { selectedIR: ir, generatedRoot } = selection.value;
+    const rendered = renderTypes(ir, generatedRoot);
+    if (!rendered.ok) return rendered;
+    return {
+      ok: true,
+      value: { ...selection.value, ...rendered.value },
+      diagnostics: selection.diagnostics,
+    };
+  } catch {
+    return invalid();
+  }
+}
+
+export function renderTypes(ir, generatedRoot) {
+  try {
     if (!generatedRoot || !Object.keys(ir.endpoints).length) return invalid();
     const input = { ir, generatedRoot };
     const plan = planGeneration(input);
@@ -51,8 +65,8 @@ export async function generateConfiguredTypes(request) {
     if (!output.ok) return output;
     return {
       ok: true,
-      value: { ...selection.value, plan: plan.value, artifacts: output.value },
-      diagnostics: selection.diagnostics,
+      value: { plan: plan.value, artifacts: output.value },
+      diagnostics: output.diagnostics,
     };
   } catch {
     return invalid();
