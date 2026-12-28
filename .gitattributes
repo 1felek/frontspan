@@ -1,0 +1,49 @@
+# Preserve reviewed upstream bytes and redistribution notices verbatim.
+/LICENSE -text
+/packages/core/LICENSE -text
+/packages/http/LICENSE -text
+/packages/openapi/NOTICE -text
+/packages/openapi/licenses/LICENSE.*.txt -text
+/packages/openapi/src/resolve/*.schema.json -text
+/packages/openapi/preflight/oas30/assets/oas30.schema -text
+/packages/openapi/preflight/oas30/assets/LICENSE -text
+/packages/openapi/preflight/oas30/assets/NOTICE -text
+
+# Authored schemas, contract corpus, project snapshots and replay inputs.
+/packages/core/src/schemas/*.schema.json text eol=lf
+/fixtures/** text=auto eol=lf
+/packages/openapi/test/parser/comparator-*.json text eol=lf
+/packages/openapi/test/parser/corpus.sha256 text eol=lf
+/scripts/first-generation-local/fixture/**/*.json text eol=lf
+/docs/planning/S6-107-FIRST-GENERATION-DESIGN.md text eol=lf
+/scripts/oas30-pins-*.json text eol=lf
+/pnpm-lock.yaml text eol=lf
+
+# Consumer sources, expected outputs and canonical plans (no final newline).
+/packages/codegen/test/**/*.consumer.ts.txt text eol=lf
+/packages/codegen/test/expectations/*.json text eol=lf
+/packages/codegen/test/query/controls.json text eol=lf
+/packages/codegen/test/sync/ownership-known-plan.txt -text
+/packages/codegen/test/sync/transition-v1.canonical.txt -text
+
+# Files read directly into package inventories or checked as literal source.
+/packages/cli/bin/frontspan.mjs text eol=lf
+/packages/cli/README.md text eol=lf
+/packages/core/README.md text eol=lf
+/packages/core/package.json text eol=lf
+/packages/http/README.md text eol=lf
+/packages/http/package.json text eol=lf
+/scripts/installed-producer/package.py text eol=lf
+/scripts/installed-producer/producer.mjs text eol=lf
+/scripts/first-generation-local/custody.mjs text eol=lf
+/scripts/first-generation-local/generate.mjs text eol=lf
+/scripts/first-generation-pilot/check-config-reader.mjs text eol=lf
+/scripts/first-generation-pilot/cli.mjs text eol=lf
+/scripts/first-generation-pilot/recapture.mjs text eol=lf
+/scripts/first-generation-pilot/receipt.mjs text eol=lf
+
+# TypeScript preserves source line endings inside these emitted templates.
+/packages/cli/src/scaffold/synthetic-template.ts text eol=lf
+/packages/codegen/src/query/index.ts text eol=lf
+/packages/codegen/src/query/scope.ts text eol=lf
+/packages/codegen/src/schemas/index.ts text eol=lf
