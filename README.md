@@ -8,7 +8,7 @@ Frontspan aims to help frontend teams integrate existing APIs with Git-tracked c
 
 - **Sprint 6 (reduced scope):** private types-only adoption in an existing Next.js app is implemented and verified on macOS. The [exit record](docs/testing/SPRINT-06-EXIT.md) lists evidence and limits; [#110](https://github.com/1felek/frontspan/issues/110) tracks formal closure.
 - **[Sprint 7 — Verified Runtime Engineering Foundations](docs/testing/SPRINT-07-EXIT.md):** immutable replay, restricted package verification and synthetic transaction/recovery mechanics accepted. [Reduced exit approved at `bb67b79`](https://github.com/1felek/frontspan/issues/125#issuecomment-8106196672). No installed runtime delivery, admission or successful browser request.
-- **[Sprint 8](docs/planning/SPRINT-08.md):** [S8-01](https://github.com/1felek/frontspan/issues/143) evaluation accepted conditionally for [private S8-02 admission](docs/decisions/ADR-016-017-sprint-08-admission.md). Existing importer support is unchanged.
+- **[Sprint 8](docs/planning/SPRINT-08.md):** S8-01–08 accepted; [exit review pending](docs/testing/SPRINT-08-EXIT.md). The private macOS workspace verifies original OpenAPI 3.0.0–3.0.4 through TypeScript consumer compilation and bounded offline replay. This is not an installed OpenAPI feature.
 
 ## What works today
 
@@ -27,7 +27,9 @@ It does not call an API, update an earlier generation, or generate services, val
 
 ## Verified support and limits
 
-The internal importer supports original Swagger 2.0 JSON/YAML on macOS with the reviewed `sandbox-exec` profile, verified on Node 24.22.3 and 26.13.1. OpenAPI 3.0, 3.1 and 3.2 are rejected on a capable host; there is no conversion fallback or remote import. Hosts without the reviewed profile fail closed before source access. [Linux #57](https://github.com/1felek/frontspan/issues/57) and [Windows #58](https://github.com/1felek/frontspan/issues/58) are general MVP availability prerequisites. Passing workspace CI is not positive importer execution on those hosts.
+The existing Swagger importer supports original Swagger 2.0 JSON/YAML on macOS with the reviewed `sandbox-exec` profile, verified on Node 24.22.3 and 26.13.1. That path still rejects OpenAPI 3.0, 3.1 and 3.2; there is no conversion fallback or remote import. Hosts without the reviewed profile fail closed before source access. [Linux #57](https://github.com/1felek/frontspan/issues/57) and [Windows #58](https://github.com/1felek/frontspan/issues/58) are general MVP availability prerequisites. Passing workspace CI is not positive importer execution on those hosts.
+
+The separate [private OpenAPI profile](docs/testing/SPRINT-08-EXIT.md) does not add public or CLI support. **OpenAPI 3.1.x remains required follow-on MVP work**; 3.2 is rejected.
 
 ## Planned capabilities
 
