@@ -8,7 +8,7 @@ Frontspan aims to help frontend teams integrate existing APIs with Git-tracked c
 
 - **Sprint 6 (reduced scope):** private types-only adoption in an existing Next.js app is implemented and verified on macOS. The [exit record](docs/testing/SPRINT-06-EXIT.md) lists evidence and limits; [#110](https://github.com/1felek/frontspan/issues/110) tracks formal closure.
 - **[Sprint 7 — Verified Runtime Engineering Foundations](docs/testing/SPRINT-07-EXIT.md):** immutable replay, restricted package verification and synthetic transaction/recovery mechanics accepted. [Reduced exit approved at `bb67b79`](https://github.com/1felek/frontspan/issues/125#issuecomment-8106196672). No installed runtime delivery, admission or successful browser request.
-- **[Sprint 8](docs/planning/SPRINT-08.md):** S8-01–08 accepted; [exit review pending](docs/testing/SPRINT-08-EXIT.md). The private macOS workspace verifies original OpenAPI 3.0.0–3.0.4 through TypeScript consumer compilation and bounded offline replay. This is not an installed OpenAPI feature.
+- **[Sprint 8](docs/planning/SPRINT-08.md):** S8-01–09 accepted; [private exit approved](docs/testing/SPRINT-08-EXIT.md). The private macOS workspace verifies original OpenAPI 3.0.0–3.0.4 through TypeScript consumer compilation and bounded offline replay. This is not an installed OpenAPI feature.
 
 ## What works today
 

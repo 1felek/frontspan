@@ -1,6 +1,6 @@
 # Sprint 8 — Private offline OpenAPI 3.0 workspace
 
-**S8-01–08 accepted at `9de38dc1681b677339474d7827690164709f9f3f`. [S8-09](https://github.com/1felek/frontspan/issues/160) exit approval pending.** The [sprint plan](../planning/SPRINT-08.md) specifies the supported subset. This evidence covers local synthetic contracts on macOS, not general OpenAPI compatibility or public product availability.
+**S8-01–08 accepted at `9de38dc1681b677339474d7827690164709f9f3f`. [S8-09 exit approved](https://github.com/1felek/frontspan/issues/160#issuecomment-8159388809) at `38fd1562b09efa56adc1c8eb2db699b357882a16`.** The [sprint plan](../planning/SPRINT-08.md) specifies the supported subset. This evidence covers local synthetic contracts on macOS, not general OpenAPI compatibility or public product availability.
 
 ## What was verified
 
